@@ -1,0 +1,10 @@
+QT += core gui widgets quickwidgets quick qml svg testlib
+CONFIG += console c++17 testcase
+TEMPLATE = app
+TARGET = tst_su30knobs
+INCLUDEPATH += ../..
+SOURCES += tst_su30knobs.cpp ../../bindingmanager.cpp ../../simplifielcabview.cpp ../../../shared/panelshapegeometry.cpp
+HEADERS += ../../bindingmanager.h ../../simplifielcabview.h ../../../shared/panelshapegeometry.h
+SOURCES += ../../readranet.cpp ../../common/ModelCommonHeader.cpp
+HEADERS += ../../readranet.h
+RESOURCES += ../../qml.qrc

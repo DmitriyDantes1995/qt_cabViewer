@@ -1,0 +1,12 @@
+<RCC>
+    <qresource prefix="/">
+        <file>empty.qml</file>
+        <file alias="BackgroundShapeInstance.qml">../ControlPanelConstructor_new/BackgroundShapeInstance.qml</file>
+        <file alias="BackgroundShapeRenderer.qml">../ControlPanelConstructor_new/BackgroundShapeRenderer.qml</file>
+        <file alias="BackgroundShapeDocument.js">../ControlPanelConstructor_new/BackgroundShapeDocument.js</file>
+        <file>ExternalWindowCaptureLayer.qml</file>
+        <file alias="common_qml/BaseSceneComponent.qml">../WorkSpaceLibGit/WorkspaceLibrary/ComponentLibrary/common_qml/BaseSceneComponent.qml</file>
+        <file alias="common_qml/qmldir">common_qml.qmldir</file>
+        <file alias="common_qml/AdaptiveSvgImage.qml">../WorkSpaceLibGit/WorkspaceLibrary/ComponentLibrary/common_qml/AdaptiveSvgImage.qml</file>
+    </qresource>
+</RCC>

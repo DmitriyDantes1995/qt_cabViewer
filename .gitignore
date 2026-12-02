@@ -1,0 +1,28 @@
+# Qt Creator and qmake
+.qtcreator/
+.qtc_clangd/
+*.pro.user*
+.qmake.stash
+Makefile
+Makefile.*
+object_script.*
+*_qmlcache.qrc
+/tests/*/target_wrapper.bat
+
+# Build output
+/build/
+/build-*/
+debug/
+release/
+*.o
+*.obj
+*.exe
+moc_*.cpp
+qrc_*.cpp
+
+# Qt and MinGW runtime files copied by windeployqt
+*.dll
+/qml/QML/
+/qml/QtQml/
+/qml/QtQuick/
+/translations/*.qm
