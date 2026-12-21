@@ -8,7 +8,6 @@
 #include "readranet.h"
 #include "bindingmanager.h"
 #include <QSet>
-#include <QList>
 #include <QVariantList>
 #include <QVariantMap>
 #include <QPointer>
@@ -22,11 +21,7 @@ class ModelDataBridge : public QObject
 {
     Q_OBJECT
 public:
-    enum class OperatingMode
-    {
-        Read,
-        Write
-    };
+    enum class OperatingMode { Read, Write, Simulation };
     Q_ENUM(OperatingMode)
 
     explicit ModelDataBridge(ReadRanet* readRanet, SimplifiedCabView* cabView, BindingManager* bindingManager, QObject* parent = nullptr);
@@ -38,14 +33,15 @@ public:
 
     void removeCabView(SimplifiedCabView* cabView);
     QVariantList cabViewsForUi() const;
-    QVariantList bindingStatusesForUi(const QList<PropertyBinding>& bindings) const;
-
-    QVariantList bindingStatusesForView(const QList<PropertyBinding>& bindings,
-                                        const QString& viewName) const;
-
     QVariantList inspectorRowsForView(SimplifiedCabView* view) const;
     SimplifiedCabView* cabViewByName(const QString& viewName) const;
     void clearHighlights();
+    void setSimulationPaused(bool paused);
+    void setSimulationRate(double rate);
+    void stepSimulation();
+    qint64 simulationMs() const { return m_elapsed; }
+    bool simulationPaused() const { return !m_timer.isActive(); }
+    void refreshBindings();
 
 public slots:
     void setOperatingMode(OperatingMode mode);
@@ -56,6 +52,7 @@ public slots:
 
 signals:
     void operatingModeChanged(OperatingMode mode);
+    void viewsChanged();
 
 private:
     struct DeliveredValue
@@ -82,14 +79,14 @@ private:
     ReadRanet* m_readRanet = nullptr;
 
     ReadRanet::Snapshot m_snapshot;
+    QTimer m_timer;
+    qint64 m_elapsed = 0;
+    double m_rate = 1.;
+    void presentCycle();
     void clearPreview(CabViewEntry& entry);
     void deliverValue(CabViewEntry& entry, const QString& id, const QString& property,
                       const QString& source, const QVariant& value);
     void deliverSnapshot(SimplifiedCabView* onlyView = nullptr);
-    QObject* sceneObjectForUserEvent(const QString& objectId) const;
-    bool validateWritableProperty(QObject* sceneObject,
-                                  const QString& objectId,
-                                  const QString& propertyName) const;
     static bool dispatchRanetWrite(ReadRanet* readRanet,
                                    const QString& sourceName,
                                    const QVariant& value, bool mappedStates,

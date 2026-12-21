@@ -16,7 +16,13 @@ ModelDataBridge::ModelDataBridge(ReadRanet* readRanet,
     , m_bindingManager(bindingManager)
     , m_readRanet(readRanet)
 {
- addCabView(cabView, "Main View", "");
+    m_timer.setInterval(50);
+    m_timer.setTimerType(Qt::PreciseTimer);
+    connect(&m_timer, &QTimer::timeout, this, [this] {
+        m_elapsed += qRound(m_rate * m_timer.interval());
+        presentCycle();
+    });
+    addCabView(cabView, "Main View", "");
 }
 
 ModelDataBridge::OperatingMode ModelDataBridge::operatingMode() const
@@ -29,6 +35,17 @@ void ModelDataBridge::setOperatingMode(OperatingMode mode)
     if (m_operatingMode == mode)
         return;
 
+    m_timer.stop();
+    if (m_operatingMode == OperatingMode::Simulation) {
+        for (auto& entry : m_cabViews) {
+            if (!entry.view)
+                continue;
+            clearPreview(entry);
+            entry.view->setAutomaticPlayback(false);
+            entry.view->setDisplayTestEnabled(false);
+            entry.delivered.clear();
+        }
+    }
     m_operatingMode = mode;
     // A previous WRITE session must never resume its pending controls.
     m_writeEnabled->store(false);
@@ -42,13 +59,22 @@ void ModelDataBridge::setOperatingMode(OperatingMode mode)
             entry.delivered.clear();
     }
 
-    qInfo() << "ModelDataBridge: global operating mode changed to"
-            << (mode == OperatingMode::Read ? "READ" : "WRITE");
+    if (mode == OperatingMode::Simulation) {
+        m_elapsed = 0;
+        presentCycle();
+        m_timer.start();
+    } else {
+        deliverSnapshot();
+    }
     emit operatingModeChanged(mode);
 }
 
 void ModelDataBridge::onNewData(const ReadRanet::Snapshot& snapshot)
 {
+    if (m_operatingMode == OperatingMode::Simulation) {
+        m_snapshot = snapshot;
+        return;
+    }
     const bool leavingCycle = m_snapshot.automaticTimeMs() >= 0 && snapshot.automaticTimeMs() < 0;
     if (leavingCycle) {
         // Release simulated momentary buttons before the operator can take over.
@@ -94,48 +120,20 @@ void ModelDataBridge::onUserPropertyChanged(const QString& objectId,
         return;
     }
 
-    QString sourceName;
-    QVariant wireValue;
-    bool mappedStates = false;
-    bool bindingFound = false;
-    for (const PropertyBinding& binding : m_bindingManager->bindings()) {
-        if (binding.objectId == objectId
-            && binding.propertyName == propertyName) {
-            mappedStates = !binding.states.isEmpty();
-            if (binding.readOnly && m_snapshot.simulated())
-                return; // Local exercise only. Do not send an unconfirmed control to RaNET.
-            wireValue = binding.toSource(value);
-            if (!wireValue.isValid()) {
-                // A read-only instrument can still be locally interactive in QML.
-                for (auto& entry : m_cabViews)
-                    entry.delivered.remove(qMakePair(objectId, propertyName));
-                return;
-            }
-            sourceName = binding.sourceName;
-            bindingFound = true;
-            break;
-        }
-    }
-
-    if (!bindingFound) {
-        if (m_snapshot.simulated())
-            return;
-        qWarning() << "WRITE rejected: binding does not exist"
-                   << "objectId:" << objectId
-                   << "property:" << propertyName;
+    auto* view = qobject_cast<SimplifiedCabView*>(sender());
+    const auto binding = m_bindingManager->lookup(objectId, propertyName);
+    const auto wireValue = binding.toSource(value, m_snapshot.simulated());
+    // A component may expose both an input and read-only indicators.
+    // Validate the actual property again, even if its parent accepts clicks.
+    if (!m_snapshot.writable() || !wireValue.isValid() || binding.sourceName.isEmpty()
+        || !m_bindingManager->issue(binding, view, m_snapshot).isEmpty()) {
+        for (auto& entry : m_cabViews)
+            if (entry.view == view)
+                entry.delivered.remove({ objectId, propertyName });
         return;
     }
-
-    if (sourceName.isEmpty()) {
-        qWarning() << "WRITE rejected: binding source is empty"
-                   << "objectId:" << objectId
-                   << "property:" << propertyName;
-        return;
-    }
-
-    QObject* sceneObject = sceneObjectForUserEvent(objectId);
-    if (!validateWritableProperty(sceneObject, objectId, propertyName))
-        return;
+    const auto sourceName = binding.sourceName;
+    const bool mappedStates = !binding.states.isEmpty();
 
     {
         QPointer<ReadRanet> readRanet = m_readRanet;
@@ -157,6 +155,8 @@ void ModelDataBridge::onUserPropertyChanged(const QString& objectId,
                 const bool success = dispatchRanetWrite(
                     readRanet, sourceName, value, mappedStates, writeEnabled);
 
+                if (!success)
+                    emit readRanet->controlRejected(sourceName);
                 qInfo() << "ModelDataBridge: outbound binding write"
                         << "objectId:" << objectId
                         << "property:" << propertyName
@@ -175,74 +175,6 @@ void ModelDataBridge::onUserPropertyChanged(const QString& objectId,
     }
 }
 
-QObject* ModelDataBridge::sceneObjectForUserEvent(
-    const QString& objectId) const
-{
-    const auto* sourceView = qobject_cast<const SimplifiedCabView*>(sender());
-    if (sourceView) {
-        if (QObject* object = sourceView->objectById(objectId))
-            return object;
-    }
-
-    for (const CabViewEntry& entry : m_cabViews) {
-        if (entry.view) {
-            if (QObject* object = entry.view->objectById(objectId))
-                return object;
-        }
-    }
-
-    return nullptr;
-}
-
-bool ModelDataBridge::validateWritableProperty(
-    QObject* sceneObject,
-    const QString& objectId,
-    const QString& propertyName) const
-{
-    if (!sceneObject) {
-        qWarning() << "WRITE rejected: scene object does not exist"
-                   << "objectId:" << objectId
-                   << "property:" << propertyName;
-        return false;
-    }
-
-    const QVariantMap customProperties =
-        sceneObject->property("customProperties").toMap();
-    if (!customProperties.contains(propertyName)) {
-        qWarning() << "WRITE rejected: property is not exposed by component"
-                   << "objectId:" << objectId
-                   << "property:" << propertyName;
-        return false;
-    }
-
-    const QVariantMap schema = sceneObject->property("propertySchema").toMap();
-    if (!schema.contains(propertyName))
-        return true; // Legacy schema: access metadata is optional.
-
-    const QVariantMap metadata = schema.value(propertyName).toMap();
-    const QString access = metadata.value("access").toString()
-                               .trimmed().toLower();
-    if (access.isEmpty())
-        return true;
-
-    if (access == QStringLiteral("write")
-        || access == QStringLiteral("readwrite")) {
-        return true;
-    }
-
-    if (access == QStringLiteral("read")) {
-        qWarning() << "WRITE rejected: property is read-only"
-                   << "objectId:" << objectId
-                   << "property:" << propertyName;
-    } else {
-        qWarning() << "WRITE rejected: invalid property access metadata"
-                   << "objectId:" << objectId
-                   << "property:" << propertyName
-                   << "access:" << access;
-    }
-    return false;
-}
-
 bool ModelDataBridge::dispatchRanetWrite(ReadRanet* readRanet,
                                          const QString& sourceName,
                                          const QVariant& value, bool mappedStates,
@@ -258,7 +190,7 @@ bool ModelDataBridge::dispatchRanetWrite(ReadRanet* readRanet,
     if (sourceType == QStringLiteral("float")) {
         bool conversionOk = false;
         const float floatValue = value.toFloat(&conversionOk);
-        if (!conversionOk) {
+        if (!conversionOk || !qIsFinite(floatValue)) {
             qWarning() << "WRITE rejected: value cannot be converted to float"
                        << "source:" << sourceName
                        << "value:" << value;
@@ -267,6 +199,13 @@ bool ModelDataBridge::dispatchRanetWrite(ReadRanet* readRanet,
         return readRanet->writeFloat(sourceName, floatValue);
     }
 
+    if (sourceType == "uint16") {
+        bool ok = false;
+        const double code = value.toDouble(&ok);
+        if (!ok || !qIsFinite(code) || code < 0 || code > 65535.000001)
+            return false;
+        return readRanet->sendControl(sourceName, quint32(qRound(code)), enabled);
+    }
     if (sourceType == QStringLiteral("bit")) {
         const int bitLength = readRanet->sourceBitLength(sourceName);
         bool ok = false;
@@ -290,6 +229,10 @@ bool ModelDataBridge::dispatchRanetWrite(ReadRanet* readRanet,
 
 void ModelDataBridge::deliverSnapshot(SimplifiedCabView* onlyView)
 {
+    if (m_operatingMode == OperatingMode::Simulation) {
+        presentCycle();
+        return;
+    }
     if (!m_snapshot.hasData())
         return;
     if (!m_bindingManager) {
@@ -303,7 +246,7 @@ void ModelDataBridge::deliverSnapshot(SimplifiedCabView* onlyView)
     for (const auto& binding : bindings) {
         if (elapsed >= 0)
             assigned.insert({binding.objectId, binding.propertyName});
-        if (m_operatingMode == OperatingMode::Write && !binding.readOnly)
+        if (m_operatingMode == OperatingMode::Write && binding.canWrite(m_snapshot.simulated()))
             continue;
         const QVariant value = binding.toComponent(m_snapshot.readValue(binding.sourceName));
         if (!value.isValid()) {
@@ -329,39 +272,59 @@ void ModelDataBridge::deliverSnapshot(SimplifiedCabView* onlyView)
             continue;
         }
         entry.previewActive = true;
-        const auto local = [&](const QString& id, const QString& property, const QVariant& value) {
-            if (!assigned.contains({id, property}))
-                deliverValue(entry, id, property, {}, value);
-        };
-        const int tick = int(elapsed / 1000);
-        const double sweep = (1.0 - std::cos(elapsed * 0.0006)) / 2.0;
-        for (int n : {4, 5, 18, 24})
-            local("FaultAnnunciator_" + QString::number(n), "m_value", bool(((tick + n) / 2) % 2));
-        local("Su30FuelIndicator_1", "tankLS", int(sweep < 0.4));
-        local("Su30FuelIndicator_1", "reserve", int(sweep < 0.15));
-        local("RedSafetySwitchVisual_1", "visualVariant", (tick / 2) % 2);
-        local("RedSafetySwitchVisual_2", "visualVariant", (tick / 3) % 2);
-        local("Su30HmtdsBright_2", "value", qRound(sweep * 100));
-        local("Su30TargetType_2", "value", (tick / 2) % 3);
-        local("TpGain_1", "value", tick % 7);
-
-        const QString center = "Su30HdgBaroDisplay_1";
-        local(center, "hdg", qRound(sweep * 360));
-        local(center, "baro", qRound((1 - sweep) * 360));
-        local(center, "indicator", tick % 2);
-        const auto pulse = [&](const QString& id, const QStringList& keys, int interval) {
-            if (keys.isEmpty())
-                return;
-            const int key = int((elapsed / interval) % keys.size());
-            for (int i = 0; i < keys.size(); ++i)
-                local(id, keys[i], int(key == i && elapsed % interval < interval * 2 / 3));
-        };
-        pulse(center, {"brightnessMinus", "brightnessPlus", "feButton"}, 1200);
-        for (const auto id : {"Su30Mfd_1", "Su30Mfd_2"}) {
-            if (const auto* panel = entry.view->objectById(id))
-                pulse(id, panel->property("buttonNames").value<QJSValue>().toVariant().toStringList(), 400);
-        }
+        for (const auto& ch : entry.view->channels())
+            if (!assigned.contains({ ch.id, ch.key }))
+                deliverValue(entry, ch.id, ch.key, {}, ch.sample(elapsed));
     }
+}
+
+void ModelDataBridge::presentCycle()
+{
+    for (auto& entry : m_cabViews) {
+        if (!entry.view)
+            continue;
+        entry.view->setAutomaticPlayback(true);
+        entry.view->setDisplayTestEnabled(true);
+        entry.previewActive = true;
+        for (const auto& ch : entry.view->channels())
+            deliverValue(entry, ch.id, ch.key, {},
+                ch.pulse >= 0 && !m_timer.isActive()
+                    ? QVariant(int((m_elapsed / 1000) % ch.pulseCount == ch.pulse))
+                    : ch.sample(m_elapsed));
+    }
+}
+
+void ModelDataBridge::stepSimulation()
+{
+    if (m_operatingMode != OperatingMode::Simulation)
+        return;
+    m_timer.stop();
+    m_elapsed = (m_elapsed / 1000 + 1) * 1000;
+    presentCycle();
+}
+
+void ModelDataBridge::setSimulationPaused(bool paused)
+{
+    if (m_operatingMode != OperatingMode::Simulation)
+        return;
+    if (paused)
+        m_timer.stop();
+    else
+        m_timer.start();
+}
+
+void ModelDataBridge::setSimulationRate(double rate)
+{
+    m_rate = qBound(.5, rate, 2.);
+}
+
+void ModelDataBridge::refreshBindings()
+{
+    if (m_operatingMode == OperatingMode::Simulation)
+        return;
+    for (auto& entry : m_cabViews)
+        entry.delivered.clear();
+    deliverSnapshot();
 }
 
 void ModelDataBridge::clearPreview(CabViewEntry& entry)
@@ -440,6 +403,7 @@ void ModelDataBridge::addCabView(SimplifiedCabView* cabView,
             }
         // sceneChanged is emitted only on commit/clear, never on a failed load.
         deliverSnapshot(cabView);
+        emit viewsChanged();
     });
 
     entry.userConnection = connect(
@@ -453,6 +417,7 @@ void ModelDataBridge::addCabView(SimplifiedCabView* cabView,
                                        [this, cabView]() { removeCabView(cabView); });
     m_cabViews.append(entry);
     deliverSnapshot(cabView);
+    emit viewsChanged();
 
     qDebug() << "ModelDataBridge: added cab view:"
              << name << scenePath
@@ -470,6 +435,7 @@ void ModelDataBridge::removeCabView(SimplifiedCabView* cabView)
             disconnect(m_cabViews[i].userConnection);
             disconnect(m_cabViews[i].destroyedConnection);
             m_cabViews.removeAt(i);
+            emit viewsChanged();
         }
     }
 }
@@ -512,146 +478,38 @@ QVariantList ModelDataBridge::cabViewsForUi() const
 
     return result;
 }
-QVariantList ModelDataBridge::bindingStatusesForUi(const QList<PropertyBinding>& bindings) const
-{
-    QVariantList result;
-
-    for (const PropertyBinding& binding : bindings) {
-        QVariantMap bindingItem;
-
-        bindingItem["source"] = binding.sourceName;
-        bindingItem["objectId"] = binding.objectId;
-        bindingItem["property"] = binding.propertyName;
-
-        int okCount = 0;
-        QVariantList viewStatuses;
-
-        for (const CabViewEntry& entry : m_cabViews) {
-            QVariantMap viewItem;
-
-            viewItem["viewName"] = entry.name;
-            viewItem["scenePath"] = entry.scenePath;
-
-            bool ok = false;
-            QString message;
-
-            if (!entry.view) {
-                message = "view is null";
-            } else {
-                QObject* obj = entry.view->objectById(binding.objectId);
-
-                if (!obj) {
-                    message = "object not found";
-                } else {
-                    QVariantMap props = obj->property("customProperties").toMap();
-
-                    if (!props.contains(binding.propertyName)) {
-                        message = "property not found";
-                    } else {
-                        ok = true;
-                        message = "OK";
-                        okCount++;
-                    }
-                }
-            }
-
-            viewItem["ok"] = ok;
-            viewItem["message"] = message;
-
-            viewStatuses.append(viewItem);
-        }
-
-        bindingItem["okCount"] = okCount;
-        bindingItem["totalViews"] = m_cabViews.size();
-        bindingItem["views"] = viewStatuses;
-
-        result.append(bindingItem);
-    }
-
-    return result;
-}
-QVariantList ModelDataBridge::bindingStatusesForView(const QList<PropertyBinding>& bindings,
-                                                     const QString& viewName) const
-{
-    QVariantList result;
-
-    const CabViewEntry* selectedEntry = nullptr;
-
-    for (const CabViewEntry& entry : m_cabViews) {
-        if (entry.name == viewName) {
-            selectedEntry = &entry;
-            break;
-        }
-    }
-
-    for (const PropertyBinding& binding : bindings) {
-        QVariantMap item;
-
-        item["source"] = binding.sourceName;
-        item["objectId"] = binding.objectId;
-        item["property"] = binding.propertyName;
-        item["viewName"] = viewName;
-
-        bool ok = false;
-        QString message;
-
-        if (!selectedEntry || !selectedEntry->view) {
-            message = "view not found";
-        } else {
-            QObject* obj = selectedEntry->view->objectById(binding.objectId);
-
-            if (!obj) {
-                message = "object not found";
-            } else {
-                QVariantMap props = obj->property("customProperties").toMap();
-
-                if (!props.contains(binding.propertyName)) {
-                    message = "property not found";
-                } else {
-                    ok = true;
-                    message = "OK";
-                }
-            }
-        }
-
-        item["ok"] = ok;
-        item["message"] = message;
-
-        result.append(item);
-    }
-
-    return result;
-}
-
 QVariantList ModelDataBridge::inspectorRowsForView(SimplifiedCabView* view) const
 {
-    QVariantList result;
-
+    QVariantList rows;
     if (!view || !m_bindingManager)
-        return result;
-
-    for (const PropertyBinding& binding : m_bindingManager->bindings()) {
-        QObject* obj = view->objectById(binding.objectId);
-
-        if (!obj)
-            continue;
-
-        QVariantMap customProps = obj->property("customProperties").toMap();
-
-        if (!customProps.contains(binding.propertyName))
-            continue;
-
-        const QVariant value = m_snapshot.readValue(binding.sourceName);
-
-        QVariantMap row;
-        row["objectId"] = binding.objectId;
-        row["property"] = binding.propertyName;
-        row["source"] = binding.sourceName;
-        row["value"] = value;
-        row["status"] = value.isValid() ? "OK" : "Invalid source";
-
-        result.append(row);
+        return rows;
+    QSet<QPair<QString, QString>> assigned;
+    const auto append = [&](const QString& id, const QString& prop, const PropertyBinding& b) {
+        const auto* ch = view->channel(id, prop);
+        auto* object = view->objectById(id);
+        const auto actual = object ? object->property(prop.toUtf8()) : QVariant();
+        const auto issue = b.sourceName.isEmpty() ? QString() : m_bindingManager->issue(b, view, m_snapshot);
+        const auto meta = m_snapshot.sourceInfo(b.sourceName);
+        const auto raw = meta.isEmpty() ? QVariant() : m_snapshot.readValue(b.sourceName);
+        rows.append(QVariantMap { { "objectId", id }, { "name", view->componentTitle(id) },
+            { "property", prop }, { "source", b.sourceName }, { "address", meta["address"] },
+            { "value", raw }, { "panel", ch ? ch->label(actual) : actual.toString() },
+            { "status",
+                !issue.isEmpty()             ? issue
+                    : b.sourceName.isEmpty() ? tr("Без привязки")
+                    : b.testWrite            ? tr("Запись только в тесте")
+                    : b.readOnly             ? tr("Чтение")
+                                             : tr("Чтение / запись") },
+            { "error", !issue.isEmpty() },
+            { "write",
+                !b.sourceName.isEmpty() && b.canWrite(!m_snapshot.hasData() || m_snapshot.simulated()) } });
+    };
+    for (const auto& b : m_bindingManager->bindings()) {
+        assigned.insert({ b.objectId, b.propertyName });
+        append(b.objectId, b.propertyName, b);
     }
-
-    return result;
+    for (const auto& ch : view->channels())
+        if (!assigned.contains({ ch.id, ch.key }))
+            append(ch.id, ch.key, {});
+    return rows;
 }

@@ -61,11 +61,14 @@ Rectangle {
                     height: screen.mfd ? 40 : 54
                     radius: 5
                     readonly property bool pressed: !!(screen.targetItem && screen.targetItem[modelData])
+                    property bool held: false
                     onPressedChanged: {
                         if (screen.signalsOnly) return
                         if (pressed) {
+                            held = true
                             screen.lastKey = modelData
-                        } else if (screen.lastKey === modelData && screen.releasedKeys.indexOf(modelData) < 0) {
+                        } else if (held && screen.releasedKeys.indexOf(modelData) < 0) {
+                            held = false
                             screen.releasedKeys = screen.releasedKeys.concat([modelData])
                         }
                     }

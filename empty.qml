@@ -11,10 +11,29 @@ Item {
     property var backgroundGeometry: null
     property real backgroundOpacity: 1
     signal backgroundLoadFailed(string source)
+    property var markers: []
+    property bool operatorView: false
+    Repeater {
+        model: root.markers
+        Rectangle {
+            required property var modelData
+            x: modelData.rect.x - 1
+            y: modelData.rect.y - 1
+            width: modelData.rect.width + 2
+            height: modelData.rect.height + 2
+            z: 10000
+            color: "transparent"
+            border.width: 1.6 / root.scale
+            border.color: modelData.write ? "#ffc17d" : "#7adbe0"
+            enabled: false
+        }
+    }
 
     Rectangle {
-        anchors.fill: parent
+        width: root.documentWidth
+        height: root.documentHeight
         z: 0
+        visible: !root.operatorView
         color: "#111a21"
 
         gradient: Gradient {

@@ -7,6 +7,9 @@
 #include "qscrollbar.h"
 #include <QQmlComponent>
 #include <QTimer>
+#include <QJSValue>
+#include <QTime>
+#include <cmath>
 #include <QMouseEvent>
 #include <QWheelEvent>
 #include <QFileInfo>
@@ -33,13 +36,13 @@ SimplifiedCabView::SimplifiedCabView(QWidget *parent)
     m_quickWidget->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
 
     m_scrollContent = new QWidget();
-    m_scrollContent->setStyleSheet("background-color: #1a1a1a;");
+    m_scrollContent->setStyleSheet("background-color: #212830;");
     QVBoxLayout* contentLayout = new QVBoxLayout(m_scrollContent);
     contentLayout->setContentsMargins(0, 0, 0, 0);
     contentLayout->addWidget(m_quickWidget);
 
     m_scrollArea = new QScrollArea(this);
-    m_scrollArea->setStyleSheet("QScrollArea { background-color: #1a1a1a; border: none; }");
+    m_scrollArea->setStyleSheet("QScrollArea { background-color: #212830; border: none; }");
     m_scrollArea->setWidget(m_scrollContent);
     m_scrollArea->setWidgetResizable(false);
     m_scrollArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
@@ -110,10 +113,15 @@ void SimplifiedCabView::updateZoom()
 
     m_rootItem->setScale(m_zoom);
     updateScrollContentSize();
+    emit zoomChanged(qRound(100 * m_zoom / m_fitZoom));
 }
 
 void SimplifiedCabView::resetView()
 {
+    if (m_operator) {
+        fitPanel();
+        return;
+    }
     m_zoom = 1.0;
     updateZoom();
 
@@ -155,6 +163,7 @@ void SimplifiedCabView::wheelEvent(QWheelEvent* event)
                 sceneAnchor = m_rootItem->mapFromScene(cursorInQuick);
             }
 
+            m_fit = false;
             m_zoom = newZoom;
             updateZoom();
 
@@ -296,6 +305,7 @@ bool SimplifiedCabView::loadJsonScene(const QString& path, BindingManager* bindi
             activateObject(item);
         }
         m_restorationErrors.clear();
+        collectChannels();
         resetView();
     }
     emit sceneChanged(m_sceneFilePath);
@@ -603,13 +613,78 @@ void SimplifiedCabView::attachExternalWindowCapture(QQuickItem* item)
         return;
     }
 
+    captureItem->setProperty("viewerLayer", true);
     captureItem->setParent(screenArea);
     captureItem->setParentItem(screenArea);
 }
 
 bool SimplifiedCabView::eventFilter(QObject* watched, QEvent* event)
 {
-    if (event->type() == QEvent::MouseButtonPress) {
+    if (m_operator && watched == m_quickWidget) {
+        const auto componentAt = [this](const QPointF& point) {
+            QQuickItem* hit = nullptr;
+            for (const auto& ch : std::as_const(m_channels)) {
+                auto* item = qobject_cast<QQuickItem*>(objectById(ch.id));
+                if (!item || !item->isVisible() || item->opacity() <= 0
+                    || !item->contains(item->mapFromScene(point)))
+                    continue;
+                if (!hit || item->z() > hit->z()
+                    || (item->z() == hit->z()
+                        && item->width() * item->height() < hit->width() * hit->height()))
+                    hit = item;
+            }
+            return hit;
+        };
+        if (event->type() == QEvent::Wheel) {
+            auto* wheel = static_cast<QWheelEvent*>(event);
+            if (wheel->modifiers() & Qt::ControlModifier) {
+                QWheelEvent translated(mapFromGlobal(wheel->globalPosition()), wheel->globalPosition(),
+                    wheel->pixelDelta(), wheel->angleDelta(), wheel->buttons(), wheel->modifiers(),
+                    wheel->phase(), wheel->inverted());
+                wheelEvent(&translated);
+                return true;
+            }
+            auto* hit = componentAt(wheel->position());
+            if (!hit || !m_writable.contains(hit->property("my_id").toString()))
+                return true;
+            if (hit->property("my_id").toString() != highlightedObjectId())
+                emit objectSelected(hit);
+        }
+        if (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonDblClick
+            || event->type() == QEvent::MouseMove || event->type() == QEvent::MouseButtonRelease) {
+            auto* mouse = static_cast<QMouseEvent*>(event);
+            auto* h = m_scrollArea->horizontalScrollBar();
+            auto* v = m_scrollArea->verticalScrollBar();
+            if (m_panning) {
+                if (event->type() == QEvent::MouseButtonRelease || !mouse->buttons()) {
+                    m_panning = false;
+                    m_quickWidget->unsetCursor();
+                } else {
+                    const auto delta = m_panOrigin - mouse->globalPosition().toPoint();
+                    h->setValue(delta.x());
+                    v->setValue(delta.y());
+                }
+                return true;
+            }
+            if (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonDblClick) {
+                auto* hit = componentAt(mouse->position());
+                if (mouse->button() == Qt::MiddleButton || (!hit && mouse->button() == Qt::LeftButton)) {
+                    m_panOrigin = mouse->globalPosition().toPoint() + QPoint(h->value(), v->value());
+                    m_panning = true;
+                    m_quickWidget->setCursor(Qt::ClosedHandCursor);
+                    return true;
+                }
+                if (hit && mouse->button() == Qt::LeftButton) {
+                    emit objectSelected(hit);
+                    return !m_writable.contains(hit->property("my_id").toString());
+                }
+                return true;
+            }
+            if (m_writable.isEmpty())
+                return true;
+        }
+    }
+    if (!m_operator && event->type() == QEvent::MouseButtonPress) {
         QQuickItem* item = qobject_cast<QQuickItem*>(watched);
         while (item) {
             if (m_objectPaths.contains(item)) {
@@ -889,6 +964,8 @@ void SimplifiedCabView::clearScene()
 
     m_objectPaths.clear();
     m_objectsById.clear();
+    m_channels.clear();
+    m_rootItem->setProperty("markers", QVariantList());
     m_sceneFilePath.clear();
     m_restorationErrors.clear();
     m_rootItem->setProperty("backgroundSource", QUrl());
@@ -970,4 +1047,256 @@ QString SimplifiedCabView::resolveComponentPath(const QString& componentPath) co
                  << componentPath << "->" << candidate;
     }
     return candidate;
+}
+
+void SimplifiedCabView::setDisplayTestEnabled(bool enabled)
+{
+    if (m_displayTestEnabled == enabled)
+        return;
+    m_displayTestEnabled = enabled;
+    for (auto* object : std::as_const(m_objectsById)) {
+        auto* item = qobject_cast<QQuickItem*>(object);
+        if (!item
+            || !(item->property("supportsWindowCapture").toBool()
+                || item->property("my_type").toString() == "ExternalWindowScreen"))
+            continue;
+        if (auto* area = item->findChild<QQuickItem*>("externalWindowScreenArea"))
+            for (auto* child : area->childItems())
+                if (child->property("viewerLayer").toBool())
+                    delete child;
+        attachExternalWindowCapture(item);
+    }
+}
+
+void SimplifiedCabView::setOperatorView(bool enabled)
+{
+    m_operator = enabled;
+    m_rootItem->setProperty("operatorView", enabled);
+    m_quickWidget->setClearColor(QColor(enabled ? "#212830" : "#1a1a1a"));
+    if (enabled) {
+        m_quickWidget->installEventFilter(this);
+        fitPanel();
+    } else {
+        m_quickWidget->removeEventFilter(this);
+        resetView();
+    }
+}
+
+void SimplifiedCabView::fitPanel()
+{
+    m_fit = true;
+    const auto size = m_scrollArea->maximumViewportSize();
+    if (size.width() < 10 || size.height() < 10)
+        return;
+    m_fitZoom = qMin(double(size.width() - 2) / m_baseWidth, double(size.height() - 2) / m_baseHeight);
+    m_zoom = m_fitZoom;
+    updateZoom();
+}
+
+void SimplifiedCabView::resizeEvent(QResizeEvent* event)
+{
+    QWidget::resizeEvent(event);
+    if (m_operator && m_fit)
+        fitPanel();
+}
+
+void SimplifiedCabView::changeZoom(double factor)
+{
+    m_fit = false;
+    auto* viewport = m_scrollArea->viewport();
+    const auto mid = viewport->rect().center();
+    const auto point = m_rootItem->mapFromScene(m_quickWidget->mapFrom(viewport, mid));
+    m_zoom = qBound(m_fitZoom * .5, m_zoom * factor, qMax(3., m_fitZoom));
+    updateZoom();
+    m_scrollArea->horizontalScrollBar()->setValue(qRound(point.x() * m_zoom) - mid.x());
+    m_scrollArea->verticalScrollBar()->setValue(qRound(point.y() * m_zoom) - mid.y());
+}
+
+void SimplifiedCabView::focusObject(const QString& id)
+{
+    auto* item = qobject_cast<QQuickItem*>(objectById(id));
+    if (!item)
+        return;
+    const auto point = item->mapToItem(m_rootItem, item->boundingRect().center());
+    changeZoom(2.4 * m_fitZoom / m_zoom);
+    const auto mid = m_scrollArea->viewport()->rect().center();
+    m_scrollArea->horizontalScrollBar()->setValue(qRound(point.x() * m_zoom) - mid.x());
+    m_scrollArea->verticalScrollBar()->setValue(qRound(point.y() * m_zoom) - mid.y());
+}
+
+void SimplifiedCabView::setWritableObjects(const QSet<QString>& ids)
+{
+    m_writable = ids;
+    setMarkers(m_markers);
+}
+
+void SimplifiedCabView::setMarkers(bool showAll)
+{
+    m_markers = showAll;
+    if (!m_rootItem)
+        return;
+    QVariantList marks;
+    QSet<QString> drawn;
+    for (const auto& channel : std::as_const(m_channels)) {
+        const auto& id = channel.id;
+        if (drawn.contains(id) || (!showAll && !m_writable.contains(id)))
+            continue;
+        auto* item = qobject_cast<QQuickItem*>(objectById(id));
+        if (!item || !item->isVisible())
+            continue;
+        drawn.insert(id);
+        const auto rect = item->mapRectToItem(m_rootItem, item->boundingRect());
+        marks.append(QVariantMap { { "rect", rect }, { "write", m_writable.contains(id) } });
+    }
+    m_rootItem->setProperty("markers", marks);
+}
+
+QString SimplifiedCabView::componentTitle(const QString& id) const
+{
+    auto* object = objectById(id);
+    if (!object)
+        return id;
+    const auto type = object->property("my_type").toString();
+    const auto subtype = object->property("my_subtype").toString();
+    const auto text = object->property("m_text").toString().simplified();
+    if (!text.isEmpty())
+        return text;
+    static const QMap<QString, QString> titles { { "Su30LandingGear", "Шасси" }, { "Su30Clock", "Часы" },
+        { "Su30RudderTrimToggle", "Триммер РН" }, { "Su30YellowToggle3", "Ближний / дальний" },
+        { "Su30FuelIndicator", "Топливо" }, { "Su30HdgBaroDisplay", "HDG / BARO" },
+        { "Su30RetractExtend", "Носки крыла" }, { "Su30HydraulicIndicator", "Гидросистема" },
+        { "Su30TrainSelector", "Серия" }, { "Su30TargetType", "Тип цели" }, { "TpGain", "Усиление" },
+        { "Su30HmtdsBright", "Яркость" }, { "Su30MasterArmSwitch", "Главный выключатель" },
+        { "Su30RingToggle", "Охлаждение" }, { "EngineRpmIndicator", "Обороты двигателей" },
+        { "AngleOfAttackLoadFactorIndicator", "Угол атаки и перегрузка" },
+        { "WingConfigurationFace", "Крыло и шасси" }, { "clin", "Клин" }, { "Simple_btn_1", "Сброс" },
+        { "Simple_btn_2", "Визуальная коррекция" }, { "Simple_btn_3", "Контроль гидроаккумулятора" },
+        { "VerticalScaleIndicator_1", "Левый тормоз" }, { "VerticalScaleIndicator_2", "Правый тормоз" },
+        { "VerticalScaleIndicator_3", "Гидроаккумулятор" },
+        { "LeftEngineTemperatureIndicator_1", "Температура справа" },
+        { "LeftEngineTemperatureIndicator_2", "Температура слева" },
+        { "StandardTumbler2Position_1", "ПР ручной / авто" }, { "StandardTumbler2Position_2", "Тормоз" },
+        { "StandardTumbler2Position_3", "Отсечка" }, { "StandardTumbler2Position_4", "Воздух / земля" },
+        { "Su30RedTipToggle", "Взрыв / невзрыв" }, { "DiscreteTextIndicator_1", "Режим" },
+        { "DiscreteTextIndicator_2", "Резерв 1" }, { "DiscreteTextIndicator_3", "Резерв 2" },
+        { "DiscreteTextIndicator_4", "Остаток" }, { "RedSafetySwitchVisual_1", "Аварийный сброс" },
+        { "FaultAnnunciator_24", "Шасси выпущены" }, { "RedSafetySwitchVisual_2", "Неупр. пуск" },
+        { "TpGain_1", "Усиление ТП" }, { "RectangularIndicator_1", "Блоки пусты" },
+        { "RectangularIndicator_2", "Бленкер взрыва" } };
+    if (type == "Su30Mfd" || subtype == "Su30Mfd")
+        return object->property("x").toReal() < m_baseWidth / 2 ? tr("Левый МФИ") : tr("Правый МФИ");
+    return titles.value(
+        id, titles.value(id.section('_', 0, 0), titles.value(subtype, titles.value(type, id))));
+}
+
+const SimplifiedCabView::Channel* SimplifiedCabView::channel(const QString& id, const QString& key) const
+{
+    for (const auto& ch : m_channels)
+        if (ch.id == id && ch.key == key)
+            return &ch;
+    return nullptr;
+}
+
+void SimplifiedCabView::collectChannels()
+{
+    m_channels.clear();
+    for (auto it = m_objectsById.cbegin(); it != m_objectsById.cend(); ++it) {
+        auto* obj = it.value();
+        const auto schema = obj->property("propertySchema").toMap();
+        const auto custom = obj->property("customProperties").toMap();
+        auto keys = obj->property("buttonNames").value<QJSValue>().toVariant().toStringList();
+        if (custom.contains("feButton"))
+            keys = { "brightnessMinus", "brightnessPlus", "feButton" };
+        for (auto prop = custom.cbegin(); prop != custom.cend(); ++prop) {
+            Channel ch;
+            ch.id = it.key();
+            ch.key = prop.key();
+            const auto meta = schema.value(ch.key).toMap();
+            ch.bindable = meta.value("bindable").toBool();
+            if (!ch.bindable)
+                continue;
+            const auto type = meta.value("type").toString();
+            if (type == "bool" || type == "boolean") {
+                ch.positions = { QVariantMap { { "value", false }, { "label", "Выкл." } },
+                    QVariantMap { { "value", true }, { "label", "Вкл." } } };
+            } else if (type == "enum") {
+                ch.positions = meta.value("values").toList();
+                if (ch.positions.isEmpty() || ch.key == "fitMode")
+                    continue;
+                ch.pulse = keys.indexOf(ch.key);
+                ch.pulseCount = keys.size();
+            } else if (type == "number") {
+                QVariant lo = meta.value("min"), hi = meta.value("max");
+                if (!hi.isValid() && ch.key.endsWith("Value")) {
+                    const auto prefix = ch.key.chopped(5);
+                    lo = custom.value(prefix + "InputMin");
+                    hi = custom.value(prefix + "InputMax");
+                }
+                if (!hi.isValid() && ch.key == "value") {
+                    lo = custom.value("minimumValue");
+                    hi = custom.value("maximumValue");
+                }
+                if (ch.key == "hdg" || ch.key == "baro") {
+                    lo = 0;
+                    hi = 359;
+                }
+                if (!hi.isValid() || !lo.isValid())
+                    continue;
+                ch.minimum = lo.toDouble();
+                ch.maximum = hi.toDouble();
+                if (ch.minimum == 0 && (ch.maximum == 1 || ch.maximum == 2))
+                    for (int i = 0; i <= int(ch.maximum); ++i)
+                        ch.positions.append(QVariantMap { { "label", QString::number(i) }, { "value", i } });
+            } else
+                continue;
+            m_channels.append(ch);
+        }
+    }
+}
+
+QVariant SimplifiedCabView::Channel::sample(qint64 elapsed) const
+{
+    if (pulse >= 0) {
+        const int interval = pulseCount > 3 ? 400 : 1200;
+        return int((elapsed / interval) % pulseCount == pulse && elapsed % interval < interval * 2 / 3);
+    }
+    const auto second = elapsed / 1000;
+    if (!positions.isEmpty()) {
+        int position = second % positions.size();
+        if (id.startsWith("Su30LandingGear"))
+            position = (second / 3) % 2;
+        if (key.endsWith("GearOn"))
+            position = 1 - (second / 3) % 2;
+        return positions.at(position).toMap().value("value");
+    }
+    const double ratio = (1.0 - std::cos((elapsed % 10000) * M_PI / 5000.0)) * .5;
+    return minimum + (maximum - minimum) * ratio;
+}
+
+QString SimplifiedCabView::Channel::label(const QVariant& value) const
+{
+    if (!value.isValid())
+        return QStringLiteral("—");
+    if (id.startsWith("Su30LandingGear"))
+        return value.toInt() == 0 ? "Выпущены" : "Убраны";
+    if (id.startsWith("Su30RudderTrimToggle"))
+        return QStringList { "Влево", "Нейтраль", "Вправо" }.value(value.toInt());
+    if (id.startsWith("Su30YellowToggle3"))
+        return QStringList { "Дальний", "Авто", "Ближний" }.value(value.toInt());
+    if (key == "visualVariant")
+        return value.toBool() ? "Верхнее" : "Среднее";
+    if (key.endsWith("Seconds"))
+        return QTime(0, 0).addSecs(value.toInt()).toString("HH:mm:ss");
+    static const QMap<QString, QString> names { { "On", "Вкл." }, { "Off", "Выкл." }, { "Up", "Вверх" },
+        { "Down", "Вниз" }, { "Released", "Отпущена" }, { "Pressed", "Нажата" }, { "Position 0", "Выкл." },
+        { "Position 1", "Вкл." } };
+    for (const auto& pos : positions) {
+        const auto p = pos.toMap();
+        if (p.value("value") == value) {
+            const auto s = p.value("label").toString();
+            return names.value(s, s);
+        }
+    }
+    return value.metaType().id() == QMetaType::Double ? QString::number(value.toDouble(), 'g', 5)
+                                                      : value.toString();
 }

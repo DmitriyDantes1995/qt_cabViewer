@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include <QLabel>
 #include "simplifielcabview.h"
 #include "bindingeditorwidget.h"
 
@@ -22,317 +23,90 @@
 #include <QSignalBlocker>
 #include <QMessageBox>
 
+#include "panelinspectorwidget.h"
+#include <QTableWidget>
+#include <QHeaderView>
+#include <QStackedWidget>
+#include <QShortcut>
+#include <QScrollArea>
+#include <QFormLayout>
+#include <QFile>
+#include <QFrame>
+
 namespace {
-const QString kDefaultRanetMemoryName =
-    QStringLiteral("RaNETFileMappingObject");
-const QString kRanetMemoryNameKey =
-    QStringLiteral("ranet/commonMemoryName");
-const QString kRanetModelIndexKey =
-    QStringLiteral("ranet/modelIndex");
-}
-
-MainWindow::MainWindow(QWidget *parent, const QString& simulationRmp)
-    : QMainWindow(parent)
-    , m_simulationRmp(simulationRmp)
-    , m_cabView(nullptr)
-    , m_selectedObject(nullptr)
+QPushButton* button(const QString& text, const char* name = {})
 {
-    setupUi();
-    setupMainView();
-
-    setWindowTitle("Cabina Viewer");
-    resize(1200, 800);
-
-    setupRanet();
-    setupWorkflowConnections();
-
-    if (m_simulationRmp.isEmpty()) {
-        restoreSession();
-        return;
-    }
-    setWindowTitle(tr("Cabina Viewer — Су-27 · ИМИТАЦИЯ"));
-    m_ranetMemoryNameEdit->setText(tr("Су-27 · центральная панель · локальная имитация"));
-    m_ranetMemoryNameEdit->setReadOnly(true);
-    m_ranetModelIndexSpinBox->setReadOnly(true);
-    m_btnLoadRmp->setEnabled(false);
-    m_rmpPathLabel->setText("RMP: " + m_simulationRmp);
-    const QDir scenes(QDir(m_library.libraryPath()).absoluteFilePath("../confJson"));
-    if (!scenes.exists("Su27.bindings.json")
-        || !loadScene(QDir::cleanPath(scenes.absoluteFilePath("Su27.json")))) {
-        m_ranetStatusLabel->setText(tr("Проверьте Su27.json и Su27.bindings.json в confJson"));
-        m_ranetConnectionButton->setEnabled(false);
-        return;
-    }
-    toggleRanetConnection();
+    auto* b = new QPushButton(text);
+    if (name)
+        b->setObjectName(name);
+    b->setCursor(Qt::PointingHandCursor);
+    return b;
 }
 
+QLabel* label(const QString& text, const char* name = "muted")
+{
+    auto* l = new QLabel(text);
+    l->setObjectName(name);
+    l->setTextFormat(Qt::PlainText);
+    return l;
+}
+
+QVBoxLayout* section(QBoxLayout* parent, const QString& title)
+{
+    auto* frame = new QFrame;
+    frame->setObjectName("surface");
+    parent->addWidget(frame, 1);
+    auto* layout = new QVBoxLayout(frame);
+    layout->setContentsMargins(18, 16, 18, 16);
+    layout->setSpacing(10);
+    layout->addWidget(label(title, "subheading"));
+    return layout;
+}
+
+const QString kDefaultRanetMemoryName = QStringLiteral("RaNETFileMappingObject");
+const QString kRanetMemoryNameKey = QStringLiteral("ranet/commonMemoryName");
+const QString kRanetModelIndexKey = QStringLiteral("ranet/modelIndex");
+}
 
 MainWindow::~MainWindow()
 {
-    if (!m_ranetThread) {
-        return;
-    }
+    disconnect(m_bridge, nullptr, this, nullptr);
+    disconnect(m_readRanet, nullptr, this, nullptr);
+    m_bridge->setOperatingMode(Mode::Read);
+    delete m_bridge;
 
     if (m_ranetThread->isRunning()) {
         if (m_readRanet) {
             QMetaObject::invokeMethod(
-                m_readRanet,
-                &ReadRanet::disconnectFromRanet,
-                Qt::BlockingQueuedConnection
-                );
+                m_readRanet, &ReadRanet::disconnectFromRanet, Qt::BlockingQueuedConnection);
         }
 
         m_ranetThread->quit();
 
         if (!m_ranetThread->wait(3000)) {
-            qWarning()
-            << "RaNET thread did not stop within 3000 ms";
+            qWarning() << "RaNET thread did not stop within 3000 ms";
 
             m_ranetThread->wait();
         }
     }
 }
 
-
-void MainWindow::setupUi()
-{
-    setStyleSheet(R"(
-        QMainWindow, BindingEditorWidget { background-color: #1e1e1e; }
-        QToolBar { background-color: #2b2b2b; border: none; padding: 4px; spacing: 6px; }
-        QToolButton { color: #eeeeee; padding: 6px 10px; border-radius: 4px; }
-        QToolButton:hover { background-color: #454c54; }
-        QToolButton:pressed { background-color: #2767a8; }
-        QPushButton {
-            background-color: #3c3c3c;
-            color: #ffffff;
-            border: 1px solid #555555;
-            border-radius: 4px;
-            padding: 6px 12px;
-            min-height: 20px;
-        }
-        QPushButton:enabled:hover { background-color: #4a4a4a; }
-        QPushButton:enabled:pressed { background-color: #2a2a2a; }
-        QPushButton:focus { border-color: #73b7ff; }
-        QPushButton:disabled {
-            background-color: #292c30;
-            color: #92979e;
-            border-color: #3d4248;
-        }
-        QLabel { color: #cccccc; }
-        QLineEdit,
-        QSpinBox,
-        QComboBox {
-            background-color: #2d2d2d;
-            color: #ffffff;
-            border: 1px solid #555555;
-            border-radius: 4px;
-            padding: 5px;
-            min-height: 20px;
-        }
-        QLineEdit:focus,
-        QSpinBox:focus,
-        QComboBox:focus { border-color: #73b7ff; }
-
-        QLineEdit:disabled,
-        QSpinBox:disabled,
-        QComboBox:disabled {
-            background-color: #252525;
-            color: #777777;
-        }
-        QListWidget {
-            background-color: #2d2d2d;
-            color: #cccccc;
-            border: 1px solid #555555;
-            outline: none;
-        }
-        QListWidget::item:selected { background-color: #4a6a8a; }
-        QListWidget::item:hover { background-color: #3a5a7a; }
-    )");
-
-    QWidget* central = new QWidget(this);
-    setCentralWidget(central);
-
-    QVBoxLayout* layout = new QVBoxLayout(central);
-    layout->setSpacing(8);
-    layout->setContentsMargins(8, 8, 8, 8);
-    QHBoxLayout* ranetLayout = new QHBoxLayout();
-
-    QLabel* memoryNameLabel =
-        new QLabel("RaNET memory:", this);
-
-    m_ranetMemoryNameEdit = new QLineEdit(this);
-    m_ranetMemoryNameEdit->setText(kDefaultRanetMemoryName);
-    m_ranetMemoryNameEdit->setMinimumWidth(240);
-    m_ranetMemoryNameEdit->setPlaceholderText(
-        QStringLiteral("CommonMemoryName")
-        );
-
-    QLabel* modelIndexLabel =
-        new QLabel("Model index:", this);
-
-    m_ranetModelIndexSpinBox = new QSpinBox(this);
-    m_ranetModelIndexSpinBox->setRange(
-        0,
-        MaxModelCount - 1
-        );
-    m_ranetModelIndexSpinBox->setValue(
-        MODEL_INDEX_KAB
-        );
-
-    m_ranetConnectionButton =
-        new QPushButton("Connect to RaNET", this);
-    m_ranetConnectionButton->setObjectName("ranetConnection");
-
-    m_ranetStatusLabel =
-        new QLabel("● Disconnected", this);
-
-    m_ranetStatusLabel->setStyleSheet(
-        "color: #aaaaaa; font-weight: bold;"
-        );
-
-    ranetLayout->addWidget(memoryNameLabel);
-    ranetLayout->addWidget(m_ranetMemoryNameEdit, 1);
-    ranetLayout->addWidget(modelIndexLabel);
-    ranetLayout->addWidget(m_ranetModelIndexSpinBox);
-    ranetLayout->addWidget(m_ranetConnectionButton);
-    ranetLayout->addWidget(m_ranetStatusLabel);
-
-    layout->addLayout(ranetLayout);
-
-    QHBoxLayout* operatingModeLayout = new QHBoxLayout();
-    QLabel* operatingModeTitle = new QLabel("RANET SCENE MODE:", this);
-    operatingModeTitle->setStyleSheet(
-        "color: #ffffff; font-size: 15px; font-weight: bold;"
-        );
-
-    m_operatingModeCombo = new QComboBox(this);
-    m_operatingModeCombo->setObjectName("operatingMode");
-    m_operatingModeCombo->addItem(m_simulationRmp.isEmpty() ? "READ" : tr("Автопрогон"),
-                                  static_cast<int>(ModelDataBridge::OperatingMode::Read));
-    m_operatingModeCombo->addItem(m_simulationRmp.isEmpty() ? "WRITE" : tr("Вручную"),
-                                  static_cast<int>(ModelDataBridge::OperatingMode::Write));
-    m_operatingModeCombo->setCurrentIndex(0);
-    m_operatingModeCombo->setMinimumWidth(160);
-
-    m_operatingModeStatusLabel = new QLabel(
-        "READ — Ranet updates component properties",
-        this
-        );
-    m_operatingModeStatusLabel->setStyleSheet(
-        "color: #7CFC98; font-size: 14px; font-weight: bold;"
-        );
-
-    operatingModeLayout->addWidget(operatingModeTitle);
-    operatingModeLayout->addWidget(m_operatingModeCombo);
-    operatingModeLayout->addWidget(m_operatingModeStatusLabel, 1);
-    layout->addLayout(operatingModeLayout);
-
-    m_rmpPathLabel = new QLabel("RMP: not loaded", this);
-    m_scenePathLabel = new QLabel("Scene: not loaded", this);
-    m_bindingsPathLabel = new QLabel("Bindings: not loaded", this);
-
-    m_rmpPathLabel->setWordWrap(true);
-    m_scenePathLabel->setWordWrap(true);
-    m_bindingsPathLabel->setWordWrap(true);
-
-    layout->addWidget(m_rmpPathLabel);
-    layout->addWidget(m_scenePathLabel);
-    layout->addWidget(m_bindingsPathLabel);
-
-    QLabel* workflowLabel = new QLabel(
-        "Workflow: 1) Load RMP → 2) Load Scene JSON → 3) Edit Bindings → 4) Open Panel",
-        this
-        );
-    workflowLabel->setWordWrap(true);
-    layout->addWidget(workflowLabel);
-
-    QHBoxLayout* row1 = new QHBoxLayout();
-    layout->addLayout(row1);
-
-    m_btnLoadRmp = new QPushButton("1. Load RMP", this);
-    m_btnLoadScene = new QPushButton("2. Load Scene JSON", this);
-    m_btnEditBindings = new QPushButton("3. Edit Bindings", this);
-    m_btnOpenPanel = new QPushButton("4. Open Panel && Clear Main", this);
-
-    row1->addWidget(m_btnLoadRmp);
-    row1->addWidget(m_btnLoadScene);
-    if (m_simulationRmp.isEmpty())
-        row1->addWidget(m_btnEditBindings);
-    row1->addWidget(m_btnOpenPanel);
-
-    QHBoxLayout* row2 = new QHBoxLayout();
-    layout->addLayout(row2);
-
-    m_btnExportBindings = new QPushButton("Export Bindings As...", this);
-    m_btnLoadBindings = new QPushButton("Load Bindings Manually", this);
-    m_btnSelectLibrary =
-        new QPushButton("Component Library...", this);
-
-    row2->addWidget(m_btnExportBindings);
-    row2->addWidget(m_btnLoadBindings);
-    row2->addWidget(m_btnSelectLibrary);
-
-    row2->addWidget(new QLabel(m_simulationRmp.isEmpty() ? tr("Cockpit language") : tr("Язык панели"), this));
-    m_cockpitLanguage = new QComboBox(this);
-    m_cockpitLanguage->addItem(QStringLiteral("Русский"), QStringLiteral("ru"));
-    m_cockpitLanguage->addItem(QStringLiteral("English"), QStringLiteral("en"));
-    QSettings settings("qt_cab", "CabinaViewer");
-    const QString language = settings.value("cockpitLanguage", QStringLiteral("ru")).toString();
-    m_cockpitLanguage->setCurrentIndex(qMax(0, m_cockpitLanguage->findData(language)));
-    connect(m_cockpitLanguage, &QComboBox::currentIndexChanged, this, [this] {
-        QSettings settings("qt_cab", "CabinaViewer");
-        settings.setValue("cockpitLanguage", m_cockpitLanguage->currentData());
-    });
-    row2->addWidget(m_cockpitLanguage);
-    if (!m_simulationRmp.isEmpty()) {
-        for (auto* label : {m_rmpPathLabel, m_scenePathLabel, m_bindingsPathLabel, workflowLabel})
-            label->hide();
-        for (auto* button : {m_btnLoadRmp, m_btnLoadScene, m_btnSelectLibrary,
-                             m_btnLoadBindings, m_btnExportBindings, m_btnOpenPanel})
-            button->hide();
-        m_btnEditBindings->setText(tr("Привязки"));
-        row2->insertWidget(0, m_btnEditBindings);
-        m_signalsOnly = new QCheckBox(tr("Только каналы РАНЕТ"), this);
-        m_signalsOnly->setObjectName("signalsOnly");
-        m_signalsOnly->setToolTip(tr("Показать только данные из ModelKab.rmp. Память остаётся тестовой."));
-        m_signalsOnly->setStyleSheet("QCheckBox { color: #e4e9ec; padding: 4px 12px; }");
-        connect(m_signalsOnly, &QCheckBox::toggled, this, [this](bool checked) {
-            m_cabView->setSignalsOnly(checked);
-            if (m_bridge->operatingMode() == ModelDataBridge::OperatingMode::Read)
-                updateOperatingModeUi(ModelDataBridge::OperatingMode::Read);
-        });
-        row2->insertWidget(1, m_signalsOnly);
-        row2->insertStretch(2);
-        m_operatingModeCombo->setEnabled(false);
-        memoryNameLabel->setText(tr("Профиль"));
-        modelIndexLabel->setText(tr("Модель"));
-        operatingModeTitle->setText(tr("Режим"));
-    }
-}
-
-void MainWindow::setupMainView()
-{
-    m_cabView = new SimplifiedCabView(this);
-    bindViewSettings(m_cabView);
-    connect(m_cabView, &SimplifiedCabView::sceneRestorationFailed, this,
-            [this](const QStringList &errors) {
-        QMessageBox::warning(this, tr("Не удалось загрузить сцену"), errors.join('\n'));
-    });
-
-    QWidget* central = centralWidget();
-    QVBoxLayout* layout = qobject_cast<QVBoxLayout*>(central->layout());
-
-    if (layout) {
-        layout->addWidget(m_cabView, 1);
-    }
-
-    connect(m_cabView, &SimplifiedCabView::objectSelected,
-            this, &MainWindow::onObjectSelected);
-}
-
 void MainWindow::bindViewSettings(SimplifiedCabView* view)
 {
-    view->setDisplayTestEnabled(!m_simulationRmp.isEmpty());
+    view->setOperatorView(true);
+    view->setSignalsOnly(m_bridge->operatingMode() != Mode::Simulation);
+    view->setDisplayTestEnabled(m_bridge->operatingMode() == Mode::Simulation);
+    connect(view, &SimplifiedCabView::objectSelected, this, [this, view](QObject* obj) {
+        for (const auto& item : m_bridge->cabViewsForUi()) {
+            const auto name = item.toMap()["name"].toString();
+            if (view == m_bridge->cabViewByName(name) && name != m_viewName) {
+                m_viewName = name;
+                rebuildComponents();
+            }
+        }
+        m_search->clear();
+        selectComponent(obj->property("my_id").toString());
+    });
     const auto applyLibrary = [this, view] {
         view->setComponentLibraryPath(m_library.libraryPath());
     };
@@ -345,348 +119,898 @@ void MainWindow::bindViewSettings(SimplifiedCabView* view)
     connect(m_cockpitLanguage, &QComboBox::currentIndexChanged, view, applyLanguage);
 }
 
+MainWindow::MainWindow(QWidget* parent, const QString& simulationRmp)
+    : QMainWindow(parent)
+    , m_simulationRmp(simulationRmp)
+{
+    QFile style(":/viewer.qss");
+    if (style.open(QFile::ReadOnly))
+        setStyleSheet(QString::fromUtf8(style.readAll()));
+    resize(1390, 880);
+    m_cabView = new SimplifiedCabView(this);
+    m_readRanet = new ReadRanet;
+    m_bindingManager = new BindingManager(this);
+    m_bridge = new ModelDataBridge(m_readRanet, m_cabView, m_bindingManager, this);
+    setupUi();
+    bindViewSettings(m_cabView);
+    setupRanet();
+    connect(m_cabView, &SimplifiedCabView::sceneRestorationFailed, this, [this](const QStringList& errors) {
+        QMessageBox::warning(this, tr("Не удалось загрузить сцену"), errors.join('\n'));
+    });
+    connect(
+        m_bridge, &ModelDataBridge::viewsChanged, this, &MainWindow::rebuildComponents, Qt::QueuedConnection);
+    connect(m_bindingManager, &BindingManager::stateChanged, this, [this] {
+        updateBindingsPathLabel();
+        m_bridge->refreshBindings();
+        updateAccess();
+    });
+    connect(m_bindingEditor, &BindingEditorWidget::saveRequested, this, [this](const PropertyBinding& b) {
+        if (m_bindingManager->addOrUpdateBinding(b) || m_bindingManager->hasUnsavedChanges())
+            saveBindings();
+        rebuildComponents();
+    });
+    connect(m_bindingEditor, &BindingEditorWidget::removeRequested, this,
+        [this](const QString& id, const QString& key) {
+            if (m_bindingManager->removeBinding(id, key))
+                saveBindings();
+            rebuildComponents();
+        });
+    connect(m_bindingEditor, &BindingEditorWidget::selected, this,
+        [this](const QString& view, const QString& id, const QString& key) {
+            if (m_viewName != view) {
+                m_viewName = view;
+                rebuildComponents();
+            }
+            selectComponent(id, key);
+        });
+    connect(m_bindingEditor, &BindingEditorWidget::panelRequested, this, [this] { showPage(Panel); });
+    connect(m_bindingEditor, &BindingEditorWidget::inspectRequested, this, [this] { showPage(Inspector); });
+    connect(m_inspector, &PanelInspectorWidget::refreshRequested, this, &MainWindow::refreshInspector);
+    connect(m_inspector, &PanelInspectorWidget::editRequested, this,
+        [this](const QString& id, const QString& key) {
+            selectComponent(id, key);
+            openBindingEditor();
+        });
+    auto* timer = new QTimer(this);
+    connect(timer, &QTimer::timeout, this, &MainWindow::refreshValues);
+    timer->start(160);
+    updateBindingsPathLabel();
+    if (m_simulationRmp.isEmpty()) {
+        restoreSession();
+        showPage(m_cabView->scenePath().isEmpty() ? Files : Panel);
+    } else {
+        const QDir scenes(QDir(m_library.libraryPath()).absoluteFilePath("../confJson"));
+        const bool ok = loadScene(QDir::cleanPath(scenes.absoluteFilePath("Su27.json")));
+        loadMaps({ m_simulationRmp });
+        requestMode(Mode::Simulation);
+        if (!ok)
+            showPage(Files);
+    }
+    rebuildComponents();
+}
+
+void MainWindow::setupUi()
+{
+    auto* root = new QWidget;
+    root->setObjectName("base");
+    setCentralWidget(root);
+    auto* layout = new QVBoxLayout(root);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+    const auto row = [&](const char* name) {
+        auto* frame = new QFrame;
+        frame->setObjectName(name);
+        layout->addWidget(frame);
+        auto* box = new QHBoxLayout(frame);
+        box->setContentsMargins(16, 9, 16, 9);
+        box->setSpacing(6);
+        return box;
+    };
+    auto* nav = row("header");
+    auto* mark = label("✈");
+    mark->setStyleSheet("font:23pt 'Segoe UI Symbol';color:#79dfef");
+    nav->addWidget(mark);
+    auto* brand = new QVBoxLayout;
+    brand->setSpacing(0);
+    brand->addWidget(m_title = label("Cabina Viewer", "subheading"));
+    brand->addWidget(m_caption = label(tr("Рабочее место")));
+    nav->addLayout(brand);
+    nav->addStretch();
+    const QStringList pages { tr("Панель"), tr("Файлы"), tr("Привязки"), tr("Инспектор"), tr("РАНЕТ") };
+    const char* names[] = { "navPanel", "navFiles", "navBindings", "navInspector", "navNetwork" };
+    for (int i = 0; i < pages.size(); ++i) {
+        if (i == Network)
+            nav->addStretch();
+        auto* b = button(pages[i], names[i]);
+        b->setCheckable(true);
+        b->setProperty("nav", i != Network);
+        nav->addWidget(b);
+        m_nav << b;
+        connect(b, &QPushButton::clicked, this, [this, i] {
+            if (i == Network)
+                m_target = Mode::Read;
+            showPage(Page(i));
+        });
+    }
+    auto* modes = row("rail");
+    m_modes = { button(tr("↓  Чтение"), "modeRead"), button(tr("↑  Запись"), "modeWrite"),
+        button(tr("↻  Имитация"), "modeSimulation") };
+    for (int i = 0; i < m_modes.size(); ++i) {
+        auto* b = m_modes[i];
+        b->setCheckable(true);
+        modes->addWidget(b);
+        connect(b, &QPushButton::clicked, this, [this, i] { requestMode(Mode(i)); });
+    }
+    modes->addSpacing(10);
+    modes->addWidget(m_help = label({}, "hint"), 1);
+    m_help->setWordWrap(true);
+    m_help->setMinimumWidth(140);
+    m_cycle = new QWidget;
+    auto* controls = new QHBoxLayout(m_cycle);
+    controls->setContentsMargins(0, 0, 0, 0);
+    m_speed = new QComboBox;
+    m_speed->setObjectName("cycleSpeed");
+    m_speed->addItem("0,5 ×", .5);
+    m_speed->addItem("1 ×", 1.);
+    m_speed->addItem("2 ×", 2.);
+    m_speed->setCurrentIndex(1);
+    controls->addWidget(m_speed);
+    controls->addWidget(m_pause = button(tr("Ⅱ  Пауза"), "pauseSimulation"));
+    controls->addWidget(m_step = button(tr("▷  Шаг"), "stepSimulation"));
+    modes->addWidget(m_cycle);
+    connect(m_speed, &QComboBox::currentIndexChanged, this,
+        [this] { m_bridge->setSimulationRate(m_speed->currentData().toDouble()); });
+    connect(m_pause, &QPushButton::clicked, this, [this] {
+        m_bridge->setSimulationPaused(!m_bridge->simulationPaused());
+        updateStatus();
+    });
+    connect(m_step, &QPushButton::clicked, this, [this] {
+        m_bridge->stepSimulation();
+        updateStatus();
+        refreshValues();
+    });
+
+    m_pages = new QStackedWidget;
+    layout->addWidget(m_pages, 1);
+    const auto addForm = [this](QWidget* form) {
+        auto* scroll = new QScrollArea;
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setWidgetResizable(true);
+        form->setObjectName("base");
+        scroll->setWidget(form);
+        form->setAttribute(Qt::WA_StyledBackground, true);
+        form->setAutoFillBackground(false);
+        scroll->viewport()->setObjectName("base");
+        m_pages->addWidget(scroll);
+    };
+    m_pages->addWidget(panelPage());
+    addForm(filesPage());
+    addForm(m_bindingEditor = new BindingEditorWidget(m_bridge, m_bindingManager, this));
+    m_pages->addWidget(m_inspector = new PanelInspectorWidget);
+    addForm(networkPage());
+    auto* footer = row("rail");
+    footer->addWidget(m_status = label({}, "state"));
+    footer->addStretch();
+    footer->addWidget(m_count = label({}));
+    footer->addStretch();
+    footer->addWidget(m_filename = label({}));
+}
+
+QWidget* MainWindow::panelPage()
+{
+    auto* page = new QWidget;
+    auto* box = new QHBoxLayout(page);
+    box->setContentsMargins(0, 0, 0, 0);
+    box->setSpacing(0);
+    auto* board = new QFrame;
+    board->setObjectName("board");
+    box->addWidget(board, 1);
+    auto* main = new QVBoxLayout(board);
+    main->setContentsMargins(10, 8, 10, 5);
+    auto* controls = new QHBoxLayout;
+    controls->setContentsMargins(0, 0, 0, 0);
+    controls->setSpacing(4);
+    main->addLayout(controls);
+    const auto action = [controls](const QString& text, const char* name) {
+        auto* b = button(text, name);
+        controls->addWidget(b);
+        return b;
+    };
+    connect(action("−", "zoomOut"), &QPushButton::clicked, this, [this] { m_cabView->changeZoom(.8); });
+    controls->addWidget(m_zoom = label("100%", "zoom"));
+    m_zoom->setMinimumWidth(46);
+    m_zoom->setAlignment(Qt::AlignCenter);
+    connect(m_cabView, &SimplifiedCabView::zoomChanged, this,
+        [this](int p) { m_zoom->setText(QString::number(p) + "%"); });
+    connect(action("+", "zoomIn"), &QPushButton::clicked, this, [this] { m_cabView->changeZoom(1.25); });
+    connect(
+        action(tr("Вписать"), "fitPanel"), &QPushButton::clicked, m_cabView, &SimplifiedCabView::fitPanel);
+    connect(action(tr("К прибору"), "focusObject"), &QPushButton::clicked, this,
+        [this] { activeView()->focusObject(m_id); });
+    m_mark = action(tr("Метки"), "markers");
+    m_mark->setCheckable(true);
+    connect(m_mark, &QPushButton::toggled, this, [this](bool on) { activeView()->setMarkers(on); });
+    controls->addStretch();
+    auto* full = action("F11", "fullScreen");
+    full->setToolTip(tr("Полный экран · F11"));
+    full->setShortcut(Qt::Key_F11);
+    connect(
+        full, &QPushButton::clicked, this, [this] { isFullScreen() ? showMaximized() : showFullScreen(); });
+    m_panelButton = action(tr("↗ Окно"), "openPanel");
+    connect(m_panelButton, &QPushButton::clicked, this, &MainWindow::openCurrentSceneAsPanelWindow);
+    auto* toggle = action("◫", "toggleSidebar");
+    toggle->setToolTip(tr("Показать или скрыть компоненты"));
+    toggle->setCheckable(true);
+    toggle->setChecked(true);
+    main->addWidget(m_cabView, 1);
+    m_return = button(tr("Вернуть панель из отдельного окна"), "returnPanel");
+    main->addWidget(m_return, 0, Qt::AlignCenter);
+    connect(m_return, &QPushButton::clicked, this, [this] { returnPanel(m_external); });
+    main->addWidget(m_feedback = label({}));
+    auto* side = new QFrame;
+    side->setObjectName("side");
+    side->setFixedWidth(310);
+    connect(toggle, &QPushButton::toggled, side, &QWidget::setVisible);
+    box->addWidget(side);
+    auto* sidebar = new QVBoxLayout(side);
+    sidebar->setContentsMargins(14, 14, 14, 12);
+    auto* head = new QHBoxLayout;
+    head->addWidget(label(tr("Компоненты"), "subheading"));
+    head->addStretch();
+    head->addWidget(m_total = label({}));
+    sidebar->addLayout(head);
+    m_views = new QComboBox;
+    sidebar->addWidget(m_views);
+    connect(m_views, &QComboBox::activated, this, [this] {
+        m_viewName = m_views->currentData().toString();
+        rebuildComponents();
+    });
+    m_search = new QLineEdit;
+    m_search->setObjectName("componentSearch");
+    m_search->setClearButtonEnabled(true);
+    m_search->setPlaceholderText(tr("Название, ID или сигнал"));
+    sidebar->addWidget(m_search);
+    m_components = new QTableWidget(0, 2);
+    m_components->setObjectName("components");
+    m_components->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_components->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_components->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_components->verticalHeader()->hide();
+    m_components->horizontalHeader()->hide();
+    m_components->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    m_components->setColumnWidth(1, 105);
+    m_components->verticalHeader()->setDefaultSectionSize(34);
+    m_components->setShowGrid(false);
+    m_components->setWordWrap(false);
+    sidebar->addWidget(m_components, 1);
+    connect(m_components, &QTableWidget::cellClicked, this,
+        [this](int row, int) { selectComponent(m_components->item(row, 0)->data(Qt::UserRole).toString()); });
+    connect(
+        m_components, &QTableWidget::cellDoubleClicked, this, [this] { activeView()->focusObject(m_id); });
+    connect(m_search, &QLineEdit::textChanged, this, [this](const QString& text) {
+        int count = 0;
+        for (int i = 0; i < m_components->rowCount(); ++i) {
+            const auto* item = m_components->item(i, 0);
+            const bool match = item->toolTip().contains(text.trimmed(), Qt::CaseInsensitive);
+            m_components->setRowHidden(i, !match);
+            count += match;
+        }
+        m_total->setText(QString::number(count));
+    });
+    auto* details = section(sidebar, tr("Выбранный компонент"));
+    sidebar->setStretch(sidebar->count() - 1, 0);
+    details->setContentsMargins(12, 10, 12, 10);
+    details->setSpacing(5);
+    details->addWidget(m_selection = label({}, "name"));
+    m_selection->setWordWrap(true);
+    details->addWidget(m_property = new QComboBox);
+    m_property->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    connect(m_property, &QComboBox::activated, this, [this] {
+        m_key = m_property->currentText();
+        refreshValues();
+    });
+    details->addWidget(m_value = label({}, "liveCell"));
+    details->addWidget(m_source = label({}));
+    m_source->setWordWrap(true);
+    details->addWidget(m_details = label({}));
+    details->addWidget(m_bind = button(tr("Привязка компонента"), "editComponent"));
+    connect(m_bind, &QPushButton::clicked, this, &MainWindow::openBindingEditor);
+    return page;
+}
+
+QWidget* MainWindow::filesPage()
+{
+    auto* page = new QWidget;
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(26, 20, 26, 18);
+    layout->setSpacing(12);
+    auto* title = new QHBoxLayout;
+    layout->addLayout(title);
+    title->addWidget(label(tr("Файлы проекта"), "heading"));
+    title->addStretch();
+    auto* back = button(tr("К панели"));
+    title->addWidget(back);
+    connect(back, &QPushButton::clicked, this, [this] { showPage(Panel); });
+    const auto file = [layout](const QString& name, QLabel*& path, const QString& action, const char* id) {
+        auto* frame = new QFrame;
+        frame->setObjectName("surface");
+        layout->addWidget(frame);
+        auto* row = new QHBoxLayout(frame);
+        row->setContentsMargins(16, 12, 16, 12);
+        auto* text = new QVBoxLayout;
+        text->addWidget(label(name, "subheading"));
+        path = label(tr("Не выбрано"));
+        path->setWordWrap(true);
+        path->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        path->setMinimumWidth(100);
+        text->addWidget(path);
+        row->addLayout(text, 1);
+        auto* b = button(action, id);
+        row->addWidget(b);
+        return b;
+    };
+    connect(file(tr("Библиотека компонентов"), m_libraryPath, tr("Выбрать папку"), "chooseLibrary"),
+        &QPushButton::clicked, this, &MainWindow::selectComponentLibrary);
+    m_libraryPath->setText(QDir::toNativeSeparators(m_library.libraryPath()));
+    connect(&m_library, &ComponentLibrarySettings::libraryPathChanged, this,
+        [this] { m_libraryPath->setText(QDir::toNativeSeparators(m_library.libraryPath())); });
+    connect(file(tr("Сцена  ·  JSON"), m_scenePathLabel, tr("Открыть сцену"), "chooseScene"),
+        &QPushButton::clicked, this, &MainWindow::onLoadJson);
+    m_loadRmp = file(tr("Карты сигналов  ·  RMP"), m_rmpPathLabel, tr("Выбрать карты"), "chooseMaps");
+    connect(m_loadRmp, &QPushButton::clicked, this, [this] {
+        const auto files = QFileDialog::getOpenFileNames(this, tr("Выберите одну или несколько карт"),
+            QFileInfo(m_loadedRmpPaths.value(0)).absolutePath(), tr("Карты РАНЕТ (*.rmp)"));
+        if (!files.isEmpty())
+            loadMaps(files);
+    });
+    layout->addWidget(m_catalogStatus = label({}));
+    m_catalogStatus->setWordWrap(true);
+    auto* open = file(tr("Привязки  ·  JSON"), m_bindingsPathLabel, tr("Открыть"), "chooseBindings");
+    connect(open, &QPushButton::clicked, this, &MainWindow::loadBindingsManually);
+    auto* save = button(tr("Сохранить как…"), "exportBindings");
+    open->parentWidget()->layout()->addWidget(save);
+    connect(save, &QPushButton::clicked, this, &MainWindow::exportBindingsAs);
+    auto* tools = new QHBoxLayout;
+    layout->addLayout(tools);
+    tools->addWidget(label(tr("Язык приборов"), "name"));
+    m_cockpitLanguage = new QComboBox;
+    m_cockpitLanguage->addItem("Русский", "ru");
+    m_cockpitLanguage->addItem("English", "en");
+    QSettings settings("qt_cab", "CabinaViewer");
+    m_cockpitLanguage->setCurrentIndex(
+        qMax(0, m_cockpitLanguage->findData(settings.value("cockpitLanguage", "ru"))));
+    connect(m_cockpitLanguage, &QComboBox::currentIndexChanged, this, [this] {
+        if (m_simulationRmp.isEmpty())
+            QSettings("qt_cab", "CabinaViewer").setValue("cockpitLanguage", m_cockpitLanguage->currentData());
+    });
+    tools->addWidget(m_cockpitLanguage);
+    tools->addStretch();
+    auto* external = button(tr("↗ Отдельное окно"));
+    tools->addWidget(external);
+    connect(external, &QPushButton::clicked, this, &MainWindow::openCurrentSceneAsPanelWindow);
+    layout->addWidget(
+        label(tr("При открытии сцены Viewer ищет рядом с ней одноимённый файл .bindings.json.")));
+    layout->addStretch();
+    return page;
+}
+
+QWidget* MainWindow::networkPage()
+{
+    auto* page = new QWidget;
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(26, 20, 26, 18);
+    auto* head = new QHBoxLayout;
+    layout->addLayout(head);
+    head->addWidget(label(tr("Подключение к РАНЕТ"), "heading"));
+    head->addStretch();
+    auto* back = button(tr("К панели"));
+    head->addWidget(back);
+    connect(back, &QPushButton::clicked, this, [this] { showPage(Panel); });
+    auto* cards = new QHBoxLayout;
+    cards->setSpacing(16);
+    layout->addLayout(cards);
+    auto* inputs = section(cards, tr("Параметры подключения"));
+    m_isolated = new QCheckBox(tr("Тестовая память  ·  без стенда"));
+    m_isolated->setObjectName("isolated");
+    m_isolated->setChecked(true);
+    inputs->addWidget(m_isolated);
+    inputs->addWidget(label(tr("Имя общей памяти стенда")));
+    m_ranetMemoryNameEdit = new QLineEdit(kDefaultRanetMemoryName);
+    inputs->addWidget(m_ranetMemoryNameEdit);
+    inputs->addWidget(label(tr("Индекс модели")));
+    m_ranetModelIndexSpinBox = new QSpinBox;
+    m_ranetModelIndexSpinBox->setObjectName("modelIndex");
+    m_ranetModelIndexSpinBox->setRange(0, MaxModelCount - 1);
+    m_ranetModelIndexSpinBox->setValue(MODEL_INDEX_KAB);
+    inputs->addWidget(m_ranetModelIndexSpinBox);
+    auto* files = button(tr("Выбрать карты и файлы проекта"));
+    inputs->addWidget(files);
+    inputs->addStretch();
+    connect(files, &QPushButton::clicked, this, [this] { showPage(Files); });
+    auto* checks = section(cards, tr("Проверка соединения"));
+    m_check = label({}, "summary");
+    m_check->setWordWrap(true);
+    m_check->setObjectName("connectionChecks");
+    checks->addWidget(m_check);
+    auto* inspector = button(tr("Проверить привязки в инспекторе"));
+    checks->addWidget(inspector);
+    connect(inspector, &QPushButton::clicked, this, [this] { showPage(Inspector); });
+    checks->addStretch();
+    checks->addWidget(m_ranetStatusLabel = label({}));
+    m_ranetStatusLabel->setWordWrap(true);
+    m_ranetConnectionButton = button({}, "ranetConnection");
+    m_ranetConnectionButton->setProperty("primary", true);
+    checks->addWidget(m_ranetConnectionButton);
+    connect(m_ranetConnectionButton, &QPushButton::clicked, this, &MainWindow::changeConnection);
+    connect(m_ranetModelIndexSpinBox, &QSpinBox::valueChanged, this, &MainWindow::updateStatus);
+    connect(m_ranetMemoryNameEdit, &QLineEdit::textChanged, this, &MainWindow::updateStatus);
+    connect(m_isolated, &QCheckBox::toggled, this, &MainWindow::updateAccess);
+    layout->addWidget(label(m_simulationRmp.isEmpty()
+            ? tr("Подключение к стенду доступно только после отключения тестовой памяти. Запись включается "
+                 "отдельно.")
+            : tr("Изолированный запуск. Подключение к настоящему стенду заблокировано.")));
+    layout->addStretch();
+    return page;
+}
+
 void MainWindow::setupRanet()
 {
-    m_readRanet = new ReadRanet();
-    m_bindingManager = new BindingManager(this);
-    connect(m_bindingManager, &BindingManager::stateChanged,
-            this, &MainWindow::updateBindingsPathLabel);
-
-    m_bridge = new ModelDataBridge(
-        m_readRanet,
-        m_cabView,
-        m_bindingManager,
-        this
-        );
-
     m_ranetThread = new QThread(this);
-
     m_readRanet->moveToThread(m_ranetThread);
-
+    connect(m_ranetThread, &QThread::finished, m_readRanet, &QObject::deleteLater);
     connect(m_readRanet, &ReadRanet::newData, this, [this](const ReadRanet::Snapshot& snapshot) {
         const auto& previous = m_bridge->latestSnapshot();
-        const bool startMode = snapshot.simulated() && (!previous.simulated()
-            || (snapshot.automaticTimeMs() >= 0) != (previous.automaticTimeMs() >= 0));
-        // Deliver the first frame in READ, then enable input for the manual exercise.
-        if (startMode)
-            m_bridge->setOperatingMode(ModelDataBridge::OperatingMode::Read);
+        const bool changed
+            = previous.hasData() != snapshot.hasData() || previous.writable() != snapshot.writable();
         m_bridge->onNewData(snapshot);
-        if (startMode) {
-            const auto issues = m_bindingManager->validate(m_cabView, snapshot);
-            if (!issues.isEmpty()) {
-                m_ranetStatusLabel->setText(tr("Ошибок привязок %1").arg(issues.size()));
-                m_ranetStatusLabel->setToolTip(issues.join('\n'));
-                m_operatingModeCombo->setEnabled(false);
-                return;
+        if (m_bridge->operatingMode() == Mode::Write)
+            refreshValues();
+        if (m_connecting && m_connected && snapshot.hasData()
+            && (!snapshot.simulated() || (snapshot.automaticTimeMs() >= 0) == (m_target == Mode::Read))) {
+            m_connecting = false;
+            if (m_target == Mode::Write && snapshot.writable())
+                m_bridge->setOperatingMode(Mode::Write);
+            updateAccess();
+        } else if (changed) {
+            if (!snapshot.writable() && m_bridge->operatingMode() == Mode::Write) {
+                m_bridge->setOperatingMode(Mode::Read);
+                m_feedback->setText(tr("Запись отключена по состоянию модели"));
             }
-            if (snapshot.automaticTimeMs() < 0)
-                m_bridge->setOperatingMode(ModelDataBridge::OperatingMode::Write);
-            m_operatingModeCombo->setEnabled(true);
+            updateAccess();
         }
-    }, Qt::QueuedConnection);
-    connect(m_readRanet, &ReadRanet::sourcesChanged, this, [this]() {
-        if (m_bindingEditor)
-            refreshBindingEditor(m_bindingEditor);
-    }, Qt::QueuedConnection);
+    });
+    connect(m_readRanet, &ReadRanet::connected, this, [this] {
+        m_connected = true;
+        updateStatus();
+    });
+    connect(m_readRanet, &ReadRanet::disconnected, this, [this] {
+        m_connected = false;
+        m_connecting = false;
+        m_feedback->clear();
+        updateAccess();
+    });
+    connect(m_readRanet, &ReadRanet::connectionFailed, this, [this](const QString& message) {
+        m_connected = false;
+        m_connecting = false;
+        m_connectionError = message;
+        m_bridge->setOperatingMode(Mode::Read);
+        updateAccess();
+        showPage(Network);
+    });
     connect(
-        m_readRanet,
-        &ReadRanet::connected,
-        this,
-        [this](
-            const QString& commonMemoryName,
-            int modelIndex)
-        {
-            m_ranetConnected = true;
-            m_operatingModeCombo->setEnabled(m_simulationRmp.isEmpty());
-
-            m_ranetConnectionButton->setEnabled(true);
-            m_ranetConnectionButton->setText(
-                m_simulationRmp.isEmpty() ? tr("Disconnect") : tr("Остановить имитацию")
-                );
-
-            m_ranetMemoryNameEdit->setEnabled(false);
-            m_ranetModelIndexSpinBox->setEnabled(false);
-
-            m_ranetStatusLabel->setText(m_simulationRmp.isEmpty()
-                ? tr("● Connected: %1, index %2").arg(commonMemoryName).arg(modelIndex)
-                : tr("● ИМИТАЦИЯ · Привязок %1").arg(m_bindingManager->bindings().size()));
-
-            m_ranetStatusLabel->setStyleSheet(
-                "color: #5fd35f; font-weight: bold;"
-                );
+        m_readRanet, &ReadRanet::controlWritten, this, [this](const QString& name, const QVariant& value) {
+            if (m_bridge->operatingMode() == Mode::Write)
+                m_feedback->setText(tr("Записано   ·   %1  ←  %2").arg(name, value.toString()));
+        });
+    connect(m_readRanet, &ReadRanet::controlRejected, this, [this](const QString& name) {
+        if (m_bridge->operatingMode() == Mode::Write) {
+            requestMode(Mode::Read);
+            m_feedback->setText(tr("Запись отклонена   ·   %1").arg(name));
         }
-        );
-
-    connect(
-        m_readRanet,
-        &ReadRanet::disconnected,
-        this,
-        [this]()
-        {
-            m_ranetConnected = false;
-            if (!m_simulationRmp.isEmpty())
-                m_operatingModeCombo->setEnabled(false);
-
-            m_ranetConnectionButton->setEnabled(true);
-            m_ranetConnectionButton->setText(
-                m_simulationRmp.isEmpty() ? tr("Connect to RaNET") : tr("Запустить имитацию")
-                );
-
-            m_ranetMemoryNameEdit->setEnabled(true);
-            m_ranetModelIndexSpinBox->setEnabled(true);
-
-            m_ranetStatusLabel->setText(
-                "● Disconnected"
-                );
-
-            m_ranetStatusLabel->setStyleSheet(
-                "color: #aaaaaa; font-weight: bold;"
-                );
-        }
-        );
-
-    connect(
-        m_readRanet,
-        &ReadRanet::connectionFailed,
-        this,
-        [this](const QString& errorMessage)
-        {
-            m_ranetConnected = false;
-            if (!m_simulationRmp.isEmpty())
-                m_operatingModeCombo->setEnabled(false);
-
-            m_ranetConnectionButton->setEnabled(true);
-            m_ranetConnectionButton->setText(
-                m_simulationRmp.isEmpty() ? tr("Connect to RaNET") : tr("Запустить имитацию")
-                );
-
-            m_ranetMemoryNameEdit->setEnabled(true);
-            m_ranetModelIndexSpinBox->setEnabled(true);
-
-            m_ranetStatusLabel->setText(
-                "● " + errorMessage
-                );
-
-            m_ranetStatusLabel->setToolTip(
-                errorMessage
-                );
-
-            m_ranetStatusLabel->setStyleSheet(
-                "color: #e06c75; font-weight: bold;"
-                );
-        }
-        );
-
-    connect(
-        m_ranetThread,
-        &QThread::finished,
-        m_readRanet,
-        &QObject::deleteLater
-        );
-
+    });
+    connect(m_readRanet, &ReadRanet::catalogResult, this,
+        [this](const QStringList& paths, const QString& error, int duplicates) {
+            m_loading = false;
+            m_catalogError = error;
+            if (error.isEmpty()) {
+                m_loadedRmpPaths = paths;
+                m_duplicates = duplicates;
+                m_rmpPathLabel->setText(QDir::toNativeSeparators(paths.join("\n")));
+                const auto indices = m_bridge->latestSnapshot().modelIndices();
+                if (indices.size() == 1 && !m_simulationRmp.isEmpty())
+                    m_ranetModelIndexSpinBox->setValue(indices.first());
+            }
+            updateAccess();
+            if (m_pages->currentIndex() == Bindings)
+                openBindingEditor();
+            if (!error.isEmpty())
+                showPage(Files);
+        });
     m_ranetThread->start();
 }
 
-void MainWindow::setupWorkflowConnections()
+void MainWindow::loadMaps(const QStringList& paths)
 {
-    connect(m_ranetMemoryNameEdit, &QLineEdit::editingFinished,
-            this, &MainWindow::saveRanetConnectionSettings);
-    connect(m_ranetModelIndexSpinBox, qOverload<int>(&QSpinBox::valueChanged),
-            this, [this](int) { saveRanetConnectionSettings(); });
+    m_loading = true;
+    updateStatus();
+    QMetaObject::invokeMethod(
+        m_readRanet, [reader = m_readRanet, paths] { reader->loadSourcesFromRmpFiles(paths); });
+}
 
-    connect(
-        m_operatingModeCombo,
-        qOverload<int>(&QComboBox::currentIndexChanged),
-        this,
-        [this](int index) {
-            if (!m_bridge)
-                return;
-
-            const ModelDataBridge::OperatingMode mode =
-                static_cast<ModelDataBridge::OperatingMode>(
-                    m_operatingModeCombo->itemData(index).toInt()
-                    );
-
-            if (!m_simulationRmp.isEmpty()) {
-                m_operatingModeCombo->setEnabled(false);
-                const bool automatic = mode == ModelDataBridge::OperatingMode::Read;
-                QMetaObject::invokeMethod(m_readRanet,
-                    [reader = m_readRanet, automatic] { reader->setSimulationAutomatic(automatic); },
-                    Qt::QueuedConnection);
-                return;
-            }
+void MainWindow::requestMode(Mode mode)
+{
+    if (m_connecting)
+        return;
+    m_target = mode;
+    m_connectionError.clear();
+    m_feedback->clear();
+    if (mode == Mode::Simulation) {
+        m_bridge->setOperatingMode(mode);
+        if (m_connected) {
+            m_connecting = true;
+            QMetaObject::invokeMethod(m_readRanet, &ReadRanet::disconnectFromRanet);
+        }
+    } else if (!m_connected) {
+        showPage(Network);
+        return;
+    } else if (m_bridge->operatingMode() != mode) {
+        if (m_bridge->latestSnapshot().simulated()) {
+            m_bridge->setOperatingMode(Mode::Read);
+            m_connecting = true;
+            QMetaObject::invokeMethod(m_readRanet,
+                [reader = m_readRanet, mode] { reader->setSimulationAutomatic(mode == Mode::Read); });
+        } else {
             m_bridge->setOperatingMode(mode);
         }
-        );
-
-    connect(
-        m_bridge,
-        &ModelDataBridge::operatingModeChanged,
-        this,
-        &MainWindow::updateOperatingModeUi
-        );
-
-    updateOperatingModeUi(m_bridge->operatingMode());
-
-    connect(m_btnLoadRmp, &QPushButton::clicked,
-            this, &MainWindow::loadRmpFiles);
-
-    connect(m_btnLoadScene, &QPushButton::clicked,
-            this, &MainWindow::onLoadJson);
-
-    connect(m_btnEditBindings, &QPushButton::clicked,
-            this, &MainWindow::openBindingEditor);
-
-    connect(m_btnOpenPanel, &QPushButton::clicked,
-            this, &MainWindow::openCurrentSceneAsPanelWindow);
-
-    connect(m_btnExportBindings, &QPushButton::clicked,
-            this, &MainWindow::exportBindingsAs);
-
-    connect(m_btnLoadBindings, &QPushButton::clicked,
-            this, &MainWindow::loadBindingsManually);
-    connect(  m_btnSelectLibrary,  &QPushButton::clicked,  this, &MainWindow::selectComponentLibrary   );
-    connect( m_ranetConnectionButton, &QPushButton::clicked, this, &MainWindow::toggleRanetConnection );
+    }
+    updateAccess();
+    showPage(Panel);
 }
 
-void MainWindow::toggleRanetConnection()
+void MainWindow::changeConnection()
 {
-    if (!m_readRanet || !m_ranetThread) {
-        return;
-    }
-
-    if (!m_ranetThread->isRunning()) {
-        m_ranetStatusLabel->setText(
-            "● RaNET worker thread is not running"
-            );
-
-        m_ranetStatusLabel->setStyleSheet(
-            "color: #e06c75; font-weight: bold;"
-            );
-
-        return;
-    }
-
-    m_ranetConnectionButton->setEnabled(false);
-
-    if (m_ranetConnected) {
-        m_ranetStatusLabel->setText(
-            "● Disconnecting..."
-            );
-
-        m_ranetStatusLabel->setStyleSheet(
-            "color: #d7ba7d; font-weight: bold;"
-            );
-
+    const bool isolated = !m_simulationRmp.isEmpty() || m_isolated->isChecked();
+    const auto name = m_ranetMemoryNameEdit->text().trimmed();
+    const int index = m_ranetModelIndexSpinBox->value();
+    m_connectionError.clear();
+    m_bridge->setOperatingMode(Mode::Read);
+    m_connecting = true;
+    if (!m_connected)
+        showPage(Panel);
+    if (m_connected) {
+        m_target = Mode::Read;
+        QMetaObject::invokeMethod(m_readRanet, &ReadRanet::disconnectFromRanet);
+    } else if (isolated) {
         QMetaObject::invokeMethod(
-            m_readRanet,
-            &ReadRanet::disconnectFromRanet,
-            Qt::QueuedConnection
-            );
-
-        return;
+            m_readRanet, [reader = m_readRanet, index, automatic = m_target == Mode::Read] {
+                reader->connectIsolated(index, automatic);
+            });
+    } else {
+        m_target = Mode::Read;
+        QMetaObject::invokeMethod(
+            m_readRanet, [reader = m_readRanet, name, index] { reader->connectToRanet(name, index); });
     }
-
-    if (!m_simulationRmp.isEmpty()) {
-        QMetaObject::invokeMethod(m_readRanet,
-            [reader = m_readRanet, model = m_simulationRmp] { reader->simulateSu27(model, true); },
-            Qt::QueuedConnection);
-        return;
-    }
-
-    const QString commonMemoryName =
-        m_ranetMemoryNameEdit->text().trimmed();
-
-    const int modelIndex =
-        m_ranetModelIndexSpinBox->value();
-
-    if (commonMemoryName.isEmpty()) {
-        m_ranetConnectionButton->setEnabled(true);
-
-        m_ranetStatusLabel->setText(
-            "● CommonMemoryName is empty"
-            );
-
-        m_ranetStatusLabel->setStyleSheet(
-            "color: #e06c75; font-weight: bold;"
-            );
-
-        return;
-    }
-
-    m_ranetStatusLabel->setText(
-        "● Connecting..."
-        );
-
-    m_ranetStatusLabel->setStyleSheet(
-        "color: #d7ba7d; font-weight: bold;"
-        );
-
-    QMetaObject::invokeMethod(
-        m_readRanet,
-        [readRanet = m_readRanet,
-         commonMemoryName,
-         modelIndex]()
-        {
-            readRanet->connectToRanet(
-                commonMemoryName,
-                modelIndex
-                );
-        },
-        Qt::QueuedConnection
-        );
+    updateAccess();
 }
 
-void MainWindow::loadRmpFiles()
+void MainWindow::showPage(Page page)
 {
-    QSettings settings("qt_cab", "CabinaViewer");
-    QString lastDir = settings.value("lastRmpDir", "").toString();
-
-    QStringList fileNames = QFileDialog::getOpenFileNames(
-        this,
-        "Open RMP files",
-        lastDir,
-        "RMP files (*.rmp);;All files (*.*)"
-        );
-
-    if (fileNames.isEmpty())
+    if (page != Panel && m_connecting && m_target == Mode::Write)
         return;
-
-    settings.setValue("lastRmpDir", QFileInfo(fileNames.first()).absolutePath());
-
-    QMetaObject::invokeMethod(m_readRanet,
-        [reader = m_readRanet, fileNames]() {
-            reader->loadSourcesFromRmpFiles(fileNames);
-        }, Qt::QueuedConnection);
-
-    m_loadedRmpPaths = fileNames;
-
-    m_rmpPathLabel->setText(
-        "RMP: loaded " + QString::number(fileNames.size()) + " file(s)"
-        );
+    if (page != Panel && m_bridge->operatingMode() == Mode::Write) {
+        requestMode(Mode::Read);
+    }
+    m_pages->setCurrentIndex(page);
+    for (int i = 0; i < m_nav.size(); ++i)
+        m_nav[i]->setChecked(i == page);
+    if (page == Bindings)
+        m_bindingEditor->edit(m_viewName, m_id, m_key);
+    if (page == Inspector)
+        refreshInspector();
+    updateStatus();
+    if (page == Panel)
+        refreshValues();
 }
+
+void MainWindow::openBindingEditor()
+{
+    showPage(Bindings);
+}
+void MainWindow::refreshInspector()
+{
+    m_inspector->setRows(m_bridge->inspectorRowsForView(activeView()));
+}
+
+SimplifiedCabView* MainWindow::activeView() const
+{
+    auto* view = m_bridge->cabViewByName(m_viewName);
+    return view ? view : m_cabView;
+}
+
+void MainWindow::updateAccess()
+{
+    const auto& snapshot = m_bridge->latestSnapshot();
+    const auto bindings = m_bindingManager->bindings();
+    const bool write
+        = m_bridge->operatingMode() == Mode::Write && snapshot.writable() && m_connected && !m_connecting;
+    m_issues = m_writable = 0;
+    for (const auto& item : m_bridge->cabViewsForUi()) {
+        auto* view = m_bridge->cabViewByName(item.toMap()["name"].toString());
+        if (!view)
+            continue;
+        view->setSignalsOnly(m_bridge->operatingMode() != Mode::Simulation);
+        QSet<QString> ids;
+        for (const auto& b : bindings) {
+            const bool valid = m_bindingManager->issue(b, view, snapshot).isEmpty();
+            if (view == activeView()) {
+                if (!valid)
+                    ++m_issues;
+                else if (b.canWrite(m_connected ? snapshot.simulated() : m_isolated->isChecked()))
+                    ++m_writable;
+            }
+            if (write && valid && b.canWrite(snapshot.simulated()))
+                ids.insert(b.objectId);
+        }
+        view->setWritableObjects(ids);
+    }
+    updateStatus();
+}
+
+void MainWindow::updateStatus()
+{
+    const auto mode = m_bridge->operatingMode();
+    const bool sim = mode == Mode::Simulation;
+    const bool isolated = !m_simulationRmp.isEmpty() || m_isolated->isChecked();
+    const auto& snap = m_bridge->latestSnapshot();
+    const bool matches = snap.sourceCount() && snap.matchesModel(m_ranetModelIndexSpinBox->value());
+    const bool available = !m_connected && !m_connecting;
+    m_isolated->setEnabled(m_simulationRmp.isEmpty() && available);
+    m_ranetMemoryNameEdit->setEnabled(available && !isolated);
+    m_ranetModelIndexSpinBox->setEnabled(available);
+    m_loadRmp->setEnabled(available && !m_loading);
+    const bool canConnect = matches && (isolated || !m_ranetMemoryNameEdit->text().trimmed().isEmpty());
+    const bool writeTarget = m_target == Mode::Write && isolated;
+    m_ranetConnectionButton->setEnabled(
+        !m_connecting && !m_loading && (m_connected || (canConnect && (!writeTarget || m_writable))));
+    m_ranetConnectionButton->setText(m_connecting ? tr("Переключение…")
+            : m_connected                         ? tr("Отключить")
+            : writeTarget                         ? tr("Подключить тестовую память и включить запись")
+            : isolated                            ? tr("Подключить тестовую память для чтения")
+                                                  : tr("Подключить РАНЕТ для чтения"));
+    QStringList indices;
+    for (int i : snap.modelIndices())
+        indices << QString::number(i);
+    const auto maps = snap.loadedRmpFileNames().join(", ");
+    m_check->setText(tr("Карты    %1\n\nМодель по RMP    %2    ·    %3\n\nСигналов    %4\n\nОшибок привязок  "
+                        "  %5\n\nДоступно для записи    %6")
+            .arg(maps.isEmpty() ? tr("не выбраны") : maps, indices.isEmpty() ? "—" : indices.join(", "),
+                !snap.sourceCount() ? tr("выберите карту")
+                    : !matches      ? tr("индекс не совпадает")
+                                    : tr("проверено"))
+            .arg(snap.sourceCount())
+            .arg(m_issues)
+            .arg(m_writable));
+    m_ranetStatusLabel->setText(!m_connectionError.isEmpty() ? m_connectionError
+            : m_connected && !snap.writable()                ? tr("Запись недоступна по состоянию модели")
+            : isolated ? tr("Используется отдельная память Viewer. Стенд не задействован.")
+                       : tr("Будет открыта общая память стенда. Сначала доступно только чтение."));
+    m_catalogStatus->setText(m_loading ? tr("Проверка карт…")
+            : !m_catalogError.isEmpty()
+            ? m_catalogError
+            : tr("Сигналов %1   ·   Повторных имён %2   ·   Для замены карт отключите соединение.")
+                  .arg(snap.sourceCount())
+                  .arg(m_duplicates));
+    for (auto* nav : m_nav)
+        nav->setEnabled(!m_connecting || m_target != Mode::Write);
+    m_nav[Network]->setText(m_connecting ? tr("РАНЕТ · ожидание")
+            : m_connected                ? isolated ? tr("●  Тестовая память") : tr("●  РАНЕТ · на связи")
+                                         : tr("○  РАНЕТ · подключить"));
+    for (int i = 0; i < 3; ++i) {
+        m_modes[i]->setChecked(i == int(mode) && (sim || m_connected));
+        m_modes[i]->setEnabled(
+            !m_connecting && (i != int(Mode::Write) || !m_connected || (snap.writable() && m_writable > 0)));
+    }
+    m_cycle->setVisible(sim);
+    if (!sim && !m_connected)
+        m_feedback->clear();
+    m_pause->setText(m_bridge->simulationPaused() ? tr("▷  Продолжить") : tr("Ⅱ  Пауза"));
+    m_help->setText(sim    ? tr("Автоперебор положений\nЛокально · без подключения")
+            : !m_connected ? tr("Выберите режим работы или подключите РАНЕТ")
+            : mode == Mode::Read
+            ? tr("Ячейка → прибор\nКлик выбирает компонент")
+            : tr("Прибор → ячейка   ·   Команд %1\nКлик по выделенному прибору отправляет команду")
+                  .arg(m_writable));
+    const auto color = sim    ? "#79dfef"
+        : mode == Mode::Write ? "#ffc17d"
+        : m_connected         ? "#7ee5ae"
+                              : "#acbdcd";
+    m_status->setStyleSheet(QString("color:%1;font-weight:600;").arg(color));
+    m_status->setText(sim  ? tr("Имитация   ·   без стенда")
+            : !m_connected ? tr("Нет подключения")
+                           : (mode == Mode::Write ? tr("Запись") : tr("Чтение"))
+                + (isolated ? tr("   ·   тестовая память") : tr("   ·   РАНЕТ")));
+    const auto file = QFileInfo(m_bindingManager->currentFilePath()).fileName();
+    m_filename->setText(tr("%1   ·   %2%3")
+            .arg(file.isEmpty() ? tr("Привязки") : file)
+            .arg(m_bindingManager->bindings().size())
+            .arg(m_bindingManager->hasUnsavedChanges() ? "  *" : ""));
+    setWindowTitle("Cabina Viewer — " + m_title->text() + " · " + m_status->text().toUpper());
+    for (auto* window : findChildren<SceneWindow*>(QString(), Qt::FindDirectChildrenOnly))
+        window->setWindowTitle(QFileInfo(window->scenePath()).fileName() + " · " + m_status->text());
+}
+
+void MainWindow::rebuildComponents()
+{
+    m_views->clear();
+    for (const auto& item : m_bridge->cabViewsForUi()) {
+        const auto info = item.toMap();
+        if (info["scenePath"].toString().isEmpty())
+            continue;
+        const auto name = info["name"].toString();
+        m_views->addItem((name == "Main View" ? tr("Панель") : tr("Окно")) + " · "
+                + QFileInfo(info["scenePath"].toString()).fileName(),
+            name);
+    }
+    m_views->setCurrentIndex(qMax(0, m_views->findData(m_viewName)));
+    m_views->setVisible(m_views->count() > 1);
+    m_viewName = m_views->count() ? m_views->currentData().toString() : "Main View";
+    auto* view = activeView();
+    if (view != m_cabView)
+        m_external = qobject_cast<SceneWindow*>(view->window());
+    const bool empty = m_cabView->scenePath().isEmpty();
+    m_return->setVisible(empty && m_external);
+    m_panelButton->setEnabled(!empty);
+    m_cabView->setVisible(!empty || !m_external);
+    const auto scene = QFileInfo(view->scenePath()).completeBaseName();
+    m_title->setText(scene == "Su27" ? tr("Су-27УБ") : scene.isEmpty() ? "Cabina Viewer" : scene);
+    m_caption->setText(scene == "Su27" ? tr("Центральная панель") : tr("Просмотр кабины"));
+    m_scenePathLabel->setText(
+        scene.isEmpty() ? tr("Выберите файл сцены") : QDir::toNativeSeparators(view->scenePath()));
+    m_components->setRowCount(0);
+    m_search->clear();
+    QStringList ids;
+    for (const auto& ch : view->channels())
+        if (!ids.contains(ch.id))
+            ids << ch.id;
+    const QStringList first { "Su30LandingGear_1", "Su30Clock_1", "Su30RudderTrimToggle_1",
+        "Su30YellowToggle3_1", "Simple_btn_2" };
+    for (auto it = first.crbegin(); it != first.crend(); ++it)
+        if (ids.removeOne(*it))
+            ids.prepend(*it);
+    for (const auto& id : ids) {
+        const int row = m_components->rowCount();
+        m_components->insertRow(row);
+        auto* name = new QTableWidgetItem(view->componentTitle(id));
+        name->setData(Qt::UserRole, id);
+        QStringList terms { name->text(), id };
+        for (const auto& b : m_bindingManager->bindings())
+            if (b.objectId == id)
+                terms << b.sourceName;
+        name->setToolTip(terms.join(" · "));
+        m_components->setItem(row, 0, name);
+        auto* value = new QTableWidgetItem;
+        value->setForeground(QColor("#adccdf"));
+        value->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        m_components->setItem(row, 1, value);
+    }
+    m_total->setText(QString::number(ids.size()));
+    m_count->setText(tr("Компонентов %1   ·   Свойств %2").arg(ids.size()).arg(view->channels().size()));
+    selectComponent(ids.contains(m_id) ? m_id : ids.value(0), ids.contains(m_id) ? m_key : QString());
+    view->setMarkers(m_mark->isChecked());
+    updateAccess();
+}
+
+void MainWindow::selectComponent(const QString& id, const QString& property)
+{
+    auto* view = activeView();
+    m_id = id;
+    m_bridge->clearHighlights();
+    if (!id.isEmpty())
+        view->highlightObject(id);
+    m_property->clear();
+    for (const auto& ch : view->channels())
+        if (ch.id == id)
+            m_property->addItem(ch.key);
+    if (!property.isEmpty() && m_property->findText(property) < 0)
+        m_property->addItem(property);
+    m_property->setCurrentIndex(qMax(0, m_property->findText(property.isEmpty() ? "timeSeconds" : property)));
+    m_key = m_property->currentText();
+    m_selection->setText(id.isEmpty() ? tr("Выберите прибор") : view->componentTitle(id));
+    m_selection->setToolTip(id);
+    m_property->setVisible(m_property->count() > 1);
+    m_bind->setEnabled(!id.isEmpty());
+    for (int row = 0; row < m_components->rowCount(); ++row)
+        if (m_components->item(row, 0)->data(Qt::UserRole).toString() == id) {
+            m_components->selectRow(row);
+            m_components->scrollToItem(m_components->item(row, 0));
+            break;
+        }
+    refreshValues();
+}
+
+void MainWindow::refreshValues()
+{
+    if (m_pages->currentIndex() == Bindings) {
+        m_bindingEditor->refreshValue();
+        return;
+    }
+    if (m_pages->currentIndex() != Panel)
+        return;
+    auto* view = activeView();
+    if (m_bridge->operatingMode() == Mode::Simulation)
+        m_feedback->setText(tr("Шаг %1   ·   %2   ·   Ctrl + колесо для масштаба")
+                .arg(m_bridge->simulationMs() / 1000 + 1)
+                .arg(m_bridge->simulationPaused() ? tr("пауза") : tr("автоматически")));
+    QHash<QString, QString> values;
+    for (const auto& ch : view->channels()) {
+        if (ch.id == m_id && ch.key != m_key)
+            continue;
+        if (values.contains(ch.id) && ch.key != "timeSeconds")
+            continue;
+        auto* obj = view->objectById(ch.id);
+        if (!obj)
+            continue;
+        const auto value = ch.label(obj->property(ch.key.toUtf8()));
+        values.insert(ch.id, value);
+    }
+    for (int i = 0; i < m_components->rowCount(); ++i) {
+        const auto value = values.value(m_components->item(i, 0)->data(Qt::UserRole).toString());
+        auto* cell = m_components->item(i, 1);
+        cell->setText(value);
+        cell->setToolTip(value);
+    }
+    m_value->setText(values.value(m_id, "—"));
+    const auto b = m_bindingManager->lookup(m_id, m_key);
+    const auto& snapshot = m_bridge->latestSnapshot();
+    const auto meta = snapshot.sourceInfo(b.sourceName);
+    const QString address = meta.isEmpty() ? QString() : tr("   ·   байт %1").arg(meta["address"].toString());
+    m_source->setText(b.sourceName.isEmpty()
+            ? tr("Нет привязки")
+            : b.sourceName + address + (b.testWrite ? tr("\nЗапись только в тестовую память") : QString()));
+    m_source->setToolTip(meta["description"].toString());
+    const auto raw = meta.isEmpty() ? QVariant() : snapshot.readValue(b.sourceName);
+    QString detail = raw.isValid()
+        ? tr("Ячейка   %1")
+              .arg(raw.metaType().id() == QMetaType::Bool ? QString::number(raw.toInt()) : raw.toString())
+        : QString();
+    if (b.sourceName == "tbl_gears") {
+        QStringList lamps;
+        for (const auto& binding : m_bindingManager->bindings()) {
+            const auto code = binding.sourceName;
+            if (code != "lmp_ip_gear_lh" && code != "lmp_ip_gear_rh" && code != "lmp_ip_gear")
+                continue;
+            if (auto* obj = view->objectById(binding.objectId)) {
+                const bool on = obj->property(binding.propertyName.toUtf8()).toBool();
+                lamps << (on ? QString("● ") : QString("○ "))
+                        + (code.endsWith("lh")        ? tr("Левая")
+                                : code.endsWith("rh") ? tr("Правая")
+                                                      : tr("Носовая"));
+            }
+        }
+        if (!lamps.isEmpty())
+            detail += (detail.isEmpty() ? "" : "\n") + lamps.join("   ");
+    }
+    m_details->setText(detail);
+    m_details->setVisible(!detail.isEmpty());
+}
+
 void MainWindow::loadBindingsManually()
 {
     QSettings settings("qt_cab", "CabinaViewer");
     QString lastDir = settings.value("lastBindingsDir", "").toString();
 
     QString fileName = QFileDialog::getOpenFileName(
-        this,
-        "Open Bindings JSON",
-        lastDir,
-        "JSON files (*.json);;All files (*.*)"
-        );
+        this, "Открыть файл привязок", lastDir, "JSON files (*.json);;All files (*.*)");
 
     if (fileName.isEmpty())
         return;
 
     if (!m_bindingManager->loadFromJson(fileName)) {
-        showBindingsError(tr("Не удалось открыть bindings."), fileName);
+        showBindingsError(tr("Не удалось открыть привязки."), fileName);
         return;
     }
     settings.setValue("lastBindingsDir", QFileInfo(fileName).absolutePath());
-    if (m_bindingEditor)
-        refreshBindingEditor(m_bindingEditor);
+    rebuildComponents();
 }
 void MainWindow::exportBindingsAs()
 {
@@ -694,11 +1018,7 @@ void MainWindow::exportBindingsAs()
     QString lastDir = settings.value("lastBindingsDir", "").toString();
 
     QString fileName = QFileDialog::getSaveFileName(
-        this,
-        "Save Bindings JSON",
-        lastDir,
-        "JSON files (*.json);;All files (*.*)"
-        );
+        this, "Сохранить привязки", lastDir, "JSON files (*.json);;All files (*.*)");
 
     if (fileName.isEmpty())
         return;
@@ -713,16 +1033,14 @@ void MainWindow::exportBindingsAs()
         settings.setValue("lastBindingsDir", QFileInfo(fileName).absolutePath());
         qDebug() << "Bindings saved as:" << fileName;
     } else {
-        showBindingsError(tr("Не удалось сохранить bindings."), fileName);
+        showBindingsError(tr("Не удалось сохранить привязки."), fileName);
     }
 }
 
 void MainWindow::updateBindingsPathLabel()
 {
     const QString path = m_bindingManager->currentFilePath();
-    QString text = path.isEmpty()
-        ? tr("Bindings: файл не выбран")
-        : "Bindings: " + QDir::toNativeSeparators(path);
+    QString text = path.isEmpty() ? tr("Файл не выбран") : QDir::toNativeSeparators(path);
     if (m_bindingManager->hasUnsavedChanges())
         text += tr(" — изменения не сохранены");
     m_bindingsPathLabel->setText(text);
@@ -730,25 +1048,24 @@ void MainWindow::updateBindingsPathLabel()
 
 void MainWindow::showBindingsError(const QString& action, const QString& filePath)
 {
-    const QString path = filePath.isEmpty()
-        ? tr("не выбран") : QDir::toNativeSeparators(filePath);
-    QMessageBox::critical(this, tr("Ошибка bindings"),
-                          tr("%1\nФайл: %2\n%3\nРабочие bindings сохранены в памяти.")
-                              .arg(action, path, m_bindingManager->lastError()));
+    const QString path = filePath.isEmpty() ? tr("не выбран") : QDir::toNativeSeparators(filePath);
+    QMessageBox::critical(this, tr("Ошибка привязок"),
+        tr("%1\nФайл: %2\n%3\nРабочие привязки сохранены в памяти.")
+            .arg(action, path, m_bindingManager->lastError()));
 }
 
 void MainWindow::saveBindings()
 {
     const QString path = m_bindingManager->currentFilePath();
     if (!m_bindingManager->save())
-        showBindingsError(tr("Не удалось сохранить bindings."), path);
+        showBindingsError(tr("Не удалось сохранить привязки."), path);
 }
 
 SceneWindow* MainWindow::createPanelWindow(const QString& scenePath)
 {
     QString viewName = QString("External View %1").arg(m_externalSceneCounter + 1);
 
-    SceneWindow* window = new SceneWindow(viewName, nullptr, m_bindingManager);
+    SceneWindow* window = new SceneWindow(viewName, this, m_bindingManager);
     window->setStyleSheet(styleSheet());
     window->setAttribute(Qt::WA_DeleteOnClose);
     window->setBridge(m_bridge);
@@ -757,9 +1074,7 @@ SceneWindow* MainWindow::createPanelWindow(const QString& scenePath)
     QString safeKey = QString::fromUtf8(scenePath.toUtf8().toBase64());
 
     QSettings settings("qt_cab", "CabinaViewer");
-    QByteArray geometry = settings.value(
-                                      "panelWindows/" + safeKey + "/geometry"
-                                      ).toByteArray();
+    QByteArray geometry = settings.value("panelWindows/" + safeKey + "/geometry").toByteArray();
 
     if (!geometry.isEmpty()) {
         window->restoreGeometry(geometry);
@@ -775,12 +1090,19 @@ SceneWindow* MainWindow::createPanelWindow(const QString& scenePath)
     }
     ++m_externalSceneCounter;
 
-    m_bridge->addCabView(
-        window->cabView(),
-        viewName,
-        scenePath
-        );
+    m_bridge->addCabView(window->cabView(), viewName, scenePath);
 
+    connect(window, &SceneWindow::returnRequested, this, [this, window] { returnPanel(window); });
+    connect(
+        window, &SceneWindow::editRequested, this, [this, window](const QString& id, const QString& prop) {
+            m_viewName = window->viewName();
+            rebuildComponents();
+            selectComponent(id, prop);
+            openBindingEditor();
+            raise();
+            activateWindow();
+        });
+    m_external = window;
     window->show();
 
     return window;
@@ -799,7 +1121,8 @@ void MainWindow::openCurrentSceneAsPanelWindow()
         return;
 
     m_cabView->clearScene();
-    m_scenePathLabel->setText("Scene: not loaded");
+    m_viewName = window->viewName();
+    rebuildComponents();
 }
 
 void MainWindow::onLoadJson()
@@ -809,11 +1132,7 @@ void MainWindow::onLoadJson()
     QString lastDir = settings.value("lastSceneDir", "").toString();
 
     QString fileName = QFileDialog::getOpenFileName(
-        this,
-        "Open JSON Scene",
-        lastDir,
-        "JSON files (*.json);;All files (*.*)"
-        );
+        this, "Открыть сцену", lastDir, "JSON files (*.json);;All files (*.*)");
 
     if (fileName.isEmpty())
         return;
@@ -827,197 +1146,29 @@ bool MainWindow::loadScene(const QString& filePath)
     if (!m_cabView->loadJsonScene(filePath, m_bindingManager))
         return false;
 
-    m_selectedObject = nullptr;
-    m_scenePathLabel->setText("Scene: " + m_cabView->scenePath());
-    if (m_bindingEditor)
-        refreshBindingEditor(m_bindingEditor);
+    m_viewName = "Main View";
+    rebuildComponents();
     return true;
 }
 
-void MainWindow::onObjectSelected(QObject* obj)
+void MainWindow::returnPanel(SceneWindow* window)
 {
-    if (!obj) return;
-
-    m_selectedObject = obj;
-    QString subtype = obj->property("my_subtype").toString();
-    qDebug() << "Selected:" << subtype;
-
-    QVariantMap props = obj->property("customProperties").toMap();
-}
-void MainWindow::openBindingEditor()
-{
-    if (m_bindingEditor) {
-        m_bindingEditor->raise();
-        m_bindingEditor->activateWindow();
+    if (!window)
+        return;
+    if (!m_cabView->scenePath().isEmpty()) {
+        QMessageBox::information(this, tr("Возврат панели"), tr("Основное окно уже занято другой сценой."));
         return;
     }
-
-    m_bindingEditor = createBindingEditor();
-
-    setupBindingEditorConnections(m_bindingEditor);
-    refreshBindingEditor(m_bindingEditor);
-
-    m_bindingEditor->show();
-}
-BindingEditorWidget* MainWindow::createBindingEditor()
-{
-    BindingEditorWidget* editor = new BindingEditorWidget(nullptr);
-    editor->setStyleSheet(styleSheet());
-
-    editor->setAttribute(Qt::WA_DeleteOnClose);
-    editor->setWindowModality(Qt::NonModal);
-    editor->setWindowFlag(Qt::Window, true);
-    editor->setWindowTitle("Binding Editor");
-    editor->resize(700, 600);
-
-    connect(editor, &QObject::destroyed,
-            this, [this]() {
-                m_bindingEditor = nullptr;
-            });
-
-    return editor;
-}
-void MainWindow::refreshBindingEditor(BindingEditorWidget* editor)
-{
-    if (!editor)
+    if (!m_cabView->loadJsonScene(window->scenePath()))
         return;
-
-    editor->setSources(m_bridge->latestSnapshot().sourcesForUi());
-    editor->setRmpFiles(m_bridge->latestSnapshot().loadedRmpFileNames());
-    editor->setCabViews(m_bridge->cabViewsForUi());
-
-    SimplifiedCabView* selectedView =
-        m_bridge->cabViewByName(editor->selectedCabViewName());
-    editor->setObjects(selectedView
-                           ? selectedView->objectsForUi()
-                           : QVariantList());
-
-    QString sourceName = editor->selectedSourceName();
-
-    if (!sourceName.isEmpty()) {
-        editor->setLiveValue(
-            sourceName,
-            m_bridge->latestSnapshot().readValue(sourceName)
-            );
-    }
-
-    updateBindingEditorStatuses(editor);
-}
-void MainWindow::updateBindingEditorStatuses(BindingEditorWidget* editor)
-{
-    if (!editor)
-        return;
-
-    QString viewName = editor->selectedCabViewName();
-
-    if (viewName.isEmpty()) {
-        QVariantList views = m_bridge->cabViewsForUi();
-
-        if (views.isEmpty())
-            return;
-
-        viewName = views.first().toMap()["name"].toString();
-    }
-
-    editor->setBindingStatusesForSelectedView(
-        m_bridge->bindingStatusesForView(
-            m_bindingManager->bindings(),
-            viewName
-            )
-        );
-}
-void MainWindow::setupBindingEditorConnections(BindingEditorWidget* editor)
-{
-    if (!editor)
-        return;
-
-    const auto updateHighlight = [this, editor](const QString& objectId) {
-        m_bridge->clearHighlights();
-
-        SimplifiedCabView* view =
-            m_bridge->cabViewByName(editor->selectedCabViewName());
-        if (view && !objectId.isEmpty())
-            view->highlightObject(objectId);
-    };
-
-    connect(editor, &BindingEditorWidget::selectedCabViewChanged,
-            this, [this, editor, updateHighlight](const QString& viewName) {
-                m_bridge->clearHighlights();
-
-                SimplifiedCabView* view = m_bridge->cabViewByName(viewName);
-                editor->setObjects(view
-                                       ? view->objectsForUi()
-                                       : QVariantList());
-                updateBindingEditorStatuses(editor);
-                updateHighlight(editor->selectedObjectId());
-            });
-
-    connect(editor, &BindingEditorWidget::selectedObjectChanged,
-            this, updateHighlight);
-
-    connect(editor, &QObject::destroyed,
-            this, [this]() {
-                m_bridge->clearHighlights();
-            });
-
-    connect(editor, &BindingEditorWidget::addOrUpdateRequested,
-            this,
-            [this, editor](const QString& sourceName,
-                           const QString& objectId,
-                           const QString& propertyName)
-            {
-                bool ok = m_bindingManager->addOrUpdateBinding(
-                    sourceName,
-                    objectId,
-                    propertyName
-                    );
-
-                if (!ok)
-                    return;
-
-                saveBindings();
-                updateBindingEditorStatuses(editor);
-            });
-
-    connect(editor, &BindingEditorWidget::removeRequested,
-            this,
-            [this, editor](const QString& objectId,
-                           const QString& propertyName)
-            {
-                bool ok = m_bindingManager->removeBinding(
-                    objectId,
-                    propertyName
-                    );
-
-                if (!ok)
-                    return;
-
-                saveBindings();
-                updateBindingEditorStatuses(editor);
-            });
-
-    connect(editor, &BindingEditorWidget::refreshRequested,
-            this, [this, editor]() {
-                refreshBindingEditor(editor);
-            });
-
-    QTimer* liveValueTimer = new QTimer(editor);
-    liveValueTimer->setInterval(500);
-
-    connect(liveValueTimer, &QTimer::timeout,
-            this, [this, editor]() {
-                QString sourceName = editor->selectedSourceName();
-
-                if (sourceName.isEmpty())
-                    return;
-
-                editor->setLiveValue(
-                    sourceName,
-                    m_bridge->latestSnapshot().readValue(sourceName)
-                    );
-            });
-
-    liveValueTimer->start();
+    m_bridge->removeCabView(window->cabView());
+    window->close();
+    m_external = nullptr;
+    m_viewName = "Main View";
+    rebuildComponents();
+    showPage(Panel);
+    raise();
+    activateWindow();
 }
 void MainWindow::saveSession()
 {
@@ -1037,10 +1188,8 @@ void MainWindow::saveSession()
         }
     }
     settings.setValue("session/panelScenePaths", panelPaths);
-    settings.setValue(kRanetMemoryNameKey,
-                      m_ranetMemoryNameEdit->text().trimmed());
-    settings.setValue(kRanetModelIndexKey,
-                      m_ranetModelIndexSpinBox->value());
+    settings.setValue(kRanetMemoryNameKey, m_ranetMemoryNameEdit->text().trimmed());
+    settings.setValue(kRanetModelIndexKey, m_ranetModelIndexSpinBox->value());
 
     qDebug() << "QSettings file:" << settings.fileName();
 
@@ -1058,22 +1207,12 @@ void MainWindow::restoreSession()
 
     QSettings settings("qt_cab", "CabinaViewer");
 
-    m_loadedRmpPaths = settings.value("session/rmpPaths").toStringList();
+    const auto paths = settings.value("session/rmpPaths").toStringList();
     QString mainScenePath = settings.value("session/mainScenePath").toString();
     QStringList panelScenePaths = settings.value("session/panelScenePaths").toStringList();
 
-    // 1. Restore RMP files
-    if (!m_loadedRmpPaths.isEmpty()) {
-        QMetaObject::invokeMethod(m_readRanet,
-            [reader = m_readRanet, paths = m_loadedRmpPaths]() {
-                reader->loadSourcesFromRmpFiles(paths);
-            }, Qt::QueuedConnection);
-
-        m_rmpPathLabel->setText(
-            "RMP: restored " + QString::number(m_loadedRmpPaths.size()) + " file(s)"
-            );
-    }
-
+    if (!paths.isEmpty())
+        loadMaps(paths);
     // 2. Restore Main Scene
     if (!mainScenePath.isEmpty())
         loadScene(mainScenePath);
@@ -1086,32 +1225,17 @@ void MainWindow::restoreSession()
     qDebug() << "Session restored";
 }
 
-void MainWindow::saveRanetConnectionSettings()
-{
-    if (!m_simulationRmp.isEmpty())
-        return;
-    QSettings settings("qt_cab", "CabinaViewer");
-    settings.setValue(kRanetMemoryNameKey,
-                      m_ranetMemoryNameEdit->text().trimmed());
-    settings.setValue(kRanetModelIndexKey,
-                      m_ranetModelIndexSpinBox->value());
-}
-
 void MainWindow::restoreRanetConnectionSettings()
 {
     QSettings settings("qt_cab", "CabinaViewer");
 
-    QString memoryName = settings.value(
-        kRanetMemoryNameKey, kDefaultRanetMemoryName).toString().trimmed();
+    QString memoryName = settings.value(kRanetMemoryNameKey, kDefaultRanetMemoryName).toString().trimmed();
     if (memoryName.isEmpty())
         memoryName = kDefaultRanetMemoryName;
 
     bool modelIndexOk = false;
-    const int savedModelIndex = settings.value(
-        kRanetModelIndexKey, MODEL_INDEX_KAB).toInt(&modelIndexOk);
-    const int modelIndex = modelIndexOk
-            && savedModelIndex >= 0
-            && savedModelIndex < MaxModelCount
+    const int savedModelIndex = settings.value(kRanetModelIndexKey, MODEL_INDEX_KAB).toInt(&modelIndexOk);
+    const int modelIndex = modelIndexOk && savedModelIndex >= 0 && savedModelIndex < MaxModelCount
         ? savedModelIndex
         : MODEL_INDEX_KAB;
 
@@ -1123,55 +1247,10 @@ void MainWindow::restoreRanetConnectionSettings()
 
 void MainWindow::selectComponentLibrary()
 {
-    const QString startPath = m_library.libraryPath().isEmpty()
-        ? QCoreApplication::applicationDirPath() : m_library.libraryPath();
+    const QString startPath = m_library.libraryPath().isEmpty() ? QCoreApplication::applicationDirPath()
+                                                                : m_library.libraryPath();
     const QString path = QFileDialog::getExistingDirectory(
-        this, "Select Component Library", startPath, QFileDialog::ShowDirsOnly);
+        this, "Библиотека компонентов", startPath, QFileDialog::ShowDirsOnly);
     if (!path.isEmpty() && !m_library.setLibraryPath(path))
         qWarning() << "Could not select component library:" << path;
-}
-
-void MainWindow::updateOperatingModeUi(ModelDataBridge::OperatingMode mode)
-{
-    if (m_signalsOnly) {
-        if (mode == ModelDataBridge::OperatingMode::Write)
-            m_signalsOnly->setChecked(false);
-        m_signalsOnly->setEnabled(mode == ModelDataBridge::OperatingMode::Read);
-    }
-    const QSignalBlocker blocker(m_operatingModeCombo);
-    const int index = m_operatingModeCombo->findData(static_cast<int>(mode));
-    if (index >= 0)
-        m_operatingModeCombo->setCurrentIndex(index);
-
-    if (mode == ModelDataBridge::OperatingMode::Read) {
-        m_operatingModeCombo->setStyleSheet(
-            "QComboBox { font-size: 15px; font-weight: bold; color: #102016; "
-            "background-color: #7CFC98; border: 2px solid #b9ffca; "
-            "border-radius: 4px; padding: 5px 12px; }"
-            );
-        m_operatingModeStatusLabel->setText(
-            m_simulationRmp.isEmpty()
-                ? tr("READ — Ranet updates component properties")
-                : m_cabView->signalsOnly()
-                    ? tr("Идёт имитация по карте ModelKab. Локальные тесты отключены.")
-                    : tr("Все элементы меняют состояние. Для проверки только по карте ModelKab включите фильтр ниже.")
-            );
-        m_operatingModeStatusLabel->setStyleSheet(
-            "color: #7CFC98; font-size: 14px; font-weight: bold;"
-            );
-    } else {
-        m_operatingModeCombo->setStyleSheet(
-            "QComboBox { font-size: 15px; font-weight: bold; color: #261806; "
-            "background-color: #ffb347; border: 2px solid #ffd08a; "
-            "border-radius: 4px; padding: 5px 12px; }"
-            );
-        m_operatingModeStatusLabel->setText(
-            m_simulationRmp.isEmpty()
-                ? tr("WRITE — controls send to Ranet, read-only indicators stay live")
-                : tr("Проверьте шасси, триммер и кнопки. Зелёная ячейка означает нажатие и отпускание.")
-            );
-        m_operatingModeStatusLabel->setStyleSheet(
-            "color: #ffb347; font-size: 14px; font-weight: bold;"
-            );
-    }
 }

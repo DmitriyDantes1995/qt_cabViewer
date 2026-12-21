@@ -24,6 +24,9 @@ public:
 
     void setBridge(ModelDataBridge *bridge);
 
+signals:
+    void returnRequested();
+    void editRequested(const QString& id,const QString& property);
 protected:
     void closeEvent(QCloseEvent* event) override;
 

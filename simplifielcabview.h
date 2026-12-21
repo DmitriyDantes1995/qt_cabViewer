@@ -43,6 +43,24 @@ public:
 
     bool loadJsonScene(const QString& path, BindingManager* bindings = nullptr);
     QString scenePath() const { return m_sceneFilePath; }
+    struct Channel {
+        QString id, key;
+        QVariantList positions;
+        double minimum = 0, maximum = 1;
+        int pulse = -1, pulseCount = 0;
+        bool bindable = true;
+        QVariant sample(qint64 elapsed) const;
+        QString label(const QVariant& value) const;
+    };
+    const QList<Channel>& channels() const { return m_channels; }
+    QString componentTitle(const QString& id) const;
+    const Channel* channel(const QString& id, const QString& key) const;
+    void setOperatorView(bool enabled);
+    void setWritableObjects(const QSet<QString>& ids);
+    void setMarkers(bool showAll);
+    void fitPanel();
+    void changeZoom(double factor);
+    void focusObject(const QString& id);
     void resetView();
     QList<QObject*> getSceneItems() const { return m_objectPaths.keys(); }
     QStringList objectIds() const;
@@ -53,7 +71,7 @@ public:
     bool signalsOnly() const { return m_signalsOnly; }
     void setSignalsOnly(bool enabled);
     void setAutomaticPlayback(bool automatic);
-    void setDisplayTestEnabled(bool enabled) { m_displayTestEnabled = enabled; }
+    void setDisplayTestEnabled(bool enabled);
     void setComponentLibraryPath(const QString& path);
     QString componentLibraryPath() const;
     void setCockpitLanguage(const QString& language);
@@ -70,6 +88,7 @@ public:
     void clearScene();
 signals:
     void signalsOnlyChanged();
+    void zoomChanged(int percent);
     void sceneChanged(const QString& path);
     void sceneRestorationFailed(const QStringList& errors);
     void objectSelected(QObject* obj);
@@ -85,8 +104,15 @@ private slots:
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
     void wheelEvent(QWheelEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
 
 private:
+    void collectChannels();
+    QList<Channel> m_channels;
+    QSet<QString> m_writable;
+    bool m_operator = false, m_fit = false, m_markers = false, m_panning = false;
+    QPoint m_panOrigin;
+    double m_fitZoom = 1.0;
     struct PendingScene;
     void createObject(const QJsonObject& obj, PendingScene& scene);
     void activateObject(QQuickItem* item);

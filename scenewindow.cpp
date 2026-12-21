@@ -10,7 +10,8 @@
 #include <QAction>
 
 SceneWindow::SceneWindow(const QString& title, QWidget* parent, BindingManager* bindings)
-    : QMainWindow(parent) , m_viewName(title)
+    : QMainWindow(parent, Qt::Window)
+    , m_viewName(title)
 {
     m_cabView = new SimplifiedCabView(this);
     m_bindings = bindings ? bindings : new BindingManager(this);
@@ -24,7 +25,10 @@ SceneWindow::SceneWindow(const QString& title, QWidget* parent, BindingManager* 
 
     QToolBar* toolbar = addToolBar("Panel Tools");
 
-    QAction* inspectorAction = toolbar->addAction("Inspector");
+    QAction* inspectorAction = toolbar->addAction(tr("Инспектор"));
+    connect(toolbar->addAction(tr("Вписать")), &QAction::triggered, m_cabView, &SimplifiedCabView::fitPanel);
+    connect(
+        toolbar->addAction(tr("Вернуть в Viewer")), &QAction::triggered, this, &SceneWindow::returnRequested);
 
     connect(inspectorAction, &QAction::triggered,
             this, &SceneWindow::openInspector);
@@ -78,9 +82,11 @@ void SceneWindow::openInspector()
         return;
     }
 
-    m_inspector = new PanelInspectorWidget(nullptr);
+    m_inspector = new PanelInspectorWidget(this);
+    m_inspector->setWindowFlag(Qt::Window);
+    connect(m_inspector, &PanelInspectorWidget::editRequested, this, &SceneWindow::editRequested);
     m_inspector->setAttribute(Qt::WA_DeleteOnClose);
-    m_inspector->setWindowTitle("Inspector - " + windowTitle());
+    m_inspector->setWindowTitle(tr("Инспектор · ") + windowTitle());
     m_inspector->resize(900, 500);
 
     connect(m_inspector, &QObject::destroyed,

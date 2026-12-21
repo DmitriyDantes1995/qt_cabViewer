@@ -43,11 +43,18 @@ public:
         QVariant readValue(const QString& sourceName) const;
         bool hasSource(const QString& sourceName) const;
         QVariantList sourcesForUi() const;
+        QVariantMap sourceInfo(const QString& name) const;
+        int sourceCount() const { return m_sources.size(); }
+        bool writable() const { return m_writable; }
+        bool matchesModel(int index) const;
+        QList<int> modelIndices() const { return m_indices; }
         QStringList loadedRmpFileNames() const;
 
     private:
         friend class ReadRanet;
         bool m_simulated = false;
+        bool m_writable = false;
+        QList<int> m_indices;
         qint64 m_automaticTimeMs = -1;
         QByteArray m_bytes;
         QMap<QString, SourceInfo> m_sources;
@@ -78,10 +85,14 @@ public slots:
     void disconnectFromRanet();
     void simulateSu27(const QString& rmp, bool automatic = false);
     void setSimulationAutomatic(bool automatic);
+    void connectIsolated(int modelIndex, bool automatic);
 
 signals:
     void newData(const ReadRanet::Snapshot& snapshot);
     void sourcesChanged();
+    void catalogResult(const QStringList& paths, const QString& error, int duplicates);
+    void controlWritten(const QString& name, const QVariant& value);
+    void controlRejected(const QString& name);
 
     void connected(
         const QString& commonMemoryName,
@@ -113,7 +124,7 @@ private:
     DemoClock m_stopwatch;
     void updateSimulatedFrame();
     bool matchesModel(int index) const;
-    bool writeValue(const QString& source, const QVariant& value, bool packed);
+    bool writeValue(const QString& source, const QVariant& value, bool integer);
     struct PendingControl {
         QString source;
         quint32 value;
@@ -122,6 +133,7 @@ private:
     };
     QQueue<PendingControl> m_pending;
     QMap<QString, int> m_rmpIndices;
+    int m_duplicates = 0;
 
     QMap<QString, SourceInfo> m_sources;
     QMap<QString, int> m_rmpModelSizes;

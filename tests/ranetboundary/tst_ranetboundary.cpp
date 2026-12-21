@@ -66,6 +66,8 @@ class RanetBoundaryTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void offlineSimulationCoversScene();
+    void rejectedBatchKeepsCatalog();
     void readsPackedIndicatorFields();
     void packedIndicatorsReachIndependentBindings();
     void simulatedDisplaysAndFeedback();
@@ -84,6 +86,73 @@ private slots:
     void repeatedConnectUsesSelectedModel();
     void failedConnectAndDisconnectedWrites();
 };
+
+void RanetBoundaryTest::offlineSimulationCoversScene()
+{
+    SimplifiedCabView view;
+    view.setComponentLibraryPath(QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary"));
+    QVERIFY(view.loadJsonScene(QStringLiteral(TEST_WORKSPACE_ROOT "/confJson/Su27.json")));
+    ReadRanet worker;
+    BindingManager bindings;
+    ModelDataBridge bridge(&worker, &view, &bindings);
+    QSignalSpy writes(&view, &SimplifiedCabView::userPropertyChanged);
+    bridge.setOperatingMode(ModelDataBridge::OperatingMode::Simulation);
+    bridge.setSimulationPaused(true);
+    QSet<QString> active;
+    QMap<QPair<QString, QString>, QSet<double>> seen;
+    for (int step = 0; step < 40; ++step) {
+        for (const auto& ch : view.channels()) {
+            active.insert(ch.id);
+            auto* item = view.objectById(ch.id);
+            seen[{ ch.id, ch.key }].insert(item->property(ch.key.toUtf8()).toDouble());
+        }
+        bridge.stepSimulation();
+    }
+    QStringList missed;
+    for (const auto& ch : view.channels()) {
+        auto values = seen.value({ ch.id, ch.key });
+        if (values.size() < 2)
+            missed << ch.id + "." + ch.key;
+        if (ch.positions.isEmpty() && (!values.contains(ch.minimum) || !values.contains(ch.maximum)))
+            missed << ch.id + "." + ch.key + " endpoints";
+        for (const auto& choice : ch.positions)
+            if (!values.contains(choice.toMap()["value"].toDouble()))
+                missed << ch.id + "." + ch.key + " " + choice.toMap()["label"].toString();
+    }
+    qInfo() << "Offline cycle" << active.size() << seen.size() << "missing" << missed;
+    QCOMPARE(active.size(), 64);
+    QCOMPARE(seen.size(), 147);
+    QVERIFY2(missed.isEmpty(), qPrintable(missed.join(", ")));
+    QVERIFY(!worker.isConnected());
+    QCOMPARE(writes.count(), 0);
+    QCOMPARE(bridge.simulationMs(), 40000);
+    bridge.setOperatingMode(ModelDataBridge::OperatingMode::Read);
+}
+
+void RanetBoundaryTest::rejectedBatchKeepsCatalog()
+{
+    QTemporaryDir tmp;
+    ReadRanet reader;
+    const auto first = writeRmp(tmp, "Float;old;sample;128;0;32\n", "a.rmp");
+    const auto second = writeRmp(tmp, "Float;new;sample;128;0;32\n", "b.rmp");
+    reader.loadSourcesFromRmpFiles({ first });
+    QVERIFY(reader.hasSource("old"));
+    const auto empty = writeRmp(tmp, "// no signals\n", "empty.rmp");
+    const auto invalid = writeRmp(tmp, "Float;bad;sample;-1;0;32\n", "bad.rmp");
+    QSignalSpy result(&reader, &ReadRanet::catalogResult);
+    for (const auto& file : { tmp.filePath("missing.rmp"), empty, invalid }) {
+        reader.loadSourcesFromRmpFiles({ second, file });
+        QCOMPARE(result.size(), 1);
+        QVERIFY(!result.takeFirst().at(1).toString().isEmpty());
+        QVERIFY(reader.hasSource("old"));
+        QVERIFY(!reader.hasSource("new"));
+    }
+    reader.loadSourcesFromRmpFiles({ second, first });
+    QCOMPARE(result.size(), 1);
+    QVERIFY(result.takeFirst().at(1).toString().isEmpty());
+    QVERIFY(reader.hasSource("new"));
+    QVERIFY(reader.hasSource("old"));
+}
 
 void RanetBoundaryTest::readsPackedIndicatorFields()
 {
@@ -144,10 +213,31 @@ void RanetBoundaryTest::packedIndicatorsReachIndependentBindings()
     BindingManager bindings;
     QVERIFY2(view.loadJsonScene(scene, &bindings), qPrintable(view.restorationErrors().join('\n')));
     QCOMPARE(view.objectIds().size(), 170);
-    QCOMPARE(bindings.bindings().size(), 74);
+    QCOMPARE(bindings.bindings().size(), 82);
     ModelDataBridge bridge(&reader, &view, &bindings);
     auto frame = [&] { bridge.onNewData(poll(reader)); };
     frame();
+    const auto gain = bindings.lookup("TpGain_1", "value");
+    const auto target = bindings.lookup("Su30TargetType_2", "value");
+    const auto bright = bindings.lookup("Su30HmtdsBright_2", "value");
+    QCOMPARE(gain.toComponent(39321).toInt(), 2);
+    QCOMPARE(gain.toComponent(65535).toInt(), 6);
+    QCOMPARE(target.toComponent(32767).toInt(), 1);
+    QCOMPARE(bright.toComponent(65535).toDouble(), 100.);
+    QVERIFY(!gain.toSource(2).isValid());
+    QCOMPARE(gain.toSource(2, true).toInt(), 39321);
+    QCOMPARE(gain.toSource(6, true).toInt(), 65535);
+    QVERIFY(!gain.toSource(7, true).isValid());
+    int isolatedWrites = 0, ordinaryWrites = 0;
+    for (const auto& b : bindings.bindings()) {
+        isolatedWrites += b.canWrite(true);
+        ordinaryWrites += b.canWrite(false);
+        if (b.testWrite)
+            QVERIFY(!b.toSource(1).isValid());
+    }
+    QCOMPARE(isolatedWrites, 20);
+    QCOMPARE(ordinaryWrites, 7);
+    QVERIFY(!reader.sendControl("rst_psrpowertp", 123, std::make_shared<std::atomic_bool>(true)));
     const auto errors = bindings.validate(&view, bridge.latestSnapshot());
     QVERIFY2(errors.isEmpty(), qPrintable(errors.join('\n')));
     view.show();
@@ -179,6 +269,27 @@ void RanetBoundaryTest::packedIndicatorsReachIndependentBindings()
     };
     checkBindings();
     capture("panel-off.png");
+    // Pulse each new feedback bit separately, including the two bits in the same byte.
+    struct Feedback {
+        int offset, bit;
+        const char *id, *key;
+    };
+    const Feedback feedback[] = {
+        { 469, 0, "FaultAnnunciator_24", "m_value" },
+        { 470, 3, "Su30FuelIndicator_1", "tankLS" },
+        { 470, 4, "Su30FuelIndicator_1", "reserve" },
+        { 114, 3, "RedSafetySwitchVisual_1", "visualVariant" },
+        { 113, 4, "RedSafetySwitchVisual_2", "visualVariant" },
+    };
+    for (const auto& active : feedback) {
+        slot[active.offset] = char(1 << active.bit);
+        frame();
+        for (const auto& item : feedback)
+            QCOMPARE(prop(item.id, item.key).toInt(), int(&item == &active));
+        slot[active.offset] = 0;
+    }
+    frame();
+    checkBindings();
     for (int value = 0; value < 7; ++value) {
         const quint16 packed = (value << 4) | ((6-value) << 7) | (2 << 10)
                                 | ((value%2) << 13) | ((1-value%2) << 14);
@@ -282,6 +393,11 @@ void RanetBoundaryTest::packedIndicatorsReachIndependentBindings()
     click("Su30Clock_1", 0.245, 0.92, 140, 2, 0);
     click("Su30Clock_1", 0.735, 0.92, 140, 4, 0);
     QCOMPARE(header->FrameCount, 16u);
+    header->WriteSize = 0;
+    QTest::mouseClick(widget, Qt::LeftButton, {}, point("StandardTumbler2Position_1"));
+    QCoreApplication::sendPostedEvents(&reader, QEvent::MetaCall);
+    QCOMPARE(header->FrameCount, 16u);
+    QCOMPARE(header->WriteSize, 0u);
     reader.disconnectFromRanet();
     frame();
     QCOMPARE(bridge.operatingMode(), ModelDataBridge::OperatingMode::Read);
@@ -427,22 +543,9 @@ void RanetBoundaryTest::automaticPanelReplaysThroughOrdinaryReader()
     const auto links = bindings.bindings();
     for (const auto& b : links)
         observed.insert({b.objectId, b.propertyName}, {});
-    QCOMPARE(observed.size(), 74);
-    for (int n : {4, 5, 18, 24})
-        observed.insert({"FaultAnnunciator_" + QString::number(n), "m_value"}, {});
-    for (const auto prop : {"reserve", "tankLS"})
-        observed.insert({"Su30FuelIndicator_1", prop}, {});
-    for (const auto id : {"RedSafetySwitchVisual_1", "RedSafetySwitchVisual_2"})
-        observed.insert({id, "visualVariant"}, {});
-    for (const auto id : {"Su30TargetType_2", "Su30HmtdsBright_2", "TpGain_1"})
-        observed.insert({id, "value"}, {});
-    for (const auto prop : {"indicator", "hdg", "baro", "brightnessMinus", "brightnessPlus", "feButton"})
-        observed.insert({"Su30HdgBaroDisplay_1", prop}, {});
-    for (const auto id : {"Su30Mfd_1", "Su30Mfd_2"})
-        for (const auto side : {"top", "bottom", "left", "right"})
-            for (int i = 1; i <= 7; ++i)
-                observed.insert({id, side + QString::number(i)}, {});
-
+    QCOMPARE(observed.size(), 82);
+    for (const auto& ch : demo.channels())
+        observed.insert({ ch.id, ch.key }, {});
     QCOMPARE(observed.size(), 147);
     const auto dir = qEnvironmentVariable("PANEL_TEST_OUTPUT");
     int capture = 0;
@@ -496,6 +599,7 @@ void RanetBoundaryTest::automaticPanelReplaysThroughOrdinaryReader()
     QCOMPARE(observed.value({"Su30RetractExtend_1", "value"}).size(), 3);
     QCOMPARE(observed.value({"Su30TrainSelector_1", "value"}).size(), 5);
     QCOMPARE(observed.value({"TpGain_1", "value"}).size(), 7);
+    QCOMPARE(observed.value({ "Su30TargetType_2", "value" }).size(), 3);
     QCOMPARE(observed.value({"DiscreteTextIndicator_4", "value"}).size(), 10);
     QCOMPARE(userInput.size(), 0);
     QCOMPARE(static_cast<const TCommonModel*>(source)->ModelHeader.FrameCount, 0u);

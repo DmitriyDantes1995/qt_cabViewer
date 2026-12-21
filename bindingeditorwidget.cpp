@@ -1,607 +1,336 @@
 #include "bindingeditorwidget.h"
-
 #include <QComboBox>
-#include <QPushButton>
-#include <QVBoxLayout>
+#include <QFormLayout>
 #include <QLabel>
-#include <QVariantMap>
 #include <QLineEdit>
-#include <QListWidget>
-#include "QHBoxLayout"
-#include <QSignalBlocker>
+#include <QMessageBox>
+#include <QPushButton>
 
-BindingEditorWidget::BindingEditorWidget(QWidget* parent)
+BindingEditorWidget::BindingEditorWidget(ModelDataBridge* bridge, BindingManager* manager, QWidget* parent)
     : QWidget(parent)
+    , m_bridge(bridge)
+    , m_manager(manager)
 {
-    QVBoxLayout* layout = new QVBoxLayout(this);
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(26, 20, 26, 20);
+    layout->setSpacing(18);
+    auto* head = new QHBoxLayout;
+    layout->addLayout(head);
+    head->addWidget(new QLabel(tr("Привязка компонента"), this));
+    head->itemAt(0)->widget()->setObjectName("heading");
+    head->addStretch();
+    auto* panel = new QPushButton(tr("Выбрать на панели"));
+    auto* inspect = new QPushButton(tr("Все привязки"));
+    head->addWidget(panel);
+    head->addWidget(inspect);
+    connect(panel, &QPushButton::clicked, this, &BindingEditorWidget::panelRequested);
+    connect(inspect, &QPushButton::clicked, this, &BindingEditorWidget::inspectRequested);
 
-    QHBoxLayout* topLayout = new QHBoxLayout();
-    layout->addLayout(topLayout);
+    auto* columns = new QHBoxLayout;
+    columns->setSpacing(18);
+    layout->addLayout(columns);
+    const auto column = [&](const QString& name) {
+        auto* frame = new QFrame;
+        frame->setObjectName("surface");
+        columns->addWidget(frame, 1);
+        auto* box = new QVBoxLayout(frame);
+        box->setContentsMargins(20, 18, 20, 20);
+        box->setSpacing(8);
+        auto* title = new QLabel(name);
+        title->setObjectName("subheading");
+        box->addWidget(title);
+        return box;
+    };
+    const auto combo = [](QVBoxLayout* box, const QString& name, const char* id) {
+        auto* input = new QComboBox;
+        input->setObjectName(id);
+        input->setMinimumContentsLength(12);
+        input->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        input->setMaxVisibleItems(17);
+        box->addWidget(new QLabel(name));
+        box->addWidget(input);
+        return input;
+    };
+    auto* left = column(tr("Компонент"));
+    m_view = combo(left, tr("Окно и сцена"), "bindingScene");
+    m_id = combo(left, tr("Компонент"), "bindingObject");
+    m_property = combo(left, tr("Свойство"), "bindingProperty");
+    m_access = combo(left, tr("Направление"), "bindingAccess");
+    m_access->addItems(
+        { tr("Только чтение"), tr("Чтение и запись по клику"), tr("Запись только в тестовую память") });
+    m_conversion = new QFormLayout;
+    m_conversion->setRowWrapPolicy(QFormLayout::WrapLongRows);
+    m_states = new QLineEdit;
+    m_states->setObjectName("bindingStates");
+    m_states->setPlaceholderText(tr("Без преобразования"));
+    m_scale = new QLineEdit;
+    m_scale->setObjectName("bindingScale");
+    m_conversion->addRow(tr("Коды положений"), m_states);
+    m_rawCodes = new QLineEdit;
+    m_rawCodes->setObjectName("bindingRawCodes");
+    m_rawCodes->setPlaceholderText(tr("От 0 до 65535 через запятую"));
+    m_rawCodes->setToolTip(tr("Код АЦП для каждого положения компонента по порядку, начиная с нулевого"));
+    m_conversion->addRow(tr("Коды АЦП"), m_rawCodes);
+    m_conversion->addRow(tr("Множитель"), m_scale);
+    left->addSpacing(6);
+    left->addLayout(m_conversion);
+    left->addStretch();
+    auto* right = column(tr("Ячейка РАНЕТ"));
+    m_file = combo(right, tr("Файл RMP"), "sourceFile");
+    right->addWidget(new QLabel(tr("Поиск сигнала")));
+    m_search = new QLineEdit;
+    m_search->setObjectName("sourceSearch");
+    m_search->setPlaceholderText(tr("Название или описание"));
+    right->addWidget(m_search);
+    m_source = combo(right, tr("Сигнал"), "bindingSource");
+    m_description = new QLabel;
+    m_value = new QLabel;
+    m_preview = new QLabel;
+    for (auto* label : { m_description, m_value, m_preview }) {
+        label->setWordWrap(true);
+        label->setTextFormat(Qt::PlainText);
+        label->setMinimumWidth(80);
+        label->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        right->addWidget(label);
+    }
+    m_value->setObjectName("liveCell");
+    m_preview->setObjectName("bindingPreview");
+    right->addStretch();
+    auto* actions = new QHBoxLayout;
+    layout->addLayout(actions);
+    m_remove = new QPushButton(tr("Удалить привязку"));
+    m_remove->setObjectName("removeBinding");
+    auto* reset = new QPushButton(tr("Сбросить правки"));
+    m_save = new QPushButton(tr("Сохранить привязку"));
+    m_save->setObjectName("saveBinding");
+    m_save->setProperty("primary", true);
+    actions->addWidget(m_remove);
+    actions->addStretch();
+    actions->addWidget(reset);
+    actions->addWidget(m_save);
+    m_path = new QLabel;
+    m_path->setWordWrap(true);
+    layout->addWidget(m_path);
+    layout->addStretch();
 
-    // ===== Column 1: RMP Sources =====
-    QVBoxLayout* sourceLayout = new QVBoxLayout();
-    topLayout->addLayout(sourceLayout, 2);
-
-    sourceLayout->addWidget(new QLabel("Ranet Source"));
-    sourceLayout->addWidget(new QLabel("Loaded RMP"));
-
-    m_rmpFilesList = new QListWidget(this);
-    m_rmpFilesList->setMaximumHeight(90);
-    sourceLayout->addWidget(m_rmpFilesList);
-
-    connect(m_rmpFilesList, &QListWidget::currentItemChanged,
-            this, [this](QListWidgetItem* current, QListWidgetItem*) {
-                if (!current)
-                    return;
-
-                m_selectedRmpFile = current->data(Qt::UserRole).toString();
-                refreshSources();
-            });
-
-    m_sourceSearch = new QLineEdit(this);
-    m_sourceSearch->setPlaceholderText("Search Ranet source...");
-    sourceLayout->addWidget(m_sourceSearch);
-
-    m_sourceList = new QListWidget(this);
-    m_sourceList->setMinimumHeight(260);
-    sourceLayout->addWidget(m_sourceList);
-
-    m_liveValueLabel = new QLabel("Value: -", this);
-    m_liveValueLabel->setWordWrap(true);
-    sourceLayout->addWidget(m_liveValueLabel);
-
-    // ===== Column 2: Objects =====
-    QVBoxLayout* objectLayout = new QVBoxLayout();
-    topLayout->addLayout(objectLayout, 1);
-
-    objectLayout->addWidget(new QLabel("Object ID"));
-
-    m_objectSearch = new QLineEdit(this);
-    m_objectSearch->setPlaceholderText("Search object id...");
-    objectLayout->addWidget(m_objectSearch);
-
-    m_objectList = new QListWidget(this);
-    m_objectList->setMinimumHeight(260);
-    objectLayout->addWidget(m_objectList);
-
-    // ===== Column 3: Properties =====
-    QVBoxLayout* propertyLayout = new QVBoxLayout();
-    topLayout->addLayout(propertyLayout, 1);
-
-    propertyLayout->addWidget(new QLabel("Custom Property"));
-
-    m_propertyList = new QListWidget(this);
-    m_propertyList->setMinimumHeight(260);
-    propertyLayout->addWidget(m_propertyList);
-
-    propertyLayout->addStretch();
-
-    m_refreshButton = new QPushButton("Refresh", this);
-    layout->addWidget(m_refreshButton);
-
-    connect(m_refreshButton, &QPushButton::clicked,
-            this, [this]() {
-                emit refreshRequested();
-            });
-
-    // ===== Actions =====
-    m_addButton = new QPushButton("Add / Update Binding", this);
-    layout->addWidget(m_addButton);
-    m_addButton->setEnabled(false);
-
-    layout->addWidget(new QLabel("Current Bindings"));
-
-    m_bindingsList = new QListWidget(this);
-    m_bindingsList->setMinimumHeight(180);
-    layout->addWidget(m_bindingsList);
-
-    m_removeButton = new QPushButton("Remove Selected Binding", this);
-    layout->addWidget(m_removeButton);
-
-    m_statusLabel = new QLabel(this);
-    m_statusLabel->setWordWrap(true);
-    layout->addWidget(m_statusLabel);
-
-    layout->addWidget(new QLabel("Loaded Scenes"));
-
-    m_cabViewsList = new QListWidget(this);
-    m_cabViewsList->setMinimumHeight(80);
-    layout->addWidget(m_cabViewsList);
-
-    connect(m_cabViewsList, &QListWidget::currentItemChanged,
-            this, [this](QListWidgetItem* current, QListWidgetItem*) {
-                const QString viewName = current
-                    ? current->data(Qt::UserRole).toString()
-                    : QString();
-                if (viewName != m_selectedCabViewName) {
-                    m_selectedCabViewName = viewName;
-                    emit selectedCabViewChanged(viewName);
-                }
-            });
-
-    // ===== Connections =====
-    connect(m_objectList, &QListWidget::currentItemChanged,
-            this, [this](QListWidgetItem* current, QListWidgetItem*) {
-                const QString objectId = current
-                    ? current->data(Qt::UserRole).toString()
-                    : QString();
-                if (objectId != m_selectedObjectId) {
-                    m_selectedObjectId = objectId;
-                    emit selectedObjectChanged(objectId);
-                }
-                updatePropertiesForSelectedObject();
-            });
-
-    connect(m_bindingsList, &QListWidget::itemClicked,
-            this, [this](QListWidgetItem* item) {
-                if (!item)
-                    return;
-
-                QString sourceName = item->data(Qt::UserRole).toString();
-                QString objectId = item->data(Qt::UserRole + 1).toString();
-                QString propertyName = item->data(Qt::UserRole + 2).toString();
-
-                if (sourceName.isEmpty() || objectId.isEmpty() || propertyName.isEmpty())
-                    return;
-
-                for (int i = 0; i < m_sourceList->count(); ++i) {
-                    QListWidgetItem* sourceItem = m_sourceList->item(i);
-
-                    if (sourceItem && sourceItem->data(Qt::UserRole).toString() == sourceName) {
-                        m_sourceList->setCurrentItem(sourceItem);
-                        break;
-                    }
-                }
-
-                for (int i = 0; i < m_objectList->count(); ++i) {
-                    QListWidgetItem* objectItem = m_objectList->item(i);
-
-                    if (objectItem && objectItem->data(Qt::UserRole).toString() == objectId) {
-                        m_objectList->setCurrentItem(objectItem);
-                        break;
-                    }
-                }
-
-                updatePropertiesForSelectedObject();
-
-                for (int i = 0; i < m_propertyList->count(); ++i) {
-                    QListWidgetItem* propertyItem = m_propertyList->item(i);
-
-                    if (propertyItem && propertyItem->data(Qt::UserRole).toString() == propertyName) {
-                        m_propertyList->setCurrentItem(propertyItem);
-                        break;
-                    }
-                }
-
-            });
-
-    connect(m_objectSearch, &QLineEdit::textChanged,
-            this, &BindingEditorWidget::refreshObjects);
-
-    connect(m_sourceSearch, &QLineEdit::textChanged,
-            this, &BindingEditorWidget::refreshSources);
-
-    connect(m_removeButton, &QPushButton::clicked, this, [this]() {
-        QListWidgetItem* item = m_bindingsList->currentItem();
-
-        if (!item)
+    connect(m_view, &QComboBox::activated, this, [this] { loadObjects({}, {}); });
+    connect(m_id, &QComboBox::activated, this, [this] { loadProperties({}); });
+    connect(m_property, &QComboBox::activated, this, &BindingEditorWidget::loadBinding);
+    connect(m_file, &QComboBox::activated, this, [this] { filterSources({}); });
+    connect(m_search, &QLineEdit::textChanged, this,
+        [this] { filterSources(m_source->currentData().toString()); });
+    for (auto* field : { m_states, m_scale, m_rawCodes })
+        connect(field, &QLineEdit::textChanged, this, &BindingEditorWidget::refreshValue);
+    for (auto* field : { m_source, m_access })
+        connect(field, &QComboBox::activated, this, &BindingEditorWidget::refreshValue);
+    connect(reset, &QPushButton::clicked, this, &BindingEditorWidget::loadBinding);
+    connect(m_save, &QPushButton::clicked, this, [this] {
+        QString error;
+        auto binding = draft(error);
+        if (!error.isEmpty())
             return;
-
-        QString objectId = item->data(Qt::UserRole + 1).toString();
-        QString propertyName = item->data(Qt::UserRole + 2).toString();
-
-        if (objectId.isEmpty() || propertyName.isEmpty())
+        emit saveRequested(binding);
+        loadBinding();
+    });
+    connect(m_remove, &QPushButton::clicked, this, [this] {
+        const auto id = m_id->currentData().toString();
+        const auto prop = m_property->currentText();
+        if (QMessageBox::question(this, tr("Удалить привязку"),
+                tr("Удалить связь %1.%2 с сигналом %3?")
+                    .arg(id, prop, m_manager->lookup(id, prop).sourceName))
+            != QMessageBox::Yes)
             return;
-
-        emit removeRequested(objectId, propertyName);
+        emit removeRequested(id, prop);
+        loadBinding();
     });
-
-    connect(m_addButton, &QPushButton::clicked, this, [this]() {
-        emit addOrUpdateRequested(
-            m_sourceList->currentItem()
-                ? m_sourceList->currentItem()->data(Qt::UserRole).toString()
-                : QString(),
-            m_objectList->currentItem()
-                ? m_objectList->currentItem()->data(Qt::UserRole).toString()
-                : QString(),
-            m_propertyList->currentItem()
-                ? m_propertyList->currentItem()->data(Qt::UserRole).toString()
-                : QString()
-            );
-    });
-
-    connect(m_sourceList, &QListWidget::currentItemChanged,
-            this, [this](QListWidgetItem*, QListWidgetItem*) {
-                updateAddButtonState();
-            });
-
-    connect(m_objectList, &QListWidget::currentItemChanged,
-            this, [this](QListWidgetItem*, QListWidgetItem*) {
-                updateAddButtonState();
-            });
-
-    connect(m_propertyList, &QListWidget::currentItemChanged,
-            this, [this](QListWidgetItem*, QListWidgetItem*) {
-                updateAddButtonState();
-            });
 }
 
-void BindingEditorWidget::setSources(const QVariantList& sources)
+SimplifiedCabView* BindingEditorWidget::currentView() const
 {
-    m_sources = sources;
-    refreshSources();
+    return m_bridge->cabViewByName(m_view->currentData().toString());
 }
 
-void BindingEditorWidget::setObjects(const QVariantList& objects)
+void BindingEditorWidget::edit(const QString& name, const QString& id, const QString& property)
 {
-    m_objects = objects;
-    refreshObjects();
-}
-
-void BindingEditorWidget::setBindings(const QVariantList& bindings)
-{
-    m_bindingsList->clear();
-
-    for (const QVariant& itemVar : bindings) {
-        QVariantMap item = itemVar.toMap();
-
-        QString source = item["source"].toString();
-        QString objectId = item["objectId"].toString();
-        QString property = item["property"].toString();
-
-        if (source.isEmpty() || objectId.isEmpty() || property.isEmpty())
-            continue;
-
-        QListWidgetItem* listItem = new QListWidgetItem(
-            source + " -> " + objectId + "." + property
-            );
-
-        listItem->setData(Qt::UserRole, source);
-        listItem->setData(Qt::UserRole + 1, objectId);
-        listItem->setData(Qt::UserRole + 2, property);
-
-        m_bindingsList->addItem(listItem);
+    m_sources = m_bridge->latestSnapshot().sourcesForUi();
+    m_file->clear();
+    m_file->addItem(tr("Все карты"));
+    for (const auto& item : m_sources) {
+        const auto s = item.toMap();
+        if (m_file->findData(s["rmpPath"]) < 0)
+            m_file->addItem(s["rmpFileName"].toString(), s["rmpPath"]);
     }
+    m_view->clear();
+    for (const auto& record : m_bridge->cabViewsForUi()) {
+        const auto v = record.toMap();
+        if (v["scenePath"].toString().isEmpty())
+            continue;
+        m_view->addItem((v["name"] == "Main View" ? tr("Панель") : tr("Отдельное окно")) + " · "
+                + QFileInfo(v["scenePath"].toString()).fileName(),
+            v["name"]);
+    }
+    m_view->setCurrentIndex(qMax(0, m_view->findData(name)));
+    loadObjects(id, property);
 }
 
-void BindingEditorWidget::updatePropertiesForSelectedObject()
+void BindingEditorWidget::loadObjects(const QString& id, const QString& property)
 {
-    m_propertyList->clear();
+    m_id->clear();
+    if (auto* view = currentView()) {
+        for (const auto& item : view->objectsForUi()) {
+            const auto o = item.toMap();
+            if (o["properties"].toList().isEmpty())
+                continue;
+            const auto key = o["id"].toString();
+            const auto title = view->componentTitle(key);
+            m_id->addItem(title == key ? key : title + " · " + key, key);
+        }
+        for (const auto& b : m_manager->bindings())
+            if (m_id->findData(b.objectId) < 0)
+                m_id->addItem(b.objectId, b.objectId);
+        if (!id.isEmpty() && m_id->findData(id) < 0)
+            m_id->addItem(id, id);
+    }
+    m_id->setCurrentIndex(qMax(0, m_id->findData(id)));
+    loadProperties(property);
+}
 
-    QString selectedId = m_objectList->currentItem()
-                             ? m_objectList->currentItem()->data(Qt::UserRole).toString()
-                             : QString();
+void BindingEditorWidget::loadProperties(const QString& property)
+{
+    const auto id = m_id->currentData().toString();
+    m_property->clear();
+    if (auto* view = currentView()) {
+        for (const auto& item : view->objectsForUi()) {
+            if (item.toMap()["id"].toString() != id)
+                continue;
+            for (const auto& p : item.toMap()["properties"].toList())
+                m_property->addItem(p.toMap()["name"].toString());
+        }
+        for (const auto& b : m_manager->bindings())
+            if (b.objectId == id && m_property->findText(b.propertyName) < 0)
+                m_property->addItem(b.propertyName);
+    }
+    m_property->setCurrentIndex(qMax(0, m_property->findText(property)));
+    loadBinding();
+}
 
-    for (const QVariant& itemVar : m_objects) {
-        QVariantMap item = itemVar.toMap();
+void BindingEditorWidget::loadBinding()
+{
+    const auto id = m_id->currentData().toString();
+    const auto prop = m_property->currentText();
+    const auto b = m_manager->lookup(id, prop);
+    m_remove->setEnabled(!b.sourceName.isEmpty());
+    m_access->setCurrentIndex(b.testWrite ? 2 : b.sourceName.isEmpty() || b.readOnly ? 0 : 1);
+    QStringList states;
+    for (int p : b.states)
+        states << QString::number(p);
+    m_states->setText(states.join(", "));
+    QStringList codes;
+    for (int code : b.rawCodes)
+        codes << QString::number(code);
+    m_rawCodes->setText(codes.join(", "));
+    m_scale->setText(QString::number(b.scale, 'g', 17));
+    const QSignalBlocker clear(m_search);
+    m_search->clear();
+    m_file->setCurrentIndex(0);
+    filterSources(b.sourceName);
+    m_path->setText(QDir::toNativeSeparators(m_manager->currentFilePath())
+        + (m_manager->hasUnsavedChanges() ? tr(" · изменения не сохранены") : QString()));
+    emit selected(m_view->currentData().toString(), id, prop);
+}
 
-        if (item["id"].toString() != selectedId)
+void BindingEditorWidget::filterSources(const QString& preferred)
+{
+    m_source->clear();
+    const auto query = m_search->text().trimmed();
+    for (const auto& item : m_sources) {
+        const auto s = item.toMap();
+        if (m_file->currentIndex() > 0 && s["rmpPath"] != m_file->currentData())
             continue;
+        if (!s["name"].toString().contains(query, Qt::CaseInsensitive)
+            && !s["description"].toString().contains(query, Qt::CaseInsensitive))
+            continue;
+        m_source->addItem(s["name"].toString(), s["name"]);
+    }
+    const int index = m_source->findData(preferred);
+    if (index >= 0)
+        m_source->setCurrentIndex(index);
+    else if (!preferred.isEmpty() && query.isEmpty()) {
+        m_source->insertItem(0, tr("Не найден · ") + preferred, preferred);
+        m_source->setCurrentIndex(0);
+    } else if (m_source->count() != 1)
+        m_source->setCurrentIndex(-1);
+    m_source->setPlaceholderText(tr("Выберите сигнал · %1").arg(m_source->count()));
+    refreshValue();
+}
 
-        QVariantList properties = item["properties"].toList();
-
-        for (const QVariant& propVar : properties) {
-            QVariantMap prop = propVar.toMap();
-            QString name = prop["name"].toString();
-
-            if (!name.isEmpty()) {
-                QListWidgetItem* listItem = new QListWidgetItem(prop.value("displayName", name).toString());
-                listItem->setData(Qt::UserRole, name);
-                m_propertyList->addItem(listItem);
-                updateAddButtonState();
+PropertyBinding BindingEditorWidget::draft(QString& error) const
+{
+    PropertyBinding b;
+    b.objectId = m_id->currentData().toString();
+    b.propertyName = m_property->currentText();
+    b.sourceName = m_source->currentData().toString();
+    b.testWrite = m_access->currentIndex() == 2;
+    b.readOnly = m_access->currentIndex() != 1;
+    b.scale = QString(m_scale->text()).replace(',', '.').toDouble();
+    for (auto* field : { m_states, m_rawCodes }) {
+        if (field->text().trimmed().isEmpty())
+            continue;
+        auto& list = field == m_states ? b.states : b.rawCodes;
+        for (const auto& token : field->text().split(',')) {
+            bool ok = false;
+            const auto code = token.trimmed().toInt(&ok);
+            if (!ok || code < 0 || list.contains(code)) {
+                error = tr("Нужны уникальные целые коды от 0 через запятую.");
+                return b;
             }
-        }
-
-        break;
-    }
-}
-
-void BindingEditorWidget::refreshSources()
-{
-    QString filter = m_sourceSearch->text().trimmed();
-
-
-    m_sourceList->clear();
-
-    for (const QVariant& itemVar : m_sources) {
-        QVariantMap item = itemVar.toMap();
-        QString name = item["name"].toString();
-        QString type = item["type"].toString();
-        QString description = item["description"].toString();
-        QString rmpFileName = item["rmpFileName"].toString();
-        int offset = item["offset"].toInt();
-        int bitOffset = item["bitOffset"].toInt();
-
-        if (name.isEmpty())
-            continue;
-
-        if (!m_selectedRmpFile.isEmpty() && rmpFileName != m_selectedRmpFile) {
-            continue;
-        }
-
-        QString searchable = name + " " + description + " " + type + " " + QString::number(offset);
-
-        if (!filter.isEmpty() &&
-            !searchable.contains(filter, Qt::CaseInsensitive)) {
-            continue;
-        }
-
-        QString label = name;
-
-        if (!description.isEmpty()) {
-            label += " — " + description;
-        }
-
-        label += " [" + type + "] offset: " + QString::number(offset);
-
-        QListWidgetItem* listItem = new QListWidgetItem(label);
-        listItem->setData(Qt::UserRole, name);
-        listItem->setData(Qt::UserRole + 1, item);
-        m_sourceList->addItem(listItem);
-    }
-}
-
-void BindingEditorWidget::refreshObjects()
-{
-    QString filter = m_objectSearch->text().trimmed();
-
-    QString previous = m_objectList->currentItem()
-                           ? m_objectList->currentItem()->data(Qt::UserRole).toString()
-                           : QString();
-
-    const QSignalBlocker blocker(m_objectList);
-    m_objectList->clear();
-
-    for (const QVariant& itemVar : m_objects) {
-        QVariantMap item = itemVar.toMap();
-
-        QString id = item["id"].toString();
-        QString type = item["type"].toString();
-        QString subtype = item["subtype"].toString();
-
-        if (id.isEmpty())
-            continue;
-
-        QString searchable = id + " " + type + " " + subtype;
-
-        if (!filter.isEmpty() &&
-            !searchable.contains(filter, Qt::CaseInsensitive)) {
-            continue;
-        }
-
-        QString label = id;
-
-        if (!subtype.isEmpty()) {
-            label += " [" + subtype + "]";
-        }
-
-        QListWidgetItem* listItem = new QListWidgetItem(label);
-        listItem->setData(Qt::UserRole, id);
-        m_objectList->addItem(listItem);
-    }
-
-    for (int i = 0; i < m_objectList->count(); ++i) {
-        QListWidgetItem* item = m_objectList->item(i);
-
-        if (item && item->data(Qt::UserRole).toString() == previous) {
-            m_objectList->setCurrentItem(item);
-            break;
+            list << code;
         }
     }
-
-    updatePropertiesForSelectedObject();
-
-    const QString selectedId = m_objectList->currentItem()
-        ? m_objectList->currentItem()->data(Qt::UserRole).toString()
-        : QString();
-    if (selectedId != m_selectedObjectId) {
-        m_selectedObjectId = selectedId;
-        emit selectedObjectChanged(selectedId);
-    }
+    if (b.objectId.isEmpty() || b.propertyName.isEmpty())
+        error = tr("Выберите компонент и доступное свойство.");
+    else if (b.sourceName.isEmpty())
+        error = tr("Выберите сигнал из загруженной карты.");
+    else
+        error = m_manager->issue(b, currentView(), m_bridge->latestSnapshot());
+    return b;
 }
 
-void BindingEditorWidget::setStatusText(const QString& text, bool ok)
+void BindingEditorWidget::refreshValue()
 {
-    m_statusLabel->setText(text);
-
-    if (ok) {
-        m_statusLabel->setStyleSheet("color: #7CFC98;");
-    } else {
-        m_statusLabel->setStyleSheet("color: #ff7777;");
-    }
-}
-void BindingEditorWidget::setCabViews(const QVariantList& views)
-{
-    const QString previous = selectedCabViewName();
-    const QSignalBlocker blocker(m_cabViewsList);
-    m_cabViewsList->clear();
-
-    for (const QVariant& itemVar : views) {
-        QVariantMap item = itemVar.toMap();
-
-        QString name = item["name"].toString();
-        QString scenePath = item["scenePath"].toString();
-        int objectCount = item["objectCount"].toInt();
-
-        QString label = name + " | objects: " + QString::number(objectCount);
-
-        if (!scenePath.isEmpty()) {
-            label += " | " + scenePath;
-        }
-
-        QListWidgetItem* listItem = new QListWidgetItem(label);
-        listItem->setData(Qt::UserRole, name);
-        m_cabViewsList->addItem(listItem);
-
-    }
-
-    for (int i = 0; i < m_cabViewsList->count(); ++i) {
-        QListWidgetItem* item = m_cabViewsList->item(i);
-        if (item && item->data(Qt::UserRole).toString() == previous) {
-            m_cabViewsList->setCurrentItem(item);
-            break;
-        }
-    }
-
-    if (!m_cabViewsList->currentItem() && m_cabViewsList->count() > 0)
-        m_cabViewsList->setCurrentRow(0);
-
-    const QString selected = selectedCabViewName();
-    if (selected != m_selectedCabViewName) {
-        m_selectedCabViewName = selected;
-        emit selectedCabViewChanged(selected);
-    }
-}
-void BindingEditorWidget::setBindingStatuses(const QVariantList& statuses)
-{
-    m_bindingsList->clear();
-
-    for (const QVariant& statusVar : statuses) {
-        QVariantMap status = statusVar.toMap();
-
-        QString source = status["source"].toString();
-        QString objectId = status["objectId"].toString();
-        QString property = status["property"].toString();
-
-        QVariantList views = status["views"].toList();
-
-        QStringList okViews;
-        QStringList missingViews;
-
-        for (const QVariant& viewVar : views) {
-            QVariantMap view = viewVar.toMap();
-
-            QString viewName = view["viewName"].toString();
-            bool ok = view["ok"].toBool();
-            QString message = view["message"].toString();
-
-            if (ok) {
-                okViews << viewName;
-            } else {
-                missingViews << viewName + " (" + message + ")";
-            }
-        }
-
-        QString label = QString("%1 -> %2.%3")
-                            .arg(source)
-                            .arg(objectId)
-                            .arg(property);
-
-        if (!okViews.isEmpty()) {
-            label += " | OK: " + okViews.join(", ");
-        }
-
-        if (!missingViews.isEmpty()) {
-            label += " | Missing: " + missingViews.join(", ");
-        }
-
-        m_bindingsList->addItem(label);
-    }
-}
-
-void BindingEditorWidget::setBindingStatusesForSelectedView(const QVariantList& statuses)
-{
-    m_bindingsList->clear();
-
-    for (const QVariant& statusVar : statuses) {
-        QVariantMap status = statusVar.toMap();
-
-        QString source = status["source"].toString();
-        QString objectId = status["objectId"].toString();
-        QString property = status["property"].toString();
-        QString message = status["message"].toString();
-        bool ok = status["ok"].toBool();
-        if (!ok)
-            continue;
-
-        QString label = QString("%1 -> %2.%3 | %4")
-                            .arg(source)
-                            .arg(objectId)
-                            .arg(property)
-                            .arg(message);
-
-        QListWidgetItem* item = new QListWidgetItem(label);
-
-        item->setData(Qt::UserRole, source);
-        item->setData(Qt::UserRole + 1, objectId);
-        item->setData(Qt::UserRole + 2, property);
-
-        m_bindingsList->addItem(item);
-    }
-}
-QString BindingEditorWidget::selectedCabViewName() const
-{
-    return m_cabViewsList->currentItem()
-    ? m_cabViewsList->currentItem()->data(Qt::UserRole).toString()
-    : QString();
-}
-void BindingEditorWidget::setLiveValue(const QString& sourceName, const QVariant& value)
-{
-    QVariantMap info = selectedSourceInfo();
-
-    QString type = info["type"].toString();
-    int offset = info["offset"].toInt();
-    int bitOffset = info["bitOffset"].toInt();
-
-    QString text;
-    text += "Selected Source:\n";
-    text += sourceName + "\n";
-    text += "Type: " + type + "\n";
-    text += "Offset: " + QString::number(offset);
-
-    if (type == "bit") {
-        text += " bit: " + QString::number(bitOffset);
-    }
-
-    text += "\n";
-
-    if (!value.isValid()) {
-        text += "Value: invalid";
-    } else {
-        text += "Value: " + value.toString();
-    }
-
-    m_liveValueLabel->setText(text);
-}
-
-QString BindingEditorWidget::selectedSourceName() const
-{
-    return m_sourceList->currentItem()
-    ? m_sourceList->currentItem()->data(Qt::UserRole).toString()
-    : QString();
-}
-
-QVariantMap BindingEditorWidget::selectedSourceInfo() const
-{
-    return m_sourceList->currentItem()
-    ? m_sourceList->currentItem()->data(Qt::UserRole + 1).toMap()
-    : QVariantMap();
-}
-void BindingEditorWidget::updateAddButtonState()
-{
-    bool hasSource = m_sourceList->currentItem() != nullptr;
-    bool hasObject = m_objectList->currentItem() != nullptr;
-    bool hasProperty = m_propertyList->currentItem() != nullptr;
-
-    m_addButton->setEnabled(hasSource && hasObject && hasProperty);
-}
-void BindingEditorWidget::setRmpFiles(const QStringList& files)
-{
-    m_rmpFilesList->clear();
-
-    QListWidgetItem* allItem = new QListWidgetItem("All RMP files");
-    allItem->setData(Qt::UserRole, "");
-    m_rmpFilesList->addItem(allItem);
-
-    for (const QString& fileName : files) {
-        QListWidgetItem* item = new QListWidgetItem(fileName);
-        item->setData(Qt::UserRole, fileName);
-        m_rmpFilesList->addItem(item);
-    }
-
-    m_rmpFilesList->setCurrentRow(0);
-}
-QString BindingEditorWidget::selectedObjectId() const
-{
-    return m_selectedObjectId;
+    QString error;
+    const auto b = draft(error);
+    const auto& frame = m_bridge->latestSnapshot();
+    const auto s = frame.sourceInfo(b.sourceName);
+    const bool word = s["type"] == "uint16";
+    m_conversion->setRowVisible(m_rawCodes, word || !m_rawCodes->text().isEmpty());
+    m_conversion->setRowVisible(m_states, !word || !m_states->text().isEmpty());
+    m_description->setText(s["description"].toString());
+    const auto raw = s.isEmpty() ? QVariant() : frame.readValue(b.sourceName);
+    const auto* ch = currentView() ? currentView()->channel(b.objectId, b.propertyName) : nullptr;
+    const auto actual = b.toComponent(raw);
+    const auto label = [&](const QVariant& x) {
+        return ch ? ch->label(x) : x.toString();
+    };
+    QString address = s["type"].toString() + tr(" · байт %1").arg(s["offset"].toInt());
+    if (s["type"] == "bit")
+        address += tr(" · бит %1 · длина %2").arg(s["bitOffset"].toInt()).arg(s["bitLength"].toInt());
+    m_value->setText(s.isEmpty() ? QString()
+                                 : address + "\n"
+                + (raw.isValid() ? tr("Ячейка %1   →   Прибор %2")
+                                       .arg(raw.toString(), actual.isValid() ? label(actual) : tr("нет кода"))
+                                 : tr("Нет входящего кадра")));
+    QStringList codes;
+    for (int i = 0; i < b.rawCodes.size(); ++i)
+        codes << QString::number(b.rawCodes[i]) + " → " + label(i);
+    for (int i = 0; i < b.states.size(); ++i)
+        codes << QString::number(i) + " → " + label(b.states[i]);
+    m_preview->setText(!error.isEmpty() ? error
+            : !codes.isEmpty()          ? codes.join("    ·    ")
+            : b.scale != 1              ? tr("Множитель × %1").arg(b.scale)
+            : b.testWrite               ? tr("Чтение · запись только в тестовую память")
+            : b.readOnly                ? tr("РАНЕТ → компонент")
+                                        : tr("РАНЕТ ↔ компонент"));
+    m_preview->setStyleSheet(error.isEmpty() ? "color:#78e1ed" : "color:#ffb19b");
+    m_save->setEnabled(error.isEmpty());
 }

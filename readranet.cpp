@@ -227,13 +227,13 @@ void ReadRanet::readNextFrame()
             const auto& next = m_pending.head();
             const auto enabled = next.enabled.lock();
             if (!enabled || !enabled->load() || next.deadline.hasExpired()) {
-                qWarning() << "Cancelled pending control:" << next.source;
+                emit controlRejected(next.source);
                 m_pending.dequeue();
                 continue;
             }
             if (!header.WriteSize) {
                 if (!writeValue(next.source, next.value, true))
-                    qWarning() << "Rejected pending control:" << next.source;
+                    emit controlRejected(next.source);
                 m_pending.dequeue();
             }
             break;
@@ -252,16 +252,27 @@ void ReadRanet::simulateSu27(const QString& rmp, bool automatic)
         emit connectionFailed(tr("Simulation requires ModelKab.rmp (index 8)."));
         return;
     }
+    connectIsolated(MODEL_INDEX_KAB, automatic);
+}
+
+void ReadRanet::connectIsolated(int modelIndex, bool automatic)
+{
+    if (!inWorkerThread())
+        return;
+    if (modelIndex < 0 || modelIndex >= MaxModelCount || !matchesModel(modelIndex) || m_sources.isEmpty()) {
+        emit connectionFailed(tr("Проверьте выбранную карту и индекс модели."));
+        return;
+    }
     // Never use a configured or pre-existing mapping for generated data.
     const auto name = "CabinaSim_" + QUuid::createUuid().toString(QUuid::Id128);
-    HANDLE local = CreateFileMappingA(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE,
-        0, (MODEL_INDEX_KAB + 1) * sizeof(TCommonModel), name.toLatin1().constData());
+    HANDLE local = CreateFileMappingA(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0,
+        (modelIndex + 1) * sizeof(TCommonModel), name.toLatin1().constData());
     if (!local || GetLastError() == ERROR_ALREADY_EXISTS) {
         if (local) CloseHandle(local);
         emit connectionFailed(tr("Cannot create isolated simulation memory."));
         return;
     }
-    connectToRanet(name, MODEL_INDEX_KAB);
+    connectToRanet(name, modelIndex);
     CloseHandle(local);
     if (m_connected) {
         m_simulationTime.start();
@@ -296,8 +307,8 @@ void ReadRanet::updateSimulatedFrame()
             const float f = float(value);
             std::memcpy(destination, &f, sizeof(f));
         } else if (it->type == "uint16") {
-            const quint16 seconds = quint16(value);
-            std::memcpy(destination, &seconds, sizeof(seconds));
+            const quint16 word = quint16(value);
+            std::memcpy(destination, &word, sizeof(word));
         } else if (it->type == "bit" && it->bitLength > 0 && it->bitLength <= 32) {
             setFieldBits(destination, it->bitOffset, it->bitLength, quint32(value));
         }
@@ -317,6 +328,11 @@ void ReadRanet::updateSimulatedFrame()
         signal("tbl_nearfarndb", (tick / 2 + 1) % 3);
         signal("tbl_leading_edge", (tick / 2 + 2) % 3);
         signal("tbl_psrkompl", tick % 5);
+        signal("rst_nsc_bright", qRound(65535 * sweep));
+        signal("rst_psrbase", qRound(65535 * sweep));
+        signal("rst_psrpowertp", qRound(65535 * sweep));
+        signal("btn_puemergjet", phase == 7);
+        signal("tbl_pu_reservlaunch", phase == 5);
         signal("btn_vk", phase == 1);
         signal("btn_hydro_akk_test", phase == 4);
         signal("btn_timeflight", phase == 6);
@@ -341,13 +357,16 @@ void ReadRanet::updateSimulatedFrame()
             signal(it.key(), lit);
     for (const auto name : {"lmp_ip_gear", "lmp_ip_gear_lh", "lmp_ip_gear_rh"})
         signal(name, down && !transit);
+    signal("lmp_gears", down && !transit);
     signal("lmp_ip_half_gear", transit);
     signal("lmp_tbltrimrp", controls.readValue("tbl_trimrp").toInt() == 0);
-    signal("lmp_ip_le_flap_lh", controls.readValue("tbl_leading_edge").toInt() == 1 || (!m_automatic && lit));
-    signal("lmp_ip_le_flap_rh", controls.readValue("tbl_leading_edge").toInt() == 1 || (!m_automatic && lit));
+    signal("lmp_ip_le_flap_lh", controls.readValue("tbl_leading_edge").toInt() == 1);
+    signal("lmp_ip_le_flap_rh", controls.readValue("tbl_leading_edge").toInt() == 1);
     signal("lmp_ff1tank", sweep < 0.75);
     signal("lmp_ff3tank", sweep < 0.50);
     signal("lmp_ff4tank", sweep < 0.25);
+    signal("lmp_str_remfuel1500", 5000 * sweep <= 1500);
+    signal("lmp_str_remfuel06", 5000 * sweep <= 600);
     signal("PHydro1", 300 * sweep);
     signal("PHydro2", 300 * (1 - sweep));
     signal("PHydroAkk", controls.readValue("btn_hydro_akk_test").toBool() ? 300 : 100);
@@ -386,6 +405,11 @@ void ReadRanet::publishSnapshot()
 {
     Snapshot snapshot;
     snapshot.m_sources = m_sources;
+    snapshot.m_indices = m_rmpIndices.values();
+    if (m_connected && m_modelBuffer) {
+        const auto& h = m_modelBuffer->ModelHeader;
+        snapshot.m_writable = !(h.StopModel || h.ReadOnly || h.Playing || h.Pause);
+    }
     snapshot.m_simulated = m_simulationTime.isValid();
     if (snapshot.m_simulated && m_automatic)
         snapshot.m_automaticTimeMs = m_frameTimeMs;
@@ -532,8 +556,17 @@ bool ReadRanet::sendControl(const QString& source, quint32 value,
     const auto& header = m_modelBuffer->ModelHeader;
     if (header.StopModel || header.ReadOnly || header.Playing || header.Pause)
         return false;
+    const bool word = sourceType(source) == "uint16";
+    if (word && (!m_simulationTime.isValid() || m_automatic || value > 65535))
+        return false;
     if (!header.WriteSize && m_pending.isEmpty())
         return writeValue(source, value, true);
+    // A drag produces many intermediate ADC samples. Preserve the latest one.
+    if (word && !m_pending.isEmpty() && m_pending.back().source == source
+        && m_pending.back().enabled.lock() == enabled) {
+        m_pending.back().value = value;
+        return true;
+    }
 
     // Keep press/release order while the service owns the preceding frame.
     if (m_pending.size() >= 32)
@@ -542,14 +575,20 @@ bool ReadRanet::sendControl(const QString& source, quint32 value,
     return true;
 }
 
-bool ReadRanet::writeValue(const QString& source, const QVariant& value, bool packed)
+bool ReadRanet::writeValue(const QString& source, const QVariant& value, bool integer)
 {
     if (!inWorkerThread() || !m_connected || !m_modelBuffer)
         return false;
     const auto it = m_sources.constFind(source);
-    if (it == m_sources.cend() || it->type != (packed ? "bit" : "float"))
+    if (it == m_sources.cend())
         return false;
     const auto& info = it.value();
+    const bool word = info.type == "uint16";
+    const bool packed = info.type == "bit";
+    if (integer ? !(packed || word) : info.type != "float")
+        return false;
+    if (word && (!m_simulationTime.isValid() || m_automatic || value.toUInt() > 65535))
+        return false;
     auto& header = m_modelBuffer->ModelHeader;
     if (header.StopModel || header.ReadOnly || header.Playing || header.Pause || header.WriteSize)
         return false;
@@ -559,7 +598,9 @@ bool ReadRanet::writeValue(const QString& source, const QVariant& value, bool pa
         return false;
 
     const int size = m_rmpModelSizes.value(info.rmpPath);
-    const int bytes = packed ? (info.bitOffset + info.bitLength + 7) / 8 : int(sizeof(float));
+    const int bytes = packed ? (info.bitOffset + info.bitLength + 7) / 8
+        : word               ? int(sizeof(quint16))
+                             : int(sizeof(float));
     if (!m_rmpLayoutsComplete.value(info.rmpPath) || size > m_mappedSize ||
         info.offset < int(sizeof(TModelHeader)) || info.offset > size - bytes ||
         !RanetIntegerReader::isReadable(m_modelBuffer, m_mappedSize, info.offset, bytes))
@@ -568,12 +609,16 @@ bool ReadRanet::writeValue(const QString& source, const QVariant& value, bool pa
     auto* raw = reinterpret_cast<unsigned char*>(m_modelBuffer) + info.offset;
     if (packed) {
         setFieldBits(raw, info.bitOffset, info.bitLength, value.toUInt());
+    } else if (word) {
+        const quint16 code = quint16(value.toUInt());
+        std::memcpy(raw, &code, sizeof(code));
     } else {
         const float number = value.toFloat();
         std::memcpy(raw, &number, sizeof(number));
     }
     ++header.FrameCount;
     header.WriteSize = size;
+    emit controlWritten(source, value);
     return true;
 }
 
@@ -591,18 +636,34 @@ void ReadRanet::loadSourcesFromRmpFiles(const QStringList& filePaths)
 {
     if (!inWorkerThread())
         return;
-    bool first = true;
-    for (const QString& path : filePaths) {
-        if (path.isEmpty())
-            continue;
-        const bool loaded = loadRmpFile(path, !first);
-        qDebug() << "RMP loaded:" << loaded << path;
-        first = false;
+    // Stage a batch on this thread. A broken second file must not replace the first catalog.
+    ReadRanet candidate;
+    for (const auto& path : filePaths) {
+        const auto fullPath = QFileInfo(path).absoluteFilePath();
+        const int duplicatesBefore = candidate.m_duplicates;
+        const bool hasNewFields = candidate.loadRmpFile(path, true);
+        if (!candidate.m_rmpLayoutsComplete.value(fullPath)
+            || (!hasNewFields && candidate.m_duplicates == duplicatesBefore)
+            || candidate.m_rmpIndices.value(fullPath, 0) < 0) {
+            emit catalogResult(
+                filePaths, tr("Не удалось прочитать карту %1. Предыдущий набор сохранён.").arg(path), 0);
+            return;
+        }
     }
-    // One event / one publication for the entire selection. Polling and WRITE
-    // cannot interleave with a partly loaded catalog on this worker thread.
+    if (candidate.m_sources.isEmpty() || (m_connected && !candidate.matchesModel(m_modelIndex))) {
+        emit catalogResult(
+            filePaths, tr("Нет доступных источников или индекс не совпадает с подключением."), 0);
+        return;
+    }
+    m_pending.clear();
+    m_sources.swap(candidate.m_sources);
+    m_rmpIndices.swap(candidate.m_rmpIndices);
+    m_rmpModelSizes.swap(candidate.m_rmpModelSizes);
+    m_rmpLayoutsComplete.swap(candidate.m_rmpLayoutsComplete);
+    m_duplicates = candidate.m_duplicates;
     publishSnapshot();
     emit sourcesChanged();
+    emit catalogResult(filePaths, {}, m_duplicates);
 }
 
 bool ReadRanet::loadRmpFile(const QString& filePath, bool append)
@@ -616,6 +677,7 @@ bool ReadRanet::loadRmpFile(const QString& filePath, bool append)
 
     m_pending.clear();
     if (!append) {
+        m_duplicates = 0;
         m_rmpIndices.clear();
         m_sources.clear();
         m_rmpModelSizes.clear();
@@ -749,6 +811,7 @@ bool ReadRanet::loadRmpFile(const QString& filePath, bool append)
         disconnectFromRanet();
         emit connectionFailed(tr("Loaded RMP does not match the connected model."));
     }
+    m_duplicates += skippedDuplicates;
     m_rmpModelSizes.insert(rmpPath, rmpModelSize);
     m_rmpLayoutsComplete.insert(rmpPath, rmpLayoutComplete);
 
@@ -798,27 +861,36 @@ bool ReadRanet::Snapshot::hasSource(const QString& sourceName) const
     return m_sources.contains(sourceName);
 }
 
+bool ReadRanet::Snapshot::matchesModel(int index) const
+{
+    for (int declared : m_indices)
+        if (declared != index)
+            return false;
+    return index >= 0 && index < MaxModelCount;
+}
+
+QVariantMap ReadRanet::Snapshot::sourceInfo(const QString& name) const
+{
+    const auto it = m_sources.constFind(name);
+    if (it == m_sources.cend())
+        return {};
+    QString address = QString::number(it->offset);
+    if (it->type == "bit")
+        address += '.' + QString::number(it->bitOffset);
+    return { { "name", name }, { "type", it->type }, { "offset", it->offset }, { "address", address },
+        { "description", it->description }, { "bitOffset", it->bitOffset }, { "bitLength", it->bitLength },
+        { "rmpPath", it->rmpPath }, { "rmpFileName", it->rmpFileName } };
+}
+
 QVariantList ReadRanet::Snapshot::sourcesForUi() const
 {
     QVariantList result;
-
-    for (auto it = m_sources.constBegin(); it != m_sources.constEnd(); ++it) {
-        QVariantMap item;
-
-        item["name"] = it.key();
-        item["offset"] = it.value().offset;
-        item["type"] = it.value().type;
-        item["description"] = it.value().description;
-        item["bitOffset"] = it.value().bitOffset;
-        item["bitLength"] = it.value().bitLength;
-        item["rmpPath"] = it.value().rmpPath;
-        item["rmpFileName"] = it.value().rmpFileName;
-
-        result.append(item);
-    }
-
+    result.reserve(m_sources.size());
+    for (auto it = m_sources.cbegin(); it != m_sources.cend(); ++it)
+        result.append(sourceInfo(it.key()));
     return result;
 }
+
 QStringList ReadRanet::Snapshot::loadedRmpFileNames() const
 {
     QStringList result;

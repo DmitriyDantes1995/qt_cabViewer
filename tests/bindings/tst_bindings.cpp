@@ -1,3 +1,12 @@
+#include <QLabel>
+#include <QJSValue>
+#include <QtMath>
+#include <QLineEdit>
+#include "panelinspectorwidget.h"
+#include <QPushButton>
+#include <QSpinBox>
+#include <QTableWidget>
+#include "simplifielcabview.h"
 #include <QComboBox>
 #include <QCheckBox>
 #include <QtTest>
@@ -195,8 +204,21 @@ private slots:
     void removedViewDoesNotReceiveOrRetainDelivery();
     void rejectedPropertyWriteIsNotSuccessfulDelivery();
     void portableLibraryOverridesSharedSettings();
+    void operatorModes();
     void simulationStartsInIsolationAndRestarts();
 };
+
+void BindingsTest::operatorModes()
+{
+    IsolatedSettings isolated;
+    QVERIFY(isolated.valid());
+    QSettings("CabinaTools", "Shared")
+        .setValue("componentLibraryPath", QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary"));
+    MainWindow window(nullptr, QStringLiteral(TEST_MODEL_KAB));
+    window.show();
+    for (auto name : { "modeRead", "modeWrite", "modeSimulation", "pauseSimulation", "stepSimulation" })
+        QVERIFY2(window.findChild<QPushButton*>(name), name);
+}
 
 void BindingsTest::simulationStartsInIsolationAndRestarts()
 {
@@ -215,18 +237,210 @@ void BindingsTest::simulationStartsInIsolationAndRestarts()
     auto* bridge = window.findChild<ModelDataBridge*>();
     auto* button = window.findChild<QPushButton*>("ranetConnection");
     QVERIFY(view && bridge && button);
-    auto* mode = window.findChild<QComboBox*>("operatingMode");
-    QVERIFY(mode);
-    QTRY_VERIFY(bridge->latestSnapshot().automaticTimeMs() >= 0 && mode->isEnabled());
-    QCOMPARE(bridge->operatingMode(), ModelDataBridge::OperatingMode::Read);
-    auto* filter = window.findChild<QCheckBox*>("signalsOnly");
-    QVERIFY(filter && filter->isEnabled());
-    filter->click();
-    QVERIFY(view->signalsOnly());
-    mode->setCurrentIndex(1);
-    QTRY_COMPARE(bridge->operatingMode(), ModelDataBridge::OperatingMode::Write);
-    QVERIFY(!filter->isChecked() && !filter->isEnabled());
+    using Mode = ModelDataBridge::OperatingMode;
+    const auto action = [&](const char* name) {
+        return window.findChild<QPushButton*>(name);
+    };
+    const auto capture = [&](const QString& name) {
+        const auto dir = qEnvironmentVariable("PANEL_TEST_OUTPUT");
+        if (dir.isEmpty())
+            return;
+        QTest::qWait(120);
+        QVERIFY(window.grab().save(dir + "/viewer-" + name + ".png"));
+    };
+    auto* isolatedOnly = window.findChild<QCheckBox*>("isolated");
+    QVERIFY(isolatedOnly && !isolatedOnly->isEnabled() && isolatedOnly->isChecked());
+    QTRY_VERIFY(bridge->latestSnapshot().sourceCount() > 0);
+    QCOMPARE(bridge->operatingMode(), Mode::Simulation);
+    QVERIFY(!bridge->latestSnapshot().hasData());
+    QCOMPARE(window.findChild<QTableWidget*>("components")->rowCount(), 64);
+    action("pauseSimulation")->click();
+    const auto elapsed = bridge->simulationMs();
     QVERIFY(!view->signalsOnly());
+    auto* testDisplay = view->objectById("Su30Mfd_1")->findChild<QQuickItem*>("displayKeyTest");
+    QVERIFY(testDisplay && !testDisplay->property("signalsOnly").toBool());
+    capture("sim");
+    window.resize(1024, 710);
+    QTest::qWait(100);
+    QVERIFY(window.width() <= 1024 && window.height() <= 710);
+    capture("small");
+    window.resize(1390, 880);
+    QTest::qWait(100);
+    QCOMPARE(bridge->simulationMs(), elapsed);
+    action("stepSimulation")->click();
+    QVERIFY(bridge->simulationMs() > elapsed);
+    capture("step");
+    action("navFiles")->click();
+    capture("files");
+    action("navBindings")->click();
+    capture("bindings");
+    auto* states = window.findChild<QLineEdit*>("bindingStates");
+    auto* save = action("saveBinding");
+    QVERIFY(states && save && save->isEnabled());
+    QCOMPARE(states->text(), QString("1, 0"));
+    states->setText("1, 1");
+    QVERIFY(!save->isEnabled());
+    states->setText("1, 0");
+    QVERIFY(save->isEnabled());
+    action("navInspector")->click();
+    capture("inspector");
+    auto* filter = window.findChild<QComboBox*>("inspectFilter");
+    auto* table = window.findChild<PanelInspectorWidget*>()->findChild<QTableWidget*>();
+    QCOMPARE(table->rowCount(), 147);
+    filter->setCurrentIndex(2);
+    QCOMPARE(table->rowCount(), 65);
+    filter->setCurrentIndex(3);
+    QCOMPARE(table->rowCount(), 20);
+    capture("test-links");
+    auto* search = window.findChild<QLineEdit*>("inspectSearch");
+    QVERIFY(search);
+    search->setText("139.7");
+    QCOMPARE(table->rowCount(), 1);
+    QCOMPARE(table->item(0, 2)->text(), QString("tbl_gears"));
+    search->setText("149");
+    QCOMPARE(table->rowCount(), 1);
+    QCOMPARE(table->item(0, 2)->text(), QString("rst_psrpowertp"));
+    search->clear();
+    filter->setCurrentIndex(4);
+    QCOMPARE(table->rowCount(), 0);
+    action("modeRead")->click();
+    auto* index = window.findChild<QSpinBox*>("modelIndex");
+    QVERIFY(index);
+    index->setValue(15);
+    QVERIFY(!button->isEnabled());
+    index->setValue(8);
+    capture("network");
+    QVERIFY(button->isEnabled());
+    button->click();
+    QTRY_VERIFY(bridge->latestSnapshot().automaticTimeMs() >= 0 && action("modeWrite")->isEnabled());
+    QCOMPARE(bridge->operatingMode(), Mode::Read);
+    QVERIFY(bridge->latestSnapshot().simulated());
+    auto* gear = qobject_cast<QQuickItem*>(view->objectById("Su30LandingGear_1"));
+    auto* quick = view->findChild<QQuickWidget*>();
+    QVERIFY(gear && quick);
+    const auto clickGear = [&] {
+        QTest::mouseClick(
+            quick, Qt::LeftButton, {}, gear->mapToScene(gear->boundingRect().center()).toPoint());
+    };
+    const auto lever = gear->property("value").toInt();
+    QSignalSpy writes(view, &SimplifiedCabView::userPropertyChanged);
+    clickGear();
+    QCOMPARE(gear->property("value").toInt(), lever);
+    QCOMPARE(writes.count(), 0);
+    capture("read");
+    QTRY_COMPARE_WITH_TIMEOUT(gear->property("value").toInt(), 0, 5500);
+    QVERIFY(bridge->latestSnapshot().readValue("tbl_gears").toBool());
+    action("modeWrite")->click();
+    QTRY_COMPARE(bridge->operatingMode(), Mode::Write);
+    capture("write");
+    clickGear();
+    QTRY_VERIFY(bridge->latestSnapshot().readValue("tbl_gears").toBool());
+    QTRY_VERIFY(view->objectById("WingConfigurationFace_2")->property("leftGearOn").toBool());
+    QTRY_VERIFY(view->objectById("FaultAnnunciator_24")->property("m_value").toBool());
+    capture("gear");
+    const auto at = [view](const QString& id, double x = .5, double y = .5) {
+        auto* item = qobject_cast<QQuickItem*>(view->objectById(id));
+        return item->mapToScene({ item->width() * x, item->height() * y }).toPoint();
+    };
+    auto* activeBindings = window.findChild<BindingManager*>();
+    auto raw = [bridge](const QString& name) {
+        return bridge->latestSnapshot().readValue(name).toInt();
+    };
+    int checked = 0;
+    for (const auto& link : activeBindings->bindings()) {
+        if (!link.testWrite)
+            continue;
+        ++checked;
+        const auto& id = link.objectId;
+        const auto& src = link.sourceName;
+        const auto point = at(id);
+        auto* obj = view->objectById(id);
+        if (src == "btn_pu_emptypodjet") {
+            QTest::mousePress(quick, Qt::LeftButton, {}, point);
+            QTRY_COMPARE(raw(src), 1);
+            QTest::mouseRelease(quick, Qt::LeftButton, {}, point);
+            QTRY_COMPARE(raw(src), 0);
+        } else if (src == "tbl_leading_edge") {
+            for (int expected : { 1, 2, 0 }) {
+                QTest::mouseClick(quick, Qt::LeftButton, {}, point);
+                QTRY_COMPARE(raw(src), expected);
+                QTRY_COMPARE(
+                    view->objectById("WingConfigurationFace_2")->property("leftUpperFlapOn").toBool(),
+                    expected == 1);
+            }
+        } else if (src == "rst_nsc_bright") {
+            const auto start = at(id, .4, .25), end = at(id, .77, .6);
+            QTest::mousePress(quick, Qt::LeftButton, {}, start);
+            QTest::mouseMove(quick, end);
+            QTest::mouseRelease(quick, Qt::LeftButton, {}, end);
+            QTRY_VERIFY(raw(src) > 1000);
+            QVERIFY(qAbs(raw(src) * link.scale - obj->property("value").toDouble()) < .001);
+        } else if (src == "tbl_psrkompl" || !link.rawCodes.isEmpty()) {
+            auto* item = qobject_cast<QQuickItem*>(obj);
+            const auto angles = obj->property("angles").value<QJSValue>().toVariant().toList();
+            QCOMPARE(angles.size(), link.rawCodes.isEmpty() ? 5 : link.rawCodes.size());
+            const QPointF center(
+                obj->property("inputCenterX").toDouble(), obj->property("inputCenterY").toDouble());
+            for (int k = 1; k <= angles.size(); ++k) {
+                const int pos = k % angles.size();
+                const auto angle = qDegreesToRadians(angles[pos].toDouble());
+                const auto click
+                    = item->mapToScene(center + QPointF(qSin(angle), -qCos(angle)) * (item->width() * .32));
+                QTest::mouseClick(quick, Qt::LeftButton, {}, click.toPoint());
+                const int code = link.rawCodes.isEmpty() ? pos : link.rawCodes[pos];
+                QTRY_COMPARE(raw(src), code);
+                QCOMPARE(obj->property("value").toInt(), pos);
+                if (src == "rst_psrpowertp" && pos == 4)
+                    capture("gain");
+            }
+        } else {
+            for (int expected : { 1, 0 }) {
+                QTest::mouseClick(quick, Qt::LeftButton, {}, point);
+                QTRY_VERIFY2(raw(src) == expected, qPrintable(src));
+                QCOMPARE(obj->property(link.propertyName.toUtf8()).toInt(), expected);
+            }
+        }
+        QCOMPARE(bridge->operatingMode(), Mode::Write);
+    }
+    QCOMPARE(checked, 13);
+    QCOMPARE(raw("tbl_gears"), 1);
+    QCOMPARE(raw("rst_psrbase"), 0);
+    QVERIFY(raw("rst_nsc_bright") > 1000);
+    for (int side : { 1, 2 }) {
+        const auto point = at("Su30RudderTrimToggle_1", side == 1 ? .16 : .84);
+        QTest::mousePress(quick, Qt::LeftButton, {}, point);
+        QTRY_COMPARE(bridge->latestSnapshot().readValue("tbl_trimrp").toInt(), side);
+        QTRY_VERIFY(!view->objectById("FaultAnnunciator_21")->property("m_value").toBool());
+        QTest::mouseRelease(quick, Qt::LeftButton, {}, point);
+        QTRY_COMPARE(bridge->latestSnapshot().readValue("tbl_trimrp").toInt(), 0);
+        QTRY_VERIFY(view->objectById("FaultAnnunciator_21")->property("m_value").toBool());
+    }
+    for (int pos : { 1, 2, 0 }) {
+        const auto point = at("Su30YellowToggle3_1", .5, pos == 1 ? .84 : pos == 2 ? .5 : .16);
+        QTest::mouseClick(quick, Qt::LeftButton, {}, point);
+        QTRY_COMPARE(bridge->latestSnapshot().readValue("tbl_nearfarndb").toInt(), pos);
+    }
+    for (const auto& b : window.findChild<BindingManager*>()->bindings()) {
+        if (b.sourceName != "btn_vk" && b.sourceName != "btn_hydro_akk_test"
+            && b.sourceName != "btn_timeflight")
+            continue;
+        auto point = at(b.objectId);
+        if (b.sourceName == "btn_timeflight") {
+            auto* flight = view->objectById(b.objectId)->findChild<QQuickItem*>("flightButton");
+            QVERIFY(flight);
+            point = flight->mapToScene(flight->boundingRect().center()).toPoint();
+        }
+        QTest::mousePress(quick, Qt::LeftButton, {}, point);
+        QTRY_VERIFY2(bridge->latestSnapshot().readValue(b.sourceName).toBool(), qPrintable(b.sourceName));
+        if (b.sourceName == "btn_hydro_akk_test")
+            QTRY_COMPARE(view->objectById("VerticalScaleIndicator_3")->property("value").toInt(), 300);
+        QTest::mouseRelease(quick, Qt::LeftButton, {}, point);
+        QTRY_VERIFY(!bridge->latestSnapshot().readValue(b.sourceName).toBool());
+        if (b.sourceName == "btn_hydro_akk_test")
+            QTRY_COMPARE(view->objectById("VerticalScaleIndicator_3")->property("value").toInt(), 100);
+    }
+    clickGear();
+    QTRY_VERIFY(!bridge->latestSnapshot().readValue("tbl_gears").toBool());
     QCOMPARE(view->objectIds().size(), 170);
     QCOMPARE(view->objectById("Su30LandingGear_1")->property("value").toInt(), 1);
     auto* widget = view->findChild<QQuickWidget*>();
@@ -245,14 +459,78 @@ void BindingsTest::simulationStartsInIsolationAndRestarts()
     QCOMPARE(clock->property("stopwatchSeconds"), paused);
     press();
     QTRY_COMPARE(clock->property("stopwatchSeconds").toInt(), 0);
+    action("navNetwork")->click();
+    QTRY_VERIFY(button->isEnabled());
+    QCOMPARE(bridge->operatingMode(), Mode::Read);
     button->click();
     QTRY_VERIFY(!bridge->latestSnapshot().hasData() && button->isEnabled());
-    QCOMPARE(bridge->operatingMode(), ModelDataBridge::OperatingMode::Read);
     button->click();
-    QTRY_VERIFY(bridge->latestSnapshot().automaticTimeMs() >= 0 && mode->isEnabled());
-    QCOMPARE(bridge->operatingMode(), ModelDataBridge::OperatingMode::Read);
-    QVERIFY(bridge->latestSnapshot().hasData());
-    QVERIFY(filter->isEnabled());
+    QTRY_VERIFY(bridge->latestSnapshot().automaticTimeMs() >= 0 && action("modeRead")->isEnabled());
+    QCOMPARE(bridge->operatingMode(), Mode::Read);
+    action("modeSimulation")->click();
+    QTRY_VERIFY(!bridge->latestSnapshot().hasData() && action("modeRead")->isEnabled());
+    QCOMPARE(bridge->operatingMode(), Mode::Simulation);
+    QVERIFY(!bridge->simulationPaused());
+    action("modeWrite")->click();
+    QTRY_VERIFY(button->isEnabled());
+    button->click();
+    QTRY_COMPARE(bridge->operatingMode(), Mode::Write);
+    QVERIFY(bridge->latestSnapshot().simulated());
+    auto held = at("Simple_btn_3");
+    QTest::mousePress(quick, Qt::LeftButton, {}, held);
+    QTRY_VERIFY(bridge->latestSnapshot().readValue("btn_hydro_akk_test").toBool());
+    action("modeRead")->click();
+    QTest::mouseRelease(quick, Qt::LeftButton, {}, held);
+    QTRY_VERIFY(bridge->latestSnapshot().automaticTimeMs() >= 0);
+    QTRY_VERIFY(!bridge->latestSnapshot().readValue("btn_hydro_akk_test").toBool());
+    QTRY_VERIFY(!view->objectById("Simple_btn_3")->property("oN").toBool());
+    action("modeSimulation")->click();
+    QTRY_VERIFY(!bridge->latestSnapshot().hasData());
+    action("openPanel")->click();
+    QTRY_VERIFY(view->scenePath().isEmpty());
+    QCOMPARE(bridge->cabViewsForUi().size(), 2);
+    action("returnPanel")->click();
+    QTRY_COMPARE(view->channels().size(), 147);
+    QCOMPARE(bridge->cabViewsForUi().size(), 1);
+    auto* manager = window.findChild<BindingManager*>();
+    const auto originalPath = manager->currentFilePath();
+    const auto originalBytes = readFile(originalPath);
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const auto copy = tmp.filePath("test.bindings.json");
+    QVERIFY(manager->saveToJson(copy));
+    action("navBindings")->click();
+    auto* access = window.findChild<QComboBox*>("bindingAccess");
+    auto* object = window.findChild<QComboBox*>("bindingObject");
+    QVERIFY(object && access);
+    object->setCurrentIndex(object->findData("Su30LandingGear_1"));
+    object->activated(object->currentIndex());
+    access->setCurrentIndex(0);
+    access->activated(0);
+    QVERIFY(save->isEnabled());
+    save->click();
+    BindingManager restored;
+    QVERIFY(restored.loadFromJson(copy));
+    const auto binding = restored.lookup("Su30LandingGear_1", "value");
+    QVERIFY(binding.readOnly);
+    QCOMPARE(binding.toComponent(1).toInt(), 0);
+    object->setCurrentIndex(object->findData("TpGain_1"));
+    object->activated(object->currentIndex());
+    QCOMPARE(access->currentIndex(), 2);
+    auto* adc = window.findChild<QLineEdit*>("bindingRawCodes");
+    QCOMPARE(adc->text(), QString("0, 32768, 39321, 45875, 52428, 58982, 65535"));
+    capture("gain-config");
+    const auto correct = adc->text();
+    adc->setText("0, 100, 100");
+    QVERIFY(!save->isEnabled());
+    adc->setText(correct);
+    QVERIFY(save->isEnabled());
+    save->click();
+    QVERIFY(restored.loadFromJson(copy));
+    const auto gain = restored.lookup("TpGain_1", "value");
+    QVERIFY(gain.testWrite && gain.readOnly && !gain.canWrite(false));
+    QCOMPARE(gain.toSource(4, true).toInt(), 52428);
+    QCOMPARE(readFile(originalPath), originalBytes);
     window.close();
     settings.sync();
     QCOMPARE(settings.value("ranet/commonMemoryName").toString(), "KeepRealProfile");
@@ -419,20 +697,28 @@ void BindingsTest::failedSaveAsKeepsWorkingState()
 
 void BindingsTest::failedOpenPreservesDataAndBlocksOldPath_data()
 {
-    QTest::addColumn<bool>("invalidJson");
-    QTest::newRow("missing") << false;
-    QTest::newRow("invalid-json") << true;
+    QTest::addColumn<QByteArray>("invalidJson");
+    QTest::newRow("missing") << QByteArray();
+    QTest::newRow("invalid-json") << QByteArray("{broken");
+    const auto withOptions = [](QByteArray options) {
+        return QByteArray(original).replace("}", "," + options + "}");
+    };
+    QTest::newRow("test-write-without-readonly") << withOptions(R"("testWrite":true)");
+    QTest::newRow("duplicate-codes") << withOptions(R"("rawCodes":[0,0])");
+    QTest::newRow("bad-word") << withOptions(R"("rawCodes":[0,65536])");
+    QTest::newRow("codes-with-scale") << withOptions(R"("rawCodes":[0,1],"scale":2)");
 }
 
 void BindingsTest::failedOpenPreservesDataAndBlocksOldPath()
 {
-    QFETCH(bool, invalidJson);
+    QFETCH(QByteArray, invalidJson);
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
     const auto a = dir.filePath("a.json");
     const auto b = dir.filePath("b.json");
     QVERIFY(writeFile(a, original));
-    if (invalidJson) QVERIFY(writeFile(b, "{broken"));
+    if (!invalidJson.isNull())
+        QVERIFY(writeFile(b, invalidJson));
     BindingManager manager;
     QVERIFY(manager.loadFromJson(a));
     QVERIFY(manager.addOrUpdateBinding("unsaved", "lamp", "on"));
@@ -461,11 +747,8 @@ void BindingsTest::editorReportsFailedSave()
     QVERIFY(writeFile(path, original));
     QVERIFY(manager->loadFromJson(path));
     QVERIFY(QMetaObject::invokeMethod(&window, "openBindingEditor"));
-    BindingEditorWidget* editor = nullptr;
-    for (auto widget : QApplication::topLevelWidgets())
-        if (auto candidate = qobject_cast<BindingEditorWidget*>(widget)) editor = candidate;
+    auto* editor = window.findChild<BindingEditorWidget*>();
     QVERIFY(editor);
-    QScopedPointer<BindingEditorWidget> editorOwner(editor);
     DenyReplacement lock(path);
     QVERIFY(lock.valid());
     QString errorText;
@@ -477,7 +760,7 @@ void BindingsTest::editorReportsFailedSave()
         }
     });
     dismiss.start(0);
-    editor->addOrUpdateRequested("unsaved", "lamp", "on");
+    editor->saveRequested({ "unsaved", "lamp", "on" });
     QCoreApplication::processEvents();
     dismiss.stop();
     QVERIFY2(errorText.contains(QDir::toNativeSeparators(path)), qPrintable(errorText));
@@ -698,7 +981,7 @@ void BindingsTest::sceneAndBindingsStayConsistent()
     }
     if (external) QCOMPARE(panel->scenePath(), succeeds ? b : a);
     else {
-        const QString expected = "Scene: " + (succeeds ? b : a);
+        const QString expected = QDir::toNativeSeparators(succeeds ? b : a);
         bool correctLabel = false;
         for (auto label : main->findChildren<QLabel*>()) correctLabel |= label->text() == expected;
         QVERIFY(correctLabel);
@@ -735,7 +1018,8 @@ void BindingsTest::panelTransferKeepsWorkingBindings()
     const auto working = bindings->bindingsForUi();
     QPushButton* transfer = nullptr;
     for (auto button : main.findChildren<QPushButton*>())
-        if (button->text().startsWith("4. ")) transfer = button;
+        if (button->objectName() == "openPanel")
+            transfer = button;
     QVERIFY(transfer);
     transfer->click();
     SceneWindow* panel = nullptr;

@@ -12,6 +12,17 @@ QVariant PropertyBinding::toComponent(const QVariant& raw) const
 {
     if (!raw.isValid())
         return {};
+    if (!rawCodes.isEmpty()) {
+        bool ok = false;
+        const int code = raw.toInt(&ok);
+        if (!ok || code < 0 || code > 65535 || raw.toDouble() != code)
+            return {};
+        int nearest = 0;
+        for (int i = 1; i < rawCodes.size(); ++i)
+            if (qAbs(rawCodes[i] - code) < qAbs(rawCodes[nearest] - code))
+                nearest = i;
+        return nearest;
+    }
     if (!states.isEmpty()) {
         bool ok = false;
         const int index = raw.toInt(&ok);
@@ -26,10 +37,17 @@ QVariant PropertyBinding::toComponent(const QVariant& raw) const
     return ok && qIsFinite(value) ? QVariant(value) : QVariant();
 }
 
-QVariant PropertyBinding::toSource(const QVariant& value) const
+QVariant PropertyBinding::toSource(const QVariant& value, bool isolated) const
 {
-    if (readOnly || !value.isValid())
+    if (!canWrite(isolated) || !value.isValid())
         return {};
+    if (!rawCodes.isEmpty()) {
+        bool ok = false;
+        const int position = value.toInt(&ok);
+        if (!ok || position < 0 || position >= rawCodes.size() || value.toDouble() != position)
+            return {};
+        return rawCodes[position];
+    }
     if (!states.isEmpty()) {
         bool ok = false;
         const int position = value.toInt(&ok);
@@ -164,13 +182,25 @@ bool BindingManager::readBindingsFromFile(const QString& filePath,
         }
 
         if ((obj.contains("readOnly") && !obj["readOnly"].isBool())
+            || (obj.contains("testWrite")
+                && (!obj["testWrite"].isBool() || (obj["testWrite"].toBool() && !obj["readOnly"].toBool())))
+            || (obj.contains("rawCodes")
+                && (obj["rawCodes"].toArray().size() < 2 || obj.contains("scale") || obj.contains("states")))
             || (obj.contains("scale") && !(obj["scale"].toDouble() > 0))
-            || (obj.contains("states") && (obj["states"].toArray().isEmpty()
-                                          || obj.contains("scale")))) {
+            || (obj.contains("states") && (obj["states"].toArray().isEmpty() || obj.contains("scale")))) {
             m_lastError = tr("Invalid binding options for %1").arg(binding.sourceName);
             return false;
         }
         binding.readOnly = obj["readOnly"].toBool();
+        binding.testWrite = obj["testWrite"].toBool();
+        for (const auto& raw : obj["rawCodes"].toArray()) {
+            const int code = raw.toInt(-1);
+            if (code < 0 || code > 65535 || binding.rawCodes.contains(code)) {
+                m_lastError = tr("Некорректные коды регулятора %1").arg(binding.sourceName);
+                return false;
+            }
+            binding.rawCodes.append(code);
+        }
         binding.scale = obj["scale"].toDouble(1.0);
         for (const auto& state : obj["states"].toArray()) {
             const int position = state.toInt(-1);
@@ -204,6 +234,14 @@ bool BindingManager::writeBindingsToFile(const QString& filePath,
         obj["property"] = binding.propertyName;
         if (binding.readOnly)
             obj["readOnly"] = true;
+        if (binding.testWrite)
+            obj["testWrite"] = true;
+        if (!binding.rawCodes.isEmpty()) {
+            QJsonArray codes;
+            for (int code : binding.rawCodes)
+                codes.append(code);
+            obj["rawCodes"] = codes;
+        }
         if (binding.scale != 1.0)
             obj["scale"] = binding.scale;
         if (!binding.states.isEmpty()) {
@@ -269,28 +307,90 @@ QStringList BindingManager::validate(SimplifiedCabView* cabView, const ReadRanet
         return errors;
     }
 
-    for (const PropertyBinding& binding : m_bindings) {
-        if (!snapshot.hasSource(binding.sourceName)) {
-            errors << QString("Ranet source not found: %1").arg(binding.sourceName);
-        }
-        QObject* obj = cabView->objectById(binding.objectId);
-
-        if (!obj) {
-            errors << QString("Object not found: %1").arg(binding.objectId);
-            continue;
-        }
-
-        QVariantMap customProps = obj->property("customProperties").toMap();
-
-        if (!customProps.contains(binding.propertyName)) {
-            errors << QString("Property not found: %1.%2")
-            .arg(binding.objectId)
-                .arg(binding.propertyName);
-        }
+    for (const auto& b : m_bindings) {
+        const auto error = issue(b, cabView, snapshot);
+        if (!error.isEmpty())
+            errors << b.objectId + "." + b.propertyName + " · " + error;
     }
-
     return errors;
 }
+
+PropertyBinding BindingManager::lookup(const QString& id, const QString& prop) const
+{
+    for (const auto& b : m_bindings)
+        if (b.objectId == id && b.propertyName == prop)
+            return b;
+    return {};
+}
+
+QString BindingManager::issue(
+    const PropertyBinding& b, SimplifiedCabView* view, const ReadRanet::Snapshot& snapshot) const
+{
+    auto* obj = view ? view->objectById(b.objectId) : nullptr;
+    if (!obj)
+        return tr("Компонент не найден");
+    const auto schema = obj->property("propertySchema").toMap();
+    const auto meta = schema.value(b.propertyName).toMap();
+    if (!obj->property("customProperties").toMap().contains(b.propertyName)
+        || (!schema.isEmpty() && !meta.value("bindable").toBool()))
+        return tr("Недоступное свойство");
+    const auto info = snapshot.sourceInfo(b.sourceName);
+    if (info.isEmpty())
+        return tr("Не найден сигнал %1").arg(b.sourceName);
+    const auto type = info.value("type").toString();
+    const auto bits = info.value("bitLength").toInt();
+    if (!(b.scale > 0) || !qIsFinite(b.scale) || (!b.states.isEmpty() && b.scale != 1))
+        return tr("Проверьте множитель и таблицу положений");
+    if (type == "bit" && (bits < 1 || bits > 32 || (bits < 31 && b.states.size() > (1 << bits))))
+        return tr("Недостаточно битов для кодов положений");
+    const auto* ch = view->channel(b.objectId, b.propertyName);
+    if (!b.rawCodes.isEmpty()) {
+        if (type != "uint16" || b.scale != 1 || !b.states.isEmpty() || !ch
+            || ch->positions.size() != b.rawCodes.size() || b.rawCodes.size() < 2)
+            return tr("Укажите один код uint16 на каждое положение без множителя.");
+        for (int i = 0; i < b.rawCodes.size(); ++i) {
+            const int code = b.rawCodes.at(i);
+            if (code < 0 || code > 65535 || b.rawCodes.indexOf(code) != i
+                || ch->positions.at(i).toMap()["value"].toInt() != i)
+                return tr("Проверьте соответствие положений и кодов 0…65535.");
+        }
+    }
+    if (ch && !ch->positions.isEmpty()) {
+        for (int position : b.states) {
+            bool found = false;
+            for (const auto& p : ch->positions)
+                if (p.toMap()["value"].toInt() == position)
+                    found = true;
+            if (!found)
+                return tr("Нет положения %1").arg(position);
+        }
+    }
+    if (b.testWrite && !b.readOnly)
+        return tr("Тестовая запись требует запрета записи в реальную память.");
+    if (b.canWrite(true)) {
+        const auto access = meta.value("access").toString().toLower();
+        if (!access.isEmpty() && access != "write" && access != "readwrite")
+            return tr("Компонент допускает только чтение");
+        if (type == "uint16" && b.testWrite && b.readOnly) {
+            if (b.rawCodes.isEmpty()
+                && (!ch || !ch->positions.isEmpty() || ch->minimum < 0
+                    || ch->maximum / b.scale > 65535.000001))
+                return tr("Для регулятора нужны коды положений или действительный масштаб 0…65535.");
+        } else if (type != "float" && type != "bit")
+            return tr("Запись этого типа не поддерживается");
+        if (type == "bit" && (b.scale != 1 || (bits > 1 && b.states.isEmpty())))
+            return tr("Для записи необходима таблица кодов");
+        if (type == "bit" && ch && !ch->positions.isEmpty()
+            && ch->positions.size() != (b.states.isEmpty() ? 2 : b.states.size()))
+            return tr("Задайте все положения переключателя");
+        for (const auto& other : m_bindings)
+            if (other.canWrite(true) && b.sourceName == other.sourceName
+                && (other.objectId != b.objectId || other.propertyName != b.propertyName))
+                return tr("В ячейку уже пишет %1").arg(other.objectId);
+    }
+    return {};
+}
+
 QVariantList BindingManager::bindingsForUi() const
 {
     QVariantList result;
@@ -310,37 +410,28 @@ bool BindingManager::addOrUpdateBinding(const QString& sourceName,
                                         const QString& objectId,
                                         const QString& propertyName)
 {
-    if (sourceName.isEmpty() || objectId.isEmpty() || propertyName.isEmpty()) {
-        qDebug() << "BindingManager: add failed, empty field";
-        return false;
-    }
+    auto binding = lookup(objectId, propertyName);
+    binding.objectId = objectId;
+    binding.propertyName = propertyName;
+    binding.sourceName = sourceName;
+    return addOrUpdateBinding(binding);
+}
 
-    for (PropertyBinding& binding : m_bindings) {
-        if (binding.objectId == objectId &&
-            binding.propertyName == propertyName) {
-            binding.sourceName = sourceName;
+bool BindingManager::addOrUpdateBinding(const PropertyBinding& binding)
+{
+    if (binding.sourceName.isEmpty() || binding.objectId.isEmpty() || binding.propertyName.isEmpty())
+        return false;
+    for (auto& b : m_bindings) {
+        if (b.objectId == binding.objectId && b.propertyName == binding.propertyName) {
+            b = binding;
             m_hasUnsavedChanges = true;
             emit stateChanged();
-
-            qDebug() << "BindingManager: updated binding:"
-                     << sourceName << "->" << objectId + "." + propertyName;
-
             return true;
         }
     }
-
-    PropertyBinding binding;
-    binding.sourceName = sourceName;
-    binding.objectId = objectId;
-    binding.propertyName = propertyName;
-
     m_bindings.append(binding);
     m_hasUnsavedChanges = true;
     emit stateChanged();
-
-    qDebug() << "BindingManager: added binding:"
-             << sourceName << "->" << objectId + "." + propertyName;
-
     return true;
 }
 

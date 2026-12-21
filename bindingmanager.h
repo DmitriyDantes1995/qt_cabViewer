@@ -17,8 +17,13 @@ struct PropertyBinding
     double scale = 1.0;
     QList<int> states = {};  // Wire code -> component position.
 
+    // Keep readOnly set for these links so older versions also deny live writes.
+    bool testWrite = false;
+    QList<int> rawCodes = {}; // Component detent index -> 16-bit ADC code.
+
+    bool canWrite(bool isolated) const { return testWrite ? isolated : !readOnly; }
     QVariant toComponent(const QVariant& raw) const;
-    QVariant toSource(const QVariant& value) const;
+    QVariant toSource(const QVariant& value, bool isolated = false) const;
 };
 
 class BindingManager : public QObject
@@ -43,6 +48,10 @@ public:
 
     void clear();
     void addBinding(const PropertyBinding& binding);
+    PropertyBinding lookup(const QString& id, const QString& property) const;
+    bool addOrUpdateBinding(const PropertyBinding& binding);
+    QString issue(const PropertyBinding& binding, SimplifiedCabView* view,
+                  const ReadRanet::Snapshot& snapshot) const;
     bool addOrUpdateBinding(const QString& sourceName,
                             const QString& objectId,
                             const QString& propertyName);

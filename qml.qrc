@@ -1,6 +1,7 @@
 <RCC>
     <qresource prefix="/">
         <file>empty.qml</file>
+        <file>viewer.qss</file>
         <file>ExternalWindowCaptureLayer.qml</file>
         <file>DisplayKeyTest.qml</file>
         <file alias="common_qml/qmldir">common_qml.qmldir</file>

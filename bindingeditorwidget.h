@@ -1,70 +1,39 @@
 #pragma once
+#include "modeldatabridge.h"
 
-#include <QWidget>
-#include <QVariantList>
-#include <QListWidget>
-#include <QColor>
-
-class QLineEdit;
 class QComboBox;
-class QPushButton;
 class QLabel;
-class QListWidget;
+class QLineEdit;
+class QPushButton;
 
-class BindingEditorWidget : public QWidget
-{
+class BindingEditorWidget final : public QWidget {
     Q_OBJECT
-
 public:
-    explicit BindingEditorWidget(QWidget* parent = nullptr);
-
-    void setSources(const QVariantList& sources);
-    void setObjects(const QVariantList& objects);
-    void setBindings(const QVariantList& bindings);
-    void setStatusText(const QString& text, bool ok);
-    void setCabViews(const QVariantList& views);
-    void setBindingStatuses(const QVariantList& statuses);
-    void setBindingStatusesForSelectedView(const QVariantList& statuses);
-    QString selectedCabViewName() const;
-    QString selectedObjectId() const;
-    void setLiveValue(const QString& sourceName, const QVariant& value);
-    QString selectedSourceName() const;
-    QVariantMap selectedSourceInfo() const;
-    void setRmpFiles(const QStringList& files);
+    BindingEditorWidget(ModelDataBridge* bridge, BindingManager* manager, QWidget* parent);
+    void edit(const QString& view, const QString& id, const QString& property = {});
+    void refreshValue();
 
 signals:
-    void addOrUpdateRequested(QString sourceName,
-                              QString objectId,
-                              QString propertyName);
-    void removeRequested(QString objectId, QString propertyName);
-    void selectedCabViewChanged(QString viewName);
-    void selectedObjectChanged(const QString& objectId);
-    void refreshRequested();
-
+    void saveRequested(const PropertyBinding& binding);
+    void removeRequested(const QString& id, const QString& property);
+    void inspectRequested();
+    void panelRequested();
+    void selected(const QString& view, const QString& id, const QString& prop);
 
 private:
-    QPushButton* m_addButton = nullptr;
-    QPushButton* m_removeButton = nullptr;
-    QLineEdit* m_sourceSearch = nullptr;
-    QVariantList m_sources;
-    QVariantList m_objects;
-    QListWidget* m_bindingsList = nullptr;
-    QLineEdit* m_objectSearch = nullptr;
-    QLabel* m_statusLabel = nullptr;
-    QListWidget* m_sourceList = nullptr;
-    QListWidget* m_objectList = nullptr;
-    QListWidget* m_propertyList = nullptr;
-    QListWidget* m_cabViewsList = nullptr;
-    QPushButton* m_refreshButton = nullptr;
-    QLabel* m_liveValueLabel = nullptr;
-    QVariantMap m_selectedSourceInfo;
-    QListWidget* m_rmpFilesList = nullptr;
-    QString m_selectedRmpFile;
-    QString m_selectedObjectId;
-    QString m_selectedCabViewName;
+    void loadObjects(const QString& id, const QString& property);
+    void loadProperties(const QString& property);
+    void loadBinding();
+    void filterSources(const QString& preferred);
+    PropertyBinding draft(QString& error) const;
+    SimplifiedCabView* currentView() const;
 
-    void updateAddButtonState();
-    void refreshObjects();
-    void refreshSources();
-    void updatePropertiesForSelectedObject();
+    ModelDataBridge* m_bridge;
+    BindingManager* m_manager;
+    QComboBox *m_view, *m_id, *m_property, *m_file, *m_access, *m_source;
+    QLineEdit *m_search, *m_states, *m_scale, *m_rawCodes;
+    class QFormLayout* m_conversion;
+    QLabel *m_description, *m_value, *m_preview, *m_path;
+    QPushButton *m_remove, *m_save;
+    QVariantList m_sources;
 };
