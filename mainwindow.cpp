@@ -18,6 +18,7 @@
 #include <QLineEdit>
 #include <QSpinBox>
 #include <QComboBox>
+#include <QCheckBox>
 #include <QSignalBlocker>
 #include <QMessageBox>
 
@@ -30,8 +31,9 @@ const QString kRanetModelIndexKey =
     QStringLiteral("ranet/modelIndex");
 }
 
-MainWindow::MainWindow(QWidget *parent)
+MainWindow::MainWindow(QWidget *parent, const QString& simulationRmp)
     : QMainWindow(parent)
+    , m_simulationRmp(simulationRmp)
     , m_cabView(nullptr)
     , m_selectedObject(nullptr)
 {
@@ -44,7 +46,24 @@ MainWindow::MainWindow(QWidget *parent)
     setupRanet();
     setupWorkflowConnections();
 
-    restoreSession();
+    if (m_simulationRmp.isEmpty()) {
+        restoreSession();
+        return;
+    }
+    setWindowTitle(tr("Cabina Viewer — Су-27 · ИМИТАЦИЯ"));
+    m_ranetMemoryNameEdit->setText(tr("Су-27 · центральная панель · локальная имитация"));
+    m_ranetMemoryNameEdit->setReadOnly(true);
+    m_ranetModelIndexSpinBox->setReadOnly(true);
+    m_btnLoadRmp->setEnabled(false);
+    m_rmpPathLabel->setText("RMP: " + m_simulationRmp);
+    const QDir scenes(QDir(m_library.libraryPath()).absoluteFilePath("../confJson"));
+    if (!scenes.exists("Su27.bindings.json")
+        || !loadScene(QDir::cleanPath(scenes.absoluteFilePath("Su27.json")))) {
+        m_ranetStatusLabel->setText(tr("Проверьте Su27.json и Su27.bindings.json в confJson"));
+        m_ranetConnectionButton->setEnabled(false);
+        return;
+    }
+    toggleRanetConnection();
 }
 
 
@@ -162,6 +181,7 @@ void MainWindow::setupUi()
 
     m_ranetConnectionButton =
         new QPushButton("Connect to RaNET", this);
+    m_ranetConnectionButton->setObjectName("ranetConnection");
 
     m_ranetStatusLabel =
         new QLabel("● Disconnected", this);
@@ -186,8 +206,11 @@ void MainWindow::setupUi()
         );
 
     m_operatingModeCombo = new QComboBox(this);
-    m_operatingModeCombo->addItem("READ", static_cast<int>(ModelDataBridge::OperatingMode::Read));
-    m_operatingModeCombo->addItem("WRITE", static_cast<int>(ModelDataBridge::OperatingMode::Write));
+    m_operatingModeCombo->setObjectName("operatingMode");
+    m_operatingModeCombo->addItem(m_simulationRmp.isEmpty() ? "READ" : tr("Автопрогон"),
+                                  static_cast<int>(ModelDataBridge::OperatingMode::Read));
+    m_operatingModeCombo->addItem(m_simulationRmp.isEmpty() ? "WRITE" : tr("Вручную"),
+                                  static_cast<int>(ModelDataBridge::OperatingMode::Write));
     m_operatingModeCombo->setCurrentIndex(0);
     m_operatingModeCombo->setMinimumWidth(160);
 
@@ -233,7 +256,8 @@ void MainWindow::setupUi()
 
     row1->addWidget(m_btnLoadRmp);
     row1->addWidget(m_btnLoadScene);
-    row1->addWidget(m_btnEditBindings);
+    if (m_simulationRmp.isEmpty())
+        row1->addWidget(m_btnEditBindings);
     row1->addWidget(m_btnOpenPanel);
 
     QHBoxLayout* row2 = new QHBoxLayout();
@@ -248,7 +272,7 @@ void MainWindow::setupUi()
     row2->addWidget(m_btnLoadBindings);
     row2->addWidget(m_btnSelectLibrary);
 
-    row2->addWidget(new QLabel(tr("Cockpit language"), this));
+    row2->addWidget(new QLabel(m_simulationRmp.isEmpty() ? tr("Cockpit language") : tr("Язык панели"), this));
     m_cockpitLanguage = new QComboBox(this);
     m_cockpitLanguage->addItem(QStringLiteral("Русский"), QStringLiteral("ru"));
     m_cockpitLanguage->addItem(QStringLiteral("English"), QStringLiteral("en"));
@@ -260,6 +284,30 @@ void MainWindow::setupUi()
         settings.setValue("cockpitLanguage", m_cockpitLanguage->currentData());
     });
     row2->addWidget(m_cockpitLanguage);
+    if (!m_simulationRmp.isEmpty()) {
+        for (auto* label : {m_rmpPathLabel, m_scenePathLabel, m_bindingsPathLabel, workflowLabel})
+            label->hide();
+        for (auto* button : {m_btnLoadRmp, m_btnLoadScene, m_btnSelectLibrary,
+                             m_btnLoadBindings, m_btnExportBindings, m_btnOpenPanel})
+            button->hide();
+        m_btnEditBindings->setText(tr("Привязки"));
+        row2->insertWidget(0, m_btnEditBindings);
+        m_signalsOnly = new QCheckBox(tr("Только каналы РАНЕТ"), this);
+        m_signalsOnly->setObjectName("signalsOnly");
+        m_signalsOnly->setToolTip(tr("Показать только данные из ModelKab.rmp. Память остаётся тестовой."));
+        m_signalsOnly->setStyleSheet("QCheckBox { color: #e4e9ec; padding: 4px 12px; }");
+        connect(m_signalsOnly, &QCheckBox::toggled, this, [this](bool checked) {
+            m_cabView->setSignalsOnly(checked);
+            if (m_bridge->operatingMode() == ModelDataBridge::OperatingMode::Read)
+                updateOperatingModeUi(ModelDataBridge::OperatingMode::Read);
+        });
+        row2->insertWidget(1, m_signalsOnly);
+        row2->insertStretch(2);
+        m_operatingModeCombo->setEnabled(false);
+        memoryNameLabel->setText(tr("Профиль"));
+        modelIndexLabel->setText(tr("Модель"));
+        operatingModeTitle->setText(tr("Режим"));
+    }
 }
 
 void MainWindow::setupMainView()
@@ -284,6 +332,7 @@ void MainWindow::setupMainView()
 
 void MainWindow::bindViewSettings(SimplifiedCabView* view)
 {
+    view->setDisplayTestEnabled(!m_simulationRmp.isEmpty());
     const auto applyLibrary = [this, view] {
         view->setComponentLibraryPath(m_library.libraryPath());
     };
@@ -314,13 +363,27 @@ void MainWindow::setupRanet()
 
     m_readRanet->moveToThread(m_ranetThread);
 
-    connect(
-        m_readRanet,
-        &ReadRanet::newData,
-        m_bridge,
-        &ModelDataBridge::onNewData,
-        Qt::QueuedConnection
-        );
+    connect(m_readRanet, &ReadRanet::newData, this, [this](const ReadRanet::Snapshot& snapshot) {
+        const auto& previous = m_bridge->latestSnapshot();
+        const bool startMode = snapshot.simulated() && (!previous.simulated()
+            || (snapshot.automaticTimeMs() >= 0) != (previous.automaticTimeMs() >= 0));
+        // Deliver the first frame in READ, then enable input for the manual exercise.
+        if (startMode)
+            m_bridge->setOperatingMode(ModelDataBridge::OperatingMode::Read);
+        m_bridge->onNewData(snapshot);
+        if (startMode) {
+            const auto issues = m_bindingManager->validate(m_cabView, snapshot);
+            if (!issues.isEmpty()) {
+                m_ranetStatusLabel->setText(tr("Ошибок привязок %1").arg(issues.size()));
+                m_ranetStatusLabel->setToolTip(issues.join('\n'));
+                m_operatingModeCombo->setEnabled(false);
+                return;
+            }
+            if (snapshot.automaticTimeMs() < 0)
+                m_bridge->setOperatingMode(ModelDataBridge::OperatingMode::Write);
+            m_operatingModeCombo->setEnabled(true);
+        }
+    }, Qt::QueuedConnection);
     connect(m_readRanet, &ReadRanet::sourcesChanged, this, [this]() {
         if (m_bindingEditor)
             refreshBindingEditor(m_bindingEditor);
@@ -334,22 +397,19 @@ void MainWindow::setupRanet()
             int modelIndex)
         {
             m_ranetConnected = true;
+            m_operatingModeCombo->setEnabled(m_simulationRmp.isEmpty());
 
             m_ranetConnectionButton->setEnabled(true);
             m_ranetConnectionButton->setText(
-                "Disconnect"
+                m_simulationRmp.isEmpty() ? tr("Disconnect") : tr("Остановить имитацию")
                 );
 
             m_ranetMemoryNameEdit->setEnabled(false);
             m_ranetModelIndexSpinBox->setEnabled(false);
 
-            m_ranetStatusLabel->setText(
-                QString(
-                    "● Connected: %1, index %2"
-                    )
-                    .arg(commonMemoryName)
-                    .arg(modelIndex)
-                );
+            m_ranetStatusLabel->setText(m_simulationRmp.isEmpty()
+                ? tr("● Connected: %1, index %2").arg(commonMemoryName).arg(modelIndex)
+                : tr("● ИМИТАЦИЯ · Привязок %1").arg(m_bindingManager->bindings().size()));
 
             m_ranetStatusLabel->setStyleSheet(
                 "color: #5fd35f; font-weight: bold;"
@@ -364,10 +424,12 @@ void MainWindow::setupRanet()
         [this]()
         {
             m_ranetConnected = false;
+            if (!m_simulationRmp.isEmpty())
+                m_operatingModeCombo->setEnabled(false);
 
             m_ranetConnectionButton->setEnabled(true);
             m_ranetConnectionButton->setText(
-                "Connect to RaNET"
+                m_simulationRmp.isEmpty() ? tr("Connect to RaNET") : tr("Запустить имитацию")
                 );
 
             m_ranetMemoryNameEdit->setEnabled(true);
@@ -390,10 +452,12 @@ void MainWindow::setupRanet()
         [this](const QString& errorMessage)
         {
             m_ranetConnected = false;
+            if (!m_simulationRmp.isEmpty())
+                m_operatingModeCombo->setEnabled(false);
 
             m_ranetConnectionButton->setEnabled(true);
             m_ranetConnectionButton->setText(
-                "Connect to RaNET"
+                m_simulationRmp.isEmpty() ? tr("Connect to RaNET") : tr("Запустить имитацию")
                 );
 
             m_ranetMemoryNameEdit->setEnabled(true);
@@ -443,6 +507,14 @@ void MainWindow::setupWorkflowConnections()
                     m_operatingModeCombo->itemData(index).toInt()
                     );
 
+            if (!m_simulationRmp.isEmpty()) {
+                m_operatingModeCombo->setEnabled(false);
+                const bool automatic = mode == ModelDataBridge::OperatingMode::Read;
+                QMetaObject::invokeMethod(m_readRanet,
+                    [reader = m_readRanet, automatic] { reader->setSimulationAutomatic(automatic); },
+                    Qt::QueuedConnection);
+                return;
+            }
             m_bridge->setOperatingMode(mode);
         }
         );
@@ -512,6 +584,13 @@ void MainWindow::toggleRanetConnection()
             Qt::QueuedConnection
             );
 
+        return;
+    }
+
+    if (!m_simulationRmp.isEmpty()) {
+        QMetaObject::invokeMethod(m_readRanet,
+            [reader = m_readRanet, model = m_simulationRmp] { reader->simulateSu27(model, true); },
+            Qt::QueuedConnection);
         return;
     }
 
@@ -942,6 +1021,8 @@ void MainWindow::setupBindingEditorConnections(BindingEditorWidget* editor)
 }
 void MainWindow::saveSession()
 {
+    if (!m_simulationRmp.isEmpty())
+        return;
     QSettings settings("qt_cab", "CabinaViewer");
 
     settings.setValue("session/rmpPaths", m_loadedRmpPaths);
@@ -1007,6 +1088,8 @@ void MainWindow::restoreSession()
 
 void MainWindow::saveRanetConnectionSettings()
 {
+    if (!m_simulationRmp.isEmpty())
+        return;
     QSettings settings("qt_cab", "CabinaViewer");
     settings.setValue(kRanetMemoryNameKey,
                       m_ranetMemoryNameEdit->text().trimmed());
@@ -1050,6 +1133,11 @@ void MainWindow::selectComponentLibrary()
 
 void MainWindow::updateOperatingModeUi(ModelDataBridge::OperatingMode mode)
 {
+    if (m_signalsOnly) {
+        if (mode == ModelDataBridge::OperatingMode::Write)
+            m_signalsOnly->setChecked(false);
+        m_signalsOnly->setEnabled(mode == ModelDataBridge::OperatingMode::Read);
+    }
     const QSignalBlocker blocker(m_operatingModeCombo);
     const int index = m_operatingModeCombo->findData(static_cast<int>(mode));
     if (index >= 0)
@@ -1062,7 +1150,11 @@ void MainWindow::updateOperatingModeUi(ModelDataBridge::OperatingMode mode)
             "border-radius: 4px; padding: 5px 12px; }"
             );
         m_operatingModeStatusLabel->setText(
-            "READ — Ranet updates component properties"
+            m_simulationRmp.isEmpty()
+                ? tr("READ — Ranet updates component properties")
+                : m_cabView->signalsOnly()
+                    ? tr("Идёт имитация по карте ModelKab. Локальные тесты отключены.")
+                    : tr("Все элементы меняют состояние. Для проверки только по карте ModelKab включите фильтр ниже.")
             );
         m_operatingModeStatusLabel->setStyleSheet(
             "color: #7CFC98; font-size: 14px; font-weight: bold;"
@@ -1074,7 +1166,9 @@ void MainWindow::updateOperatingModeUi(ModelDataBridge::OperatingMode mode)
             "border-radius: 4px; padding: 5px 12px; }"
             );
         m_operatingModeStatusLabel->setText(
-            "WRITE — user actions are sent to Ranet; READ updates are paused"
+            m_simulationRmp.isEmpty()
+                ? tr("WRITE — controls send to Ranet, read-only indicators stay live")
+                : tr("Проверьте шасси, триммер и кнопки. Зелёная ячейка означает нажатие и отпускание.")
             );
         m_operatingModeStatusLabel->setStyleSheet(
             "color: #ffb347; font-size: 14px; font-weight: bold;"

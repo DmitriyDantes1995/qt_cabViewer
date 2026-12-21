@@ -33,6 +33,10 @@ class SimplifiedCabView : public QWidget
 {
     Q_OBJECT
     PanelShapeGeometry *const m_panelGeometry;
+    bool m_displayTestEnabled = false;
+    bool m_automaticPlayback = false;
+    bool m_signalsOnly = false;
+    Q_PROPERTY(bool signalsOnly READ signalsOnly WRITE setSignalsOnly NOTIFY signalsOnlyChanged)
 public:
     explicit SimplifiedCabView(QWidget *parent = nullptr);
     ~SimplifiedCabView();
@@ -46,6 +50,10 @@ public:
     QStringList customPropertiesForObject(const QString& objectId) const;
     QVariantList objectsForUi() const;
 
+    bool signalsOnly() const { return m_signalsOnly; }
+    void setSignalsOnly(bool enabled);
+    void setAutomaticPlayback(bool automatic);
+    void setDisplayTestEnabled(bool enabled) { m_displayTestEnabled = enabled; }
     void setComponentLibraryPath(const QString& path);
     QString componentLibraryPath() const;
     void setCockpitLanguage(const QString& language);
@@ -61,6 +69,7 @@ public:
 
     void clearScene();
 signals:
+    void signalsOnlyChanged();
     void sceneChanged(const QString& path);
     void sceneRestorationFailed(const QStringList& errors);
     void objectSelected(QObject* obj);

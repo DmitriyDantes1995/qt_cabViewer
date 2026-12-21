@@ -8,6 +8,43 @@
 #include <QJsonObject>
 #include <QDebug>
 
+QVariant PropertyBinding::toComponent(const QVariant& raw) const
+{
+    if (!raw.isValid())
+        return {};
+    if (!states.isEmpty()) {
+        bool ok = false;
+        const int index = raw.toInt(&ok);
+        if (!ok || index < 0 || index >= states.size() || index != raw.toDouble())
+            return {};
+        return states.at(index);
+    }
+    if (scale == 1.0)
+        return raw;
+    bool ok = false;
+    const double value = raw.toDouble(&ok) * scale;
+    return ok && qIsFinite(value) ? QVariant(value) : QVariant();
+}
+
+QVariant PropertyBinding::toSource(const QVariant& value) const
+{
+    if (readOnly || !value.isValid())
+        return {};
+    if (!states.isEmpty()) {
+        bool ok = false;
+        const int position = value.toInt(&ok);
+        const int index = states.indexOf(position);
+        if (!ok || index < 0 || position != value.toDouble())
+            return {};
+        return index;
+    }
+    if (scale == 1.0)
+        return value;
+    bool ok = false;
+    const double raw = value.toDouble(&ok) / scale;
+    return ok && qIsFinite(raw) ? QVariant(raw) : QVariant();
+}
+
 BindingManager::BindingManager(QObject* parent)
     : QObject(parent)
 {
@@ -126,6 +163,23 @@ bool BindingManager::readBindingsFromFile(const QString& filePath,
             return false;
         }
 
+        if ((obj.contains("readOnly") && !obj["readOnly"].isBool())
+            || (obj.contains("scale") && !(obj["scale"].toDouble() > 0))
+            || (obj.contains("states") && (obj["states"].toArray().isEmpty()
+                                          || obj.contains("scale")))) {
+            m_lastError = tr("Invalid binding options for %1").arg(binding.sourceName);
+            return false;
+        }
+        binding.readOnly = obj["readOnly"].toBool();
+        binding.scale = obj["scale"].toDouble(1.0);
+        for (const auto& state : obj["states"].toArray()) {
+            const int position = state.toInt(-1);
+            if (position < 0 || binding.states.contains(position)) {
+                m_lastError = tr("Invalid state mapping for %1").arg(binding.sourceName);
+                return false;
+            }
+            binding.states.append(position);
+        }
         bindings.append(binding);
     }
 
@@ -148,6 +202,16 @@ bool BindingManager::writeBindingsToFile(const QString& filePath,
         obj["source"] = binding.sourceName;
         obj["objectId"] = binding.objectId;
         obj["property"] = binding.propertyName;
+        if (binding.readOnly)
+            obj["readOnly"] = true;
+        if (binding.scale != 1.0)
+            obj["scale"] = binding.scale;
+        if (!binding.states.isEmpty()) {
+            QJsonArray states;
+            for (int position : binding.states)
+                states.append(position);
+            obj["states"] = states;
+        }
         arr.append(obj);
     }
 

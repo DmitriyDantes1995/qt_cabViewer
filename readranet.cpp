@@ -5,12 +5,24 @@
 #include <QTextStream>
 #include <QStringConverter>
 #include <QThread>
+#include <QUuid>
+#include <cmath>
 
 #include <cstring>
 #include <limits>
 
 namespace
 {
+void setFieldBits(unsigned char* raw, int offset, int width, quint32 value)
+{
+    for (int i = 0; i < width; ++i) {
+        const int pos = offset + i;
+        const auto mask = 1u << (pos % 8);
+        auto& byte = raw[pos / 8];
+        byte = (value & (1u << i)) ? (byte | mask) : (byte & ~mask);
+    }
+}
+
 qint64 rmpFieldSize(const QString& valueType, int bitOffset, int bitLength)
 {
     const QString type = valueType.trimmed().toLower();
@@ -102,6 +114,10 @@ void ReadRanet::connectToRanet(
         return;
     }
 
+    if (!matchesModel(modelIndex)) {
+        emit connectionFailed(tr("Model index %1 does not match the loaded RMP.").arg(modelIndex));
+        return;
+    }
     HANDLE mapFile = nullptr;
     TCommonModel* readBuffer = nullptr;
     TCommonModel* modelBuffer = nullptr;
@@ -179,6 +195,8 @@ void ReadRanet::disconnectFromRanet()
 {
     if (!inWorkerThread())
         return;
+    m_simulationTime.invalidate();
+    m_pending.clear();
     const bool wasConnected = m_connected;
 
     if (m_readTimer) {
@@ -199,13 +217,178 @@ void ReadRanet::readNextFrame()
         return;
     }
 
+    if (m_simulationTime.isValid())
+        updateSimulatedFrame();
+    const auto& header = m_modelBuffer->ModelHeader;
+    if (header.StopModel || header.ReadOnly || header.Playing || header.Pause) {
+        m_pending.clear();
+    } else {
+        while (!m_pending.isEmpty()) {
+            const auto& next = m_pending.head();
+            const auto enabled = next.enabled.lock();
+            if (!enabled || !enabled->load() || next.deadline.hasExpired()) {
+                qWarning() << "Cancelled pending control:" << next.source;
+                m_pending.dequeue();
+                continue;
+            }
+            if (!header.WriteSize) {
+                if (!writeValue(next.source, next.value, true))
+                    qWarning() << "Rejected pending control:" << next.source;
+                m_pending.dequeue();
+            }
+            break;
+        }
+    }
     publishSnapshot();
+}
+
+void ReadRanet::simulateSu27(const QString& rmp, bool automatic)
+{
+    if (!inWorkerThread())
+        return;
+    disconnectFromRanet();
+    if (!loadSourcesFromRmp(rmp) || !m_rmpIndices.values().contains(MODEL_INDEX_KAB)
+        || !hasSource("tbl_gears") || !hasSource("PHydro1")) {
+        emit connectionFailed(tr("Simulation requires ModelKab.rmp (index 8)."));
+        return;
+    }
+    // Never use a configured or pre-existing mapping for generated data.
+    const auto name = "CabinaSim_" + QUuid::createUuid().toString(QUuid::Id128);
+    HANDLE local = CreateFileMappingA(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE,
+        0, (MODEL_INDEX_KAB + 1) * sizeof(TCommonModel), name.toLatin1().constData());
+    if (!local || GetLastError() == ERROR_ALREADY_EXISTS) {
+        if (local) CloseHandle(local);
+        emit connectionFailed(tr("Cannot create isolated simulation memory."));
+        return;
+    }
+    connectToRanet(name, MODEL_INDEX_KAB);
+    CloseHandle(local);
+    if (m_connected) {
+        m_simulationTime.start();
+        setSimulationAutomatic(automatic);
+    }
+}
+
+void ReadRanet::setSimulationAutomatic(bool automatic)
+{
+    if (!inWorkerThread() || !m_simulationTime.isValid() || !m_connected)
+        return;
+    // The timer is valid only for the private mapping. Clear held inputs on mode changes.
+    m_pending.clear();
+    m_flightClock = {};
+    m_stopwatch = {};
+    m_automatic = automatic;
+    m_simulationTime.restart();
+    std::memset(m_modelBuffer, 0, sizeof(TCommonModel));
+    readNextFrame();
+}
+
+void ReadRanet::updateSimulatedFrame()
+{
+    // Test stimuli only. Resolve offsets from the same RMP as the viewer.
+    auto* bytes = reinterpret_cast<unsigned char*>(m_modelBuffer);
+    auto signal = [&](const QString& name, double value) {
+        const auto it = m_sources.constFind(name);
+        if (it == m_sources.cend() || it->offset < int(sizeof(TModelHeader)))
+            return;
+        auto* destination = bytes + it->offset;
+        if (it->type == "float") {
+            const float f = float(value);
+            std::memcpy(destination, &f, sizeof(f));
+        } else if (it->type == "uint16") {
+            const quint16 seconds = quint16(value);
+            std::memcpy(destination, &seconds, sizeof(seconds));
+        } else if (it->type == "bit" && it->bitLength > 0 && it->bitLength <= 32) {
+            setFieldBits(destination, it->bitOffset, it->bitLength, quint32(value));
+        }
+    };
+    Snapshot controls;
+    controls.m_sources = m_sources;
+    controls.m_bytes = QByteArray::fromRawData(reinterpret_cast<const char*>(bytes), m_mappedSize);
+    m_frameTimeMs = m_simulationTime.elapsed();
+    const double seconds = m_frameTimeMs / 1000.0;
+    const auto sweep = (1.0 - std::cos(seconds * 0.6)) / 2.0;
+    const int tick = int(m_frameTimeMs / 1000);
+    const int phase = tick % 12;
+    const bool lit = (tick / 3) % 2;
+    if (m_automatic) {
+        signal("tbl_gears", phase >= 3 && phase < 9);
+        signal("tbl_trimrp", (tick / 2) % 3);
+        signal("tbl_nearfarndb", (tick / 2 + 1) % 3);
+        signal("tbl_leading_edge", (tick / 2 + 2) % 3);
+        signal("tbl_psrkompl", tick % 5);
+        signal("btn_vk", phase == 1);
+        signal("btn_hydro_akk_test", phase == 4);
+        signal("btn_timeflight", phase == 6);
+        signal("btn_timesec", phase == 8);
+        signal("btn_pu_emptypodjet", phase == 10);
+        int shift = 0;
+        for (const auto name : {"tbl_psr_pr_auto", "tbl_pubrake", "tbl_pu_cut", "tbl_puair",
+                                "tbl_psrmaster", "tbl_puexpl", "tbl_r73cool"})
+            signal(name, ((tick + shift++) / 2) % 2);
+    }
+    signal("blk_pi_mode", tick % 7);
+    signal("blk_pi_reserve1", (tick + 2) % 7);
+    signal("blk_pi_reserve2", (tick + 4) % 7);
+    signal("blk_pi_vpu", tick % 10);
+    signal("blk_pi_bloks_empty", tick % 2);
+    signal("blk_pi_expl", (tick / 2) % 2);
+
+    const bool down = controls.readValue("tbl_gears").toBool();
+    const bool transit = m_automatic && (phase == 3 || phase == 9);
+    for (auto it = m_sources.cbegin(); it != m_sources.cend(); ++it)
+        if (it.key().startsWith("lmp_") && !it.key().endsWith("_kab2") && it->bitLength == 1)
+            signal(it.key(), lit);
+    for (const auto name : {"lmp_ip_gear", "lmp_ip_gear_lh", "lmp_ip_gear_rh"})
+        signal(name, down && !transit);
+    signal("lmp_ip_half_gear", transit);
+    signal("lmp_tbltrimrp", controls.readValue("tbl_trimrp").toInt() == 0);
+    signal("lmp_ip_le_flap_lh", controls.readValue("tbl_leading_edge").toInt() == 1 || (!m_automatic && lit));
+    signal("lmp_ip_le_flap_rh", controls.readValue("tbl_leading_edge").toInt() == 1 || (!m_automatic && lit));
+    signal("lmp_ff1tank", sweep < 0.75);
+    signal("lmp_ff3tank", sweep < 0.50);
+    signal("lmp_ff4tank", sweep < 0.25);
+    signal("PHydro1", 300 * sweep);
+    signal("PHydro2", 300 * (1 - sweep));
+    signal("PHydroAkk", controls.readValue("btn_hydro_akk_test").toBool() ? 300 : 100);
+    signal("pressbrakelh", 240 * sweep);
+    signal("pressbrakerh", 130 * sweep);
+    signal("Klinlh", 100 * sweep);
+    signal("Klinrh", 100 * (1 - sweep));
+    signal("flow", 4000 + 6000 * sweep);
+    signal("fuel", 5000 * sweep);
+    signal("time_tek", std::fmod(seconds + 9000, 43200));
+    // Local test cycle: start, freeze, clear. Nothing here runs on a live model.
+    auto clockValue = [&](DemoClock& clock, const QString& button) {
+        const bool pressed = controls.readValue(button).toBool();
+        if (pressed && !clock.pressed) {
+            clock.phase = (clock.phase + 1) % 3;
+            if (clock.phase == 1) clock.start = seconds;
+            if (clock.phase == 0) clock.elapsed = 0;
+        }
+        clock.pressed = pressed;
+        if (clock.phase == 1)
+            clock.elapsed = seconds - clock.start;
+        return clock.elapsed;
+    };
+    signal("time_sec", std::fmod(m_automatic ? seconds * 20 : clockValue(m_stopwatch, "btn_timesec"), 3600));
+    signal("time", std::fmod(m_automatic ? seconds * 600 : clockValue(m_flightClock, "btn_timeflight"), 43200));
+    signal("Alpha", -10 + 50 * sweep);
+    signal("Ny", -4 + 14 * sweep);
+    signal("Nlh", 110 * sweep);
+    signal("Nrh", 110 * (1 - sweep));
+    signal("T4lh", 1200 * sweep);
+    signal("T4rh", 1200 * (1 - sweep));
+    m_modelBuffer->ModelHeader.WriteSize = 0;
 }
 
 void ReadRanet::publishSnapshot()
 {
     Snapshot snapshot;
     snapshot.m_sources = m_sources;
+    snapshot.m_simulated = m_simulationTime.isValid();
+    if (snapshot.m_simulated && m_automatic)
+        snapshot.m_automaticTimeMs = m_frameTimeMs;
     if (m_connected && m_modelBuffer && m_mappedSize > 0)
         snapshot.m_bytes = QByteArray(reinterpret_cast<const char*>(m_modelBuffer),
                                      m_mappedSize);
@@ -321,220 +504,76 @@ QVariant ReadRanet::Snapshot::readValue(const QString& sourceName) const
     return QVariant();
 }
 
-int ReadRanet::writableRmpModelSize(const SourceInfo& info) const
+bool ReadRanet::matchesModel(int index) const
 {
-    if (!m_rmpLayoutsComplete.value(info.rmpPath, false)) {
-        return 0;
-    }
-    return m_rmpModelSizes.value(info.rmpPath, 0);
+    for (int declared : m_rmpIndices)
+        if (declared != index)
+            return false;
+    return true;
 }
 
 bool ReadRanet::writeFloat(const QString& sourceName, float value)
 {
-    if (!inWorkerThread())
-        return false;
-    if (!m_connected || !m_modelBuffer) {
-        qWarning() << "ReadRanet::writeFloat: Ranet is not connected or mapped memory is invalid";
-        return false;
-    }
-
-    const auto sourceIt = m_sources.constFind(sourceName);
-    if (sourceIt == m_sources.constEnd()) {
-        qWarning() << "ReadRanet::writeFloat: unknown source:" << sourceName;
-        return false;
-    }
-
-    const SourceInfo& info = sourceIt.value();
-    if (info.type != QStringLiteral("float")) {
-        qWarning() << "ReadRanet::writeFloat: source is not Float:"
-                   << sourceName << "type:" << info.type;
-        return false;
-    }
-
-    TModelHeader* const header = reinterpret_cast<TModelHeader*>(m_modelBuffer);
-    if (header->StopModel != 0) {
-        qWarning() << "ReadRanet::writeFloat: write blocked by StopModel:" << sourceName;
-        return false;
-    }
-    if (header->ReadOnly != 0) {
-        qWarning() << "ReadRanet::writeFloat: write blocked by ReadOnly:" << sourceName;
-        return false;
-    }
-    if (header->Playing != 0) {
-        qWarning() << "ReadRanet::writeFloat: write blocked by Playing:" << sourceName;
-        return false;
-    }
-    if (header->Pause != 0) {
-        qWarning() << "ReadRanet::writeFloat: write blocked by Pause:" << sourceName;
-        return false;
-    }
-
-    constexpr int headerSize = static_cast<int>(sizeof(TModelHeader));
-    constexpr int valueSize = static_cast<int>(sizeof(float));
-    const int rmpModelSize = writableRmpModelSize(info);
-
-    if (rmpModelSize > m_mappedSize ||
-        !RanetIntegerReader::isReadable(m_modelBuffer, m_mappedSize,
-                                        info.offset, valueSize)) {
-        qWarning() << "ReadRanet::writeFloat: RMP range exceeds mapped slot:"
-                   << sourceName << "offset:" << info.offset
-                   << "RMP size:" << rmpModelSize << "mapped size:" << m_mappedSize;
-        return false;
-    }
-
-    if (rmpModelSize <= headerSize) {
-        qWarning() << "ReadRanet::writeFloat: loaded RMP does not define a complete model size:"
-                   << sourceName << "RMP:" << info.rmpFileName
-                   << "rmpModelSize:" << rmpModelSize;
-        return false;
-    }
-
-    if (info.offset < headerSize || info.offset > rmpModelSize - valueSize) {
-        qWarning() << "ReadRanet::writeFloat: source offset is outside loaded RMP payload:"
-                   << sourceName << "offset:" << info.offset
-                   << "headerSize:" << headerSize << "rmpModelSize:" << rmpModelSize;
-        return false;
-    }
-
-    if (header->WriteSize != 0) {
-        qWarning() << "ReadRanet::writeFloat: previous frame is still pending:"
-                   << sourceName << "WriteSize:" << header->WriteSize;
-        return false;
-    }
-
-    char* raw = reinterpret_cast<char*>(m_modelBuffer);
-    float oldValue = 0.0f;
-    std::memcpy(&oldValue, raw + info.offset, sizeof(oldValue));
-    std::memcpy(raw + info.offset, &value, sizeof(value));
-
-    ++header->FrameCount;
-    const DWORD frameCount = header->FrameCount;
-    const unsigned int publishedSize = static_cast<unsigned int>(rmpModelSize);
-
-    // Publish only after the payload and frame counter have been updated.
-    header->WriteSize = publishedSize;
-
-    qInfo() << "ReadRanet::writeFloat: published laboratory frame"
-            << "source:" << sourceName
-            << "offset:" << info.offset
-            << "oldValue:" << oldValue
-            << "newValue:" << value
-            << "FrameCount:" << frameCount
-            << "WriteSize:" << publishedSize;
-
-    return true;
+    return qIsFinite(value) && writeValue(sourceName, value, false);
 }
 
 bool ReadRanet::writeBit(const QString& sourceName, bool value)
 {
-    if (!inWorkerThread())
+    if (sourceBitLength(sourceName) != 1)
         return false;
-    if (!m_connected || !m_modelBuffer) {
-        qWarning() << "ReadRanet::writeBit: Ranet is not connected or mapped memory is invalid";
+    return writeValue(sourceName, quint32(value), true);
+}
+
+bool ReadRanet::sendControl(const QString& source, quint32 value,
+                            const std::shared_ptr<std::atomic_bool>& enabled)
+{
+    if (!inWorkerThread() || !m_connected || !enabled->load())
         return false;
+    const auto& header = m_modelBuffer->ModelHeader;
+    if (header.StopModel || header.ReadOnly || header.Playing || header.Pause)
+        return false;
+    if (!header.WriteSize && m_pending.isEmpty())
+        return writeValue(source, value, true);
+
+    // Keep press/release order while the service owns the preceding frame.
+    if (m_pending.size() >= 32)
+        return false;
+    m_pending.enqueue({source, value, enabled, QDeadlineTimer(1000)});
+    return true;
+}
+
+bool ReadRanet::writeValue(const QString& source, const QVariant& value, bool packed)
+{
+    if (!inWorkerThread() || !m_connected || !m_modelBuffer)
+        return false;
+    const auto it = m_sources.constFind(source);
+    if (it == m_sources.cend() || it->type != (packed ? "bit" : "float"))
+        return false;
+    const auto& info = it.value();
+    auto& header = m_modelBuffer->ModelHeader;
+    if (header.StopModel || header.ReadOnly || header.Playing || header.Pause || header.WriteSize)
+        return false;
+    if (packed && (info.bitOffset < 0 || info.bitOffset > 7 ||
+                   info.bitLength < 1 || info.bitLength > 32 ||
+                   (info.bitLength < 32 && (value.toUInt() >> info.bitLength) != 0)))
+        return false;
+
+    const int size = m_rmpModelSizes.value(info.rmpPath);
+    const int bytes = packed ? (info.bitOffset + info.bitLength + 7) / 8 : int(sizeof(float));
+    if (!m_rmpLayoutsComplete.value(info.rmpPath) || size > m_mappedSize ||
+        info.offset < int(sizeof(TModelHeader)) || info.offset > size - bytes ||
+        !RanetIntegerReader::isReadable(m_modelBuffer, m_mappedSize, info.offset, bytes))
+        return false;
+
+    auto* raw = reinterpret_cast<unsigned char*>(m_modelBuffer) + info.offset;
+    if (packed) {
+        setFieldBits(raw, info.bitOffset, info.bitLength, value.toUInt());
+    } else {
+        const float number = value.toFloat();
+        std::memcpy(raw, &number, sizeof(number));
     }
-
-    const auto sourceIt = m_sources.constFind(sourceName);
-    if (sourceIt == m_sources.constEnd()) {
-        qWarning() << "ReadRanet::writeBit: unknown source:" << sourceName;
-        return false;
-    }
-
-    const SourceInfo& info = sourceIt.value();
-    if (info.type != QStringLiteral("bit")) {
-        qWarning() << "ReadRanet::writeBit: source is not bit:"
-                   << sourceName << "type:" << info.type;
-        return false;
-    }
-
-    if (info.bitLength != 1) {
-        qWarning() << "ReadRanet::writeBit: only bitLength == 1 is supported:"
-                   << sourceName << "bitLength:" << info.bitLength;
-        return false;
-    }
-
-    if (info.bitOffset < 0 || info.bitOffset >= 8) {
-        qWarning() << "ReadRanet::writeBit: invalid bitOffset:"
-                   << sourceName << "bitOffset:" << info.bitOffset;
-        return false;
-    }
-
-    TModelHeader* const header = reinterpret_cast<TModelHeader*>(m_modelBuffer);
-    if (header->StopModel != 0) {
-        qWarning() << "ReadRanet::writeBit: write blocked by StopModel:" << sourceName;
-        return false;
-    }
-    if (header->ReadOnly != 0) {
-        qWarning() << "ReadRanet::writeBit: write blocked by ReadOnly:" << sourceName;
-        return false;
-    }
-    if (header->Playing != 0) {
-        qWarning() << "ReadRanet::writeBit: write blocked by Playing:" << sourceName;
-        return false;
-    }
-    if (header->Pause != 0) {
-        qWarning() << "ReadRanet::writeBit: write blocked by Pause:" << sourceName;
-        return false;
-    }
-
-    constexpr int headerSize = static_cast<int>(sizeof(TModelHeader));
-    const int rmpModelSize = writableRmpModelSize(info);
-
-    if (rmpModelSize > m_mappedSize ||
-        !RanetIntegerReader::isReadable(m_modelBuffer, m_mappedSize,
-                                        info.offset, 1)) {
-        qWarning() << "ReadRanet::writeBit: RMP range exceeds mapped slot:"
-                   << sourceName << "offset:" << info.offset
-                   << "RMP size:" << rmpModelSize << "mapped size:" << m_mappedSize;
-        return false;
-    }
-
-    if (rmpModelSize <= headerSize) {
-        qWarning() << "ReadRanet::writeBit: loaded RMP does not define a complete model size:"
-                   << sourceName << "RMP:" << info.rmpFileName
-                   << "rmpModelSize:" << rmpModelSize;
-        return false;
-    }
-
-    if (info.offset < headerSize || info.offset >= rmpModelSize) {
-        qWarning() << "ReadRanet::writeBit: source offset is outside loaded RMP payload:"
-                   << sourceName << "offset:" << info.offset
-                   << "headerSize:" << headerSize << "rmpModelSize:" << rmpModelSize;
-        return false;
-    }
-
-    if (header->WriteSize != 0) {
-        qWarning() << "ReadRanet::writeBit: previous frame is still pending:"
-                   << sourceName << "WriteSize:" << header->WriteSize;
-        return false;
-    }
-
-    unsigned char* raw = reinterpret_cast<unsigned char*>(m_modelBuffer);
-    const unsigned char oldByte = raw[info.offset];
-    const unsigned char mask = static_cast<unsigned char>(1u << info.bitOffset);
-    const unsigned char newByte = value
-        ? static_cast<unsigned char>(oldByte | mask)
-        : static_cast<unsigned char>(oldByte & static_cast<unsigned char>(~mask));
-
-    raw[info.offset] = newByte;
-
-    ++header->FrameCount;
-    const DWORD frameCount = header->FrameCount;
-    const unsigned int publishedSize = static_cast<unsigned int>(rmpModelSize);
-
-    // Publish only after the byte and frame counter have been updated.
-    header->WriteSize = publishedSize;
-
-    qInfo() << "ReadRanet::writeBit: published laboratory frame"
-            << "source:" << sourceName
-            << "offset:" << info.offset
-            << "bitOffset:" << info.bitOffset
-            << "oldByte:" << static_cast<unsigned int>(oldByte)
-            << "newByte:" << static_cast<unsigned int>(newByte)
-            << "value:" << value
-            << "FrameCount:" << frameCount
-            << "WriteSize:" << publishedSize;
-
+    ++header.FrameCount;
+    header.WriteSize = size;
     return true;
 }
 
@@ -575,7 +614,9 @@ bool ReadRanet::loadRmpFile(const QString& filePath, bool append)
         return false;
     }
 
+    m_pending.clear();
     if (!append) {
+        m_rmpIndices.clear();
         m_sources.clear();
         m_rmpModelSizes.clear();
         m_rmpLayoutsComplete.clear();
@@ -605,6 +646,12 @@ bool ReadRanet::loadRmpFile(const QString& filePath, bool append)
         if (line.startsWith("//"))
             continue;
 
+        if (line.startsWith("Model index=", Qt::CaseInsensitive)) {
+            bool valid = false;
+            const int declared = line.section('=', 1).trimmed().toInt(&valid);
+            m_rmpIndices.insert(rmpPath, valid ? declared : -1);
+            continue;
+        }
         if (!line.contains(";"))
             continue;
 
@@ -698,6 +745,10 @@ bool ReadRanet::loadRmpFile(const QString& filePath, bool append)
         loaded++;
     }
 
+    if (m_connected && !matchesModel(m_modelIndex)) {
+        disconnectFromRanet();
+        emit connectionFailed(tr("Loaded RMP does not match the connected model."));
+    }
     m_rmpModelSizes.insert(rmpPath, rmpModelSize);
     m_rmpLayoutsComplete.insert(rmpPath, rmpLayoutComplete);
 

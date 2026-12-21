@@ -4,6 +4,11 @@
 #include <QObject>
 #include <QMap>
 #include <QTimer>
+#include <QQueue>
+#include <QDeadlineTimer>
+#include <QElapsedTimer>
+#include <atomic>
+#include <memory>
 #include <QVariant>
 #include <QStringList>
 #include <QByteArray>
@@ -32,6 +37,8 @@ public:
     class Snapshot
     {
     public:
+        bool simulated() const { return m_simulated; }
+        qint64 automaticTimeMs() const { return m_automaticTimeMs; }
         bool hasData() const { return !m_bytes.isEmpty(); }
         QVariant readValue(const QString& sourceName) const;
         bool hasSource(const QString& sourceName) const;
@@ -40,6 +47,8 @@ public:
 
     private:
         friend class ReadRanet;
+        bool m_simulated = false;
+        qint64 m_automaticTimeMs = -1;
         QByteArray m_bytes;
         QMap<QString, SourceInfo> m_sources;
     };
@@ -53,6 +62,8 @@ public:
     QString sourceType(const QString& sourceName) const;
     int sourceBitLength(const QString& sourceName) const;
     bool isConnected() const;
+    bool sendControl(const QString& sourceName, quint32 value,
+                     const std::shared_ptr<std::atomic_bool>& enabled);
 
 public slots:
     void loadSourcesFromRmpFiles(const QStringList& filePaths);
@@ -65,6 +76,8 @@ public slots:
         );
 
     void disconnectFromRanet();
+    void simulateSu27(const QString& rmp, bool automatic = false);
+    void setSimulationAutomatic(bool automatic);
 
 signals:
     void newData(const ReadRanet::Snapshot& snapshot);
@@ -87,7 +100,28 @@ private:
     bool loadRmpFile(const QString& filePath, bool append);
     void publishSnapshot();
     void releaseMappedMemory();
-    int writableRmpModelSize(const SourceInfo& info) const;
+    QElapsedTimer m_simulationTime;
+    bool m_automatic = false;
+    qint64 m_frameTimeMs = 0;
+    struct DemoClock {
+        bool pressed = false;
+        int phase = 0;
+        double start = 0;
+        double elapsed = 0;
+    };
+    DemoClock m_flightClock;
+    DemoClock m_stopwatch;
+    void updateSimulatedFrame();
+    bool matchesModel(int index) const;
+    bool writeValue(const QString& source, const QVariant& value, bool packed);
+    struct PendingControl {
+        QString source;
+        quint32 value;
+        std::weak_ptr<std::atomic_bool> enabled;
+        QDeadlineTimer deadline;
+    };
+    QQueue<PendingControl> m_pending;
+    QMap<QString, int> m_rmpIndices;
 
     QMap<QString, SourceInfo> m_sources;
     QMap<QString, int> m_rmpModelSizes;

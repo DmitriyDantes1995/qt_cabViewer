@@ -10,12 +10,12 @@ class Mapping
 {
 public:
     QString name = "RanetBoundaryTest_" + QUuid::createUuid().toString(QUuid::Id128);
-    // A second model slot is a sentinel: selecting slot 1 must not read slot 0.
+    static constexpr DWORD size = 9 * sizeof(TCommonModel);
     HANDLE handle = CreateFileMappingA(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE,
-                                      0, 131072, name.toLatin1().constData());
+                                      0, size, name.toLatin1().constData());
     char* bytes = handle ? static_cast<char*>(MapViewOfFile(
-        handle, FILE_MAP_ALL_ACCESS, 0, 0, 131072)) : nullptr;
-    Mapping() { if (bytes) std::memset(bytes, 0, 131072); }
+        handle, FILE_MAP_ALL_ACCESS, 0, 0, size)) : nullptr;
+    Mapping() { if (bytes) std::memset(bytes, 0, size); }
     ~Mapping() { if (bytes) UnmapViewOfFile(bytes); if (handle) CloseHandle(handle); }
 };
 
@@ -68,6 +68,8 @@ class RanetBoundaryTest : public QObject
 private slots:
     void readsPackedIndicatorFields();
     void packedIndicatorsReachIndependentBindings();
+    void simulatedDisplaysAndFeedback();
+    void automaticPanelReplaysThroughOrdinaryReader();
     void liveIndicatorSourcesWhenAvailable();
     void rejectsMalformedOffset();
     void rejectsMalformedOffset_data();
@@ -117,65 +119,415 @@ void RanetBoundaryTest::readsPackedIndicatorFields()
 
 void RanetBoundaryTest::packedIndicatorsReachIndependentBindings()
 {
-    const auto original = qEnvironmentVariable("INDICATOR_SCENE_INPUT", QFINDTESTDATA("../../../WorkSpaceLibGit/WorkspaceLibrary/confJson/Su27.json"));
+    const auto original = qEnvironmentVariable("INDICATOR_SCENE_INPUT", QStringLiteral(TEST_WORKSPACE_ROOT "/confJson/Su27.json"));
     QVERIFY(!original.isEmpty());
-    QFile file(original);
-    QVERIFY(file.open(QIODevice::ReadOnly));
-    const auto groups = QJsonDocument::fromJson(file.readAll()).object();
-    QJsonArray indicators;
-    const QStringList weaponStates{"A-G", "STP", "LRM", "MRM", "B", "R", "SRM"};
-    const QStringList gunStates{"1/2", "30", "RDS", "40", "RL", "10", "3/4"};
-    for (const auto &type : {"DiscreteTextIndicator", "RectangularIndicator"}) {
-        for (const auto &record : groups[type].toArray()) {
-            auto object = record.toObject();
-            indicators.append(object);
-        }
-    }
-    QCOMPARE(indicators.size(), 5);
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
-    const auto scene = dir.filePath("scene.json");
-    QFile savedScene(scene);
-    QVERIFY(savedScene.open(QIODevice::WriteOnly));
-    savedScene.write(QJsonDocument(indicators).toJson());
-    savedScene.close();
-    QVERIFY(QFile::copy(QFileInfo(original).absoluteDir().filePath("Su27.bindings.json"),
-                       dir.filePath("scene.bindings.json")));
-    const auto rmp = writeRmp(dir,
-        "Bit field;blk_pi_mode;opern;464;4;3\n"
-        "Bit field;blk_pi_reserve1;stby1;464;7;3\n"
-        "Bit field;blk_pi_reserve2;stby2;465;2;3\n"
-        "Bit field;blk_pi_bloks_empty;empty;465;5;1\n"
-        "Bit field;blk_pi_vpu;gun;466;0;4\n");
+    const auto scene = original;
+    QVERIFY(QFileInfo::exists(QFileInfo(original).absoluteDir().filePath("Su27.bindings.json")));
+    const auto rmp = qEnvironmentVariable("RANET_TEST_RMP", QStringLiteral(TEST_MODEL_KAB));
     Mapping memory;
     QVERIFY(memory.bytes);
     ReadRanet reader;
     QVERIFY(reader.loadSourcesFromRmp(rmp));
-    reader.connectToRanet(memory.name, 0);
+    QSignalSpy failure(&reader, &ReadRanet::connectionFailed);
+    reader.connectToRanet(memory.name, 1);
+    QVERIFY(!reader.isConnected());
+    QCOMPARE(failure.size(), 1);
+    reader.connectToRanet(memory.name, 8);
+    QVERIFY(reader.isConnected());
+    char* slot = memory.bytes + 8 * sizeof(TCommonModel);
+    auto* header = reinterpret_cast<TModelHeader*>(slot);
     SimplifiedCabView view;
+    view.resize(1400, 850);
     view.setComponentLibraryPath(QFileInfo(original).absoluteDir().absoluteFilePath("../ComponentLibrary"));
     BindingManager bindings;
     QVERIFY2(view.loadJsonScene(scene, &bindings), qPrintable(view.restorationErrors().join('\n')));
-    QCOMPARE(bindings.bindings().size(), 5);
+    QCOMPARE(view.objectIds().size(), 170);
+    QCOMPARE(bindings.bindings().size(), 74);
     ModelDataBridge bridge(&reader, &view, &bindings);
-    QVERIFY(bindings.validate(&view, poll(reader)).isEmpty());
+    auto frame = [&] { bridge.onNewData(poll(reader)); };
+    frame();
+    const auto errors = bindings.validate(&view, bridge.latestSnapshot());
+    QVERIFY2(errors.isEmpty(), qPrintable(errors.join('\n')));
+    view.show();
+    auto* widget = view.findChild<QQuickWidget*>();
+    QVERIFY(widget);
+    QTRY_VERIFY(widget->isVisible());
+    auto capture = [&](const char* name) {
+        const auto path = qEnvironmentVariable("PANEL_TEST_OUTPUT");
+        if (path.isEmpty()) return;
+        QTest::qWait(250);
+        QVERIFY(widget->grabFramebuffer().save(QDir(path).filePath(name)));
+    };
+    auto prop = [&](const char* id, const char* property) {
+        return view.objectById(id)->property(property);
+    };
+    auto point = [&](const char* id, double x = 0.5, double y = 0.5) {
+        auto* item = qobject_cast<QQuickItem*>(view.objectById(id));
+        return item->mapToScene({item->width()*x, item->height()*y}).toPoint();
+    };
+    auto checkBindings = [&] {
+        for (const auto& b : bindings.bindings()) {
+            const auto value = b.toComponent(bridge.latestSnapshot().readValue(b.sourceName));
+            QVERIFY2(value.isValid(), qPrintable(b.sourceName));
+            auto* item = qobject_cast<QQuickItem*>(view.objectById(b.objectId));
+            QVERIFY2(item && item->isVisible() && item->opacity() > 0, qPrintable(b.objectId));
+            const auto property = item->property(b.propertyName.toUtf8().constData());
+            QCOMPARE_EQ(property.toDouble(), value.toDouble());
+        }
+    };
+    checkBindings();
+    capture("panel-off.png");
     for (int value = 0; value < 7; ++value) {
-        const quint16 packed = (value << 4) | ((6-value) << 7) | (2 << 10) | ((value%2) << 13);
-        memory.bytes[464] = char(packed & 255);
-        memory.bytes[465] = char(packed >> 8);
-        memory.bytes[466] = char(value);
-        bridge.onNewData(poll(reader));
-        QCOMPARE(view.objectById("WeaponOpern")->property("displayText").toString(), weaponStates[value]);
-        QCOMPARE(view.objectById("WeaponStbyUpper")->property("displayText").toString(), weaponStates[6-value]);
-        QCOMPARE(view.objectById("WeaponStbyLower")->property("displayText").toString(), QString("LRM"));
-        QCOMPARE(view.objectById("GunReserve")->property("displayText").toString(), gunStates[value]);
-        QCOMPARE(view.objectById("PodsEmpty")->property("value").toInt(), value%2);
+        const quint16 packed = (value << 4) | ((6-value) << 7) | (2 << 10)
+                                | ((value%2) << 13) | ((1-value%2) << 14);
+        slot[464] = char(packed & 255);
+        slot[465] = char(packed >> 8);
+        slot[466] = char(value);
+        frame();
+        QCOMPARE(prop("DiscreteTextIndicator_1","value").toInt(), value);
+        QCOMPARE(prop("DiscreteTextIndicator_2","value").toInt(), 6-value);
+        QCOMPARE(prop("DiscreteTextIndicator_3","value").toInt(), 2);
+        QCOMPARE(prop("DiscreteTextIndicator_4","value").toInt(), value);
+        QCOMPARE(prop("RectangularIndicator_1","value").toInt(), value%2);
+        QCOMPARE(prop("RectangularIndicator_2","value").toInt(), 1-value%2);
     }
-    QVERIFY(bindings.save());
+    const auto putFloat = [&](int offset, float f) { std::memcpy(slot + offset, &f, sizeof(f)); };
+    putFloat(512, 10); putFloat(520, 4);
+    putFloat(658, 55); putFloat(662, 110);
+    putFloat(666, 625); putFloat(670, 1000);
+    putFloat(642, 30); putFloat(646, 75);
+    putFloat(674, 125); putFloat(678, 220); putFloat(682, 80);
+    putFloat(686, 200); putFloat(690, 150);
+    putFloat(694, 3500); putFloat(698, 7500);
+    const quint16 times[] = {14400, 50, 1800};
+    std::memcpy(slot + 564, times, sizeof(times));
+    std::memset(slot + 467, 0xff, 9);
+    slot[702] = char(0xff);
+    slot[703] = 1;
+    slot[126] = 0x1c;
+    slot[139] = char(0xc0);
+    slot[140] = 6;
+    frame();
+    checkBindings();
+    QCOMPARE(prop("Su30LandingGear_1","value").toInt(), 0);
+    QCOMPARE(prop("Su30RudderTrimToggle_1","value").toInt(), 0);
+    QCOMPARE(prop("Su30YellowToggle3_1","value").toInt(), 1);
+    QCOMPARE(prop("Su30FuelIndicator_1","rightQuantity").toDouble(), 3.5);
+    QCOMPARE(prop("Su30FuelIndicator_1","leftQuantity").toDouble(), 7.5);
+    QVERIFY(prop("FaultAnnunciator_1","alarmState").toBool());
+    const auto angle = [&](const char* id, const char* needle) {
+        const auto pivot = view.objectById(id)->findChild<QObject*>(needle);
+        return pivot ? pivot->property("rotation").toDouble() : qQNaN();
+    };
+    QCOMPARE(angle("EngineRpmIndicator_1", "engineRpmN1Needle"), 220.);
+    QCOMPARE(angle("EngineRpmIndicator_1", "engineRpmN2Needle"), 390.);
+    QCOMPARE(angle("LeftEngineTemperatureIndicator_2", "leftTemperatureLargeNeedle"), 5.625);
+    QCOMPARE(angle("LeftEngineTemperatureIndicator_2", "leftTemperatureSmallNeedle"), 2430.);
+    QCOMPARE(angle("LeftEngineTemperatureIndicator_1", "leftTemperatureLargeNeedle"), 90.);
+    QCOMPARE(angle("AngleOfAttackLoadFactorIndicator_1", "angleOfAttackNeedle"), -104.8);
+    QCOMPARE(prop("DiscreteTextIndicator_1","displayText").toString(), QStringLiteral("КМГ"));
+    QCOMPARE(prop("DiscreteTextIndicator_4","displayText").toString(), QStringLiteral("1/4"));
+    capture("panel-on.png");
+
+    slot[126] = 0x03;
+    slot[140] = 0;
+    frame();
+    QTest::mouseClick(widget, Qt::LeftButton, {}, point("Su30LandingGear_1"));
+    QCOMPARE(prop("Su30LandingGear_1","value").toInt(), 1);
+    frame();
+    QCOMPARE(prop("Su30LandingGear_1","value").toInt(), 0);
+    QCOMPARE(header->FrameCount, 0u);
+    bridge.setOperatingMode(ModelDataBridge::OperatingMode::Write);
+    slot[469] &= ~8;
+    frame();
+    QVERIFY(!prop("FaultAnnunciator_1","alarmState").toBool());
+    QTest::mouseClick(widget, Qt::LeftButton, {}, point("Su30LandingGear_1"));
+    QTRY_COMPARE(quint8(slot[139]), 0x40);
+    QVERIFY(header->WriteSize > 0);
+    header->WriteSize = 0;
+    const auto trim = point("Su30RudderTrimToggle_1", 0.1);
+    QTest::mousePress(widget, Qt::LeftButton, {}, trim);
+    QTRY_COMPARE(slot[126], char(0x13));
+    QTest::mouseRelease(widget, Qt::LeftButton, {}, trim);
+    QCoreApplication::sendPostedEvents(&reader, QEvent::MetaCall);
+    QCOMPARE(slot[126], char(0x13));
+    header->WriteSize = 0;
+    frame();
+    QCOMPARE(slot[126], char(3));
+    header->WriteSize = 0;
+    const auto button = point("Simple_btn_2");
+    QTest::mousePress(widget, Qt::LeftButton, {}, button);
+    QTRY_COMPARE(slot[126], char(0x0b));
+    header->WriteSize = 0;
+    QTest::mouseRelease(widget, Qt::LeftButton, {}, button);
+    QTRY_COMPARE(slot[126], char(3));
+    const auto saved = dir.filePath("roundtrip.bindings.json");
+    QVERIFY(bindings.saveToJson(saved));
+    const auto click = [&](const char* id, double x, double y, int byte, int pressed, int released) {
+        header->WriteSize = 0;
+        const auto pos = point(id, x, y);
+        QTest::mousePress(widget, Qt::LeftButton, {}, pos);
+        QTRY_COMPARE(quint8(slot[byte]), pressed);
+        header->WriteSize = 0;
+        QTest::mouseRelease(widget, Qt::LeftButton, {}, pos);
+        QTRY_COMPARE(quint8(slot[byte]), released);
+    };
+    click("Simple_btn_3", 0.5, 0.5, 126, 7, 3);
+    click("Su30RudderTrimToggle_1", 0.9, 0.5, 126, 0x23, 3);
+    click("Su30YellowToggle3_1", 0.5, 0.1, 139, 0, 0);
+    click("Su30YellowToggle3_1", 0.5, 0.9, 139, 0x20, 0x20);
+    click("Su30YellowToggle3_1", 0.5, 0.5, 139, 0x40, 0x40);
+    click("Su30Clock_1", 0.245, 0.92, 140, 2, 0);
+    click("Su30Clock_1", 0.735, 0.92, 140, 4, 0);
+    QCOMPARE(header->FrameCount, 16u);
+    reader.disconnectFromRanet();
+    frame();
+    QCOMPARE(bridge.operatingMode(), ModelDataBridge::OperatingMode::Read);
+    QVERIFY(view.loadJsonScene(scene));
+    QVERIFY(bindings.loadFromJson(saved));
+    reader.connectToRanet(memory.name, 8);
+    frame();
+    checkBindings();
+    QCOMPARE(prop("Su30FuelIndicator_1","rightQuantity").toDouble(), 3.5);
+    QCOMPARE(prop("Su30LandingGear_1","value").toInt(), 1);
+    QCOMPARE(header->FrameCount, 16u);
+    QCOMPARE(memory.bytes[126], char(0));
+}
+
+void RanetBoundaryTest::simulatedDisplaysAndFeedback()
+{
+    ReadRanet reader;
+    SimplifiedCabView view;
+    view.resize(1400, 850);
+    view.setDisplayTestEnabled(true);
+    view.setComponentLibraryPath(QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary"));
+    BindingManager bindings;
+    const auto scene = QStringLiteral(TEST_WORKSPACE_ROOT "/confJson/Su27.json");
+    QVERIFY(QFileInfo::exists(QStringLiteral(TEST_WORKSPACE_ROOT "/confJson/Su27.bindings.json")));
     QVERIFY(view.loadJsonScene(scene, &bindings));
-    QCOMPARE(bindings.bindings().size(), 5);
-    QCOMPARE(view.objectById("WeaponOpern")->property("displayText").toString(), QString("SRM"));
-    QCOMPARE(view.objectById("GunReserve")->property("displayText").toString(), QString("3/4"));
+    ModelDataBridge bridge(&reader, &view, &bindings);
+    connect(&reader, &ReadRanet::newData, &bridge, &ModelDataBridge::onNewData);
+    QSignalSpy connected(&reader, &ReadRanet::connected);
+    const auto rmp = qEnvironmentVariable("RANET_TEST_RMP", QStringLiteral(TEST_MODEL_KAB));
+    reader.simulateSu27(rmp);
+    QVERIFY(reader.isConnected());
+    const auto memory = connected.first().first().toString();
+    QVERIFY(memory.startsWith("CabinaSim_"));
+    view.show();
+    auto* widget = view.findChild<QQuickWidget*>();
+    QTRY_VERIFY(widget && widget->isVisible());
+    QSignalSpy changes(&view, &SimplifiedCabView::userPropertyChanged);
+    for (const auto& id : {"Su30Mfd_1", "Su30Mfd_2", "Su30HdgBaroDisplay_1"}) {
+        auto* panel = view.objectById(id);
+        QVERIFY(panel);
+        auto* screen = panel->findChild<QQuickItem*>("displayKeyTest");
+        QVERIFY(screen && screen->isVisible());
+        QCOMPARE(screen->property("count").toInt(), 0);
+        QStringList keys;
+        if (QString(id).startsWith("Su30Mfd")) {
+            for (const auto& side : {"top", "bottom", "left", "right"})
+                for (int i = 1; i <= 7; ++i)
+                    keys << side + QString::number(i);
+        } else {
+            keys = {"brightnessMinus", "brightnessPlus", "feButton"};
+        }
+        for (const auto& name : keys) {
+            auto* button = panel->findChild<QQuickItem*>(name);
+            QVERIFY(button);
+            const auto center = button->mapToScene(button->boundingRect().center()).toPoint();
+            changes.clear();
+            QTest::mouseClick(widget, Qt::LeftButton, {}, center);
+            QCOMPARE(changes.size(), 2);
+            QCOMPARE(changes.first().at(0).toString(), id);
+            QCOMPARE(changes.first().at(1).toString(), name);
+            QCOMPARE(changes.first().at(2).toDouble(), 1.);
+            QCOMPARE(changes.last().at(2).toDouble(), 0.);
+        }
+        QCOMPARE(screen->property("count").toInt(), keys.size());
+    }
+    for (const auto id : {"hdg", "baro"}) {
+        auto* panel = view.objectById("Su30HdgBaroDisplay_1");
+        auto* knob = panel->findChild<QQuickItem*>(id);
+        QVERIFY(knob);
+        const auto start = knob->mapToScene({knob->width()/2, 5}).toPoint();
+        const auto end = knob->mapToScene({knob->width()-5, knob->height()/2}).toPoint();
+        QTest::mousePress(widget, Qt::LeftButton, {}, start);
+        QTest::mouseMove(widget, end);
+        QTest::mouseRelease(widget, Qt::LeftButton, {}, end);
+        QVERIFY(panel->property(id).toDouble() > 70);
+    }
+    bridge.setOperatingMode(ModelDataBridge::OperatingMode::Write);
+    auto* lever = qobject_cast<QQuickItem*>(view.objectById("Su30LandingGear_1"));
+    auto* wing = view.objectById("WingConfigurationFace_2");
+    QVERIFY(lever && wing);
+    QVERIFY(!wing->property("noseGearOn").toBool());
+    QTest::mouseClick(widget, Qt::LeftButton, {}, lever->mapToScene(lever->boundingRect().center()).toPoint());
+    QTRY_VERIFY(wing->property("noseGearOn").toBool());
+    QVERIFY(wing->property("rightGearOn").toBool());
+    QVERIFY(wing->property("leftGearOn").toBool());
+    const auto path = qEnvironmentVariable("PANEL_TEST_OUTPUT");
+    if (!path.isEmpty()) {
+        QTest::qWait(150);
+        QVERIFY(widget->grabFramebuffer().save(QDir(path).filePath("panel-keys.png")));
+    }
+    reader.disconnectFromRanet();
+    QCOMPARE(bridge.operatingMode(), ModelDataBridge::OperatingMode::Read);
+    QVERIFY(!bridge.latestSnapshot().hasData());
+    reader.simulateSu27(rmp);
+    QVERIFY(reader.isConnected());
+    QVERIFY(connected.last().first().toString() != memory);
+    QVERIFY(!wing->property("noseGearOn").toBool());
+}
+
+void RanetBoundaryTest::automaticPanelReplaysThroughOrdinaryReader()
+{
+    const auto scene = QStringLiteral(TEST_WORKSPACE_ROOT "/confJson/Su27.json");
+    const auto lib = QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary");
+    const auto rmp = qEnvironmentVariable("RANET_TEST_RMP", QStringLiteral(TEST_MODEL_KAB));
+    QVERIFY(QFileInfo::exists(QStringLiteral(TEST_WORKSPACE_ROOT "/confJson/Su27.bindings.json")));
+    ReadRanet generator, playback;
+    BindingManager bindings;
+    SimplifiedCabView demo, monitor;
+    demo.setDisplayTestEnabled(true);
+    demo.setComponentLibraryPath(lib);
+    monitor.setComponentLibraryPath(lib);
+    QVERIFY(demo.loadJsonScene(scene, &bindings));
+    QVERIFY(monitor.loadJsonScene(scene));
+    QCOMPARE(demo.objectIds().size(), 170);
+    demo.resize(1400, 1000);
+    demo.show();
+    auto* widget = demo.findChild<QQuickWidget*>();
+    QTRY_VERIFY(widget && widget->isVisible());
+    QTest::qWait(300);
+    ModelDataBridge bridge(&generator, &demo, &bindings);
+    ModelDataBridge receiver(&playback, &monitor, &bindings);
+    QSignalSpy userInput(&demo, &SimplifiedCabView::userPropertyChanged);
+    QSignalSpy connected(&generator, &ReadRanet::connected);
+    Mapping replay;
+    QVERIFY(replay.bytes);
+    QVERIFY(playback.loadSourcesFromRmp(rmp));
+    playback.connectToRanet(replay.name, MODEL_INDEX_KAB);
+    QVERIFY(playback.isConnected());
+    generator.simulateSu27(rmp, true);
+    QVERIFY(generator.isConnected());
+    const auto name = connected.first().first().toString().toLatin1();
+    QVERIFY(name.startsWith("CabinaSim_"));
+    const HANDLE handle = OpenFileMappingA(FILE_MAP_READ, FALSE, name.constData());
+    QVERIFY(handle);
+    const auto close = qScopeGuard([&] { CloseHandle(handle); });
+    constexpr DWORD offset = MODEL_INDEX_KAB * sizeof(TCommonModel);
+    const auto* source = MapViewOfFile(handle, FILE_MAP_READ, 0, offset, sizeof(TCommonModel));
+    QVERIFY(source);
+    const auto unmap = qScopeGuard([&] { UnmapViewOfFile(source); });
+
+    using Key = QPair<QString, QString>;
+    QMap<Key, QSet<double>> observed;
+    const auto links = bindings.bindings();
+    for (const auto& b : links)
+        observed.insert({b.objectId, b.propertyName}, {});
+    QCOMPARE(observed.size(), 74);
+    for (int n : {4, 5, 18, 24})
+        observed.insert({"FaultAnnunciator_" + QString::number(n), "m_value"}, {});
+    for (const auto prop : {"reserve", "tankLS"})
+        observed.insert({"Su30FuelIndicator_1", prop}, {});
+    for (const auto id : {"RedSafetySwitchVisual_1", "RedSafetySwitchVisual_2"})
+        observed.insert({id, "visualVariant"}, {});
+    for (const auto id : {"Su30TargetType_2", "Su30HmtdsBright_2", "TpGain_1"})
+        observed.insert({id, "value"}, {});
+    for (const auto prop : {"indicator", "hdg", "baro", "brightnessMinus", "brightnessPlus", "feButton"})
+        observed.insert({"Su30HdgBaroDisplay_1", prop}, {});
+    for (const auto id : {"Su30Mfd_1", "Su30Mfd_2"})
+        for (const auto side : {"top", "bottom", "left", "right"})
+            for (int i = 1; i <= 7; ++i)
+                observed.insert({id, side + QString::number(i)}, {});
+
+    QCOMPARE(observed.size(), 147);
+    const auto dir = qEnvironmentVariable("PANEL_TEST_OUTPUT");
+    int capture = 0;
+    int frames = 0;
+    qint64 elapsed = 0;
+    while (elapsed < 12100) {
+        const auto snapshot = poll(generator);
+        elapsed = snapshot.automaticTimeMs();
+        QVERIFY(elapsed >= 0);
+        std::memcpy(replay.bytes + offset, source, sizeof(TCommonModel));
+        const auto frame = poll(playback);
+        QVERIFY(!frame.simulated());
+        QCOMPARE(frame.automaticTimeMs(), -1);
+        bridge.onNewData(snapshot);
+        receiver.onNewData(frame);
+        for (const auto& b : links) {
+            const auto v = b.toComponent(frame.readValue(b.sourceName));
+            QVERIFY2(v.isValid(), qPrintable(b.sourceName));
+            const auto key = b.propertyName.toUtf8();
+            const auto actual = demo.objectById(b.objectId)->property(key);
+            const auto other = monitor.objectById(b.objectId)->property(key);
+            QCOMPARE(actual.toDouble(), v.toDouble());
+            QCOMPARE(other.toDouble(), actual.toDouble());
+        }
+        for (auto it = observed.begin(); it != observed.end(); ++it) {
+            auto* item = qobject_cast<QQuickItem*>(demo.objectById(it.key().first));
+            QVERIFY2(item && item->isVisible() && item->opacity() > 0, qPrintable(it.key().first));
+            const auto value = item->property(it.key().second.toUtf8());
+            QVERIFY(value.isValid());
+            it.value().insert(value.toDouble());
+        }
+        if (!dir.isEmpty() && capture < 3 && elapsed >= QList<int>{500, 4550, 11400}.at(capture)) {
+            QVERIFY(widget->grabFramebuffer().save(QDir(dir).filePath("cycle-%1.png").arg(capture)));
+            ++capture;
+        }
+        ++frames;
+        QTest::qWait(50);
+    }
+    QStringList unchanged;
+    QSet<QString> active;
+    for (auto i = observed.cbegin(); i != observed.cend(); ++i) {
+        if (i.value().size() < 2)
+            unchanged << i.key().first + "." + i.key().second;
+        else
+            active.insert(i.key().first);
+    }
+    qInfo() << "Auto cycle:" << frames << "frames," << active.size() << "objects,"
+            << observed.size() - unchanged.size() << "changing properties," << links.size() << "RMP bindings";
+    QVERIFY2(unchanged.isEmpty(), qPrintable(unchanged.join(", ")));
+    QCOMPARE(active.size(), 64);
+    QCOMPARE(observed.value({"Su30RetractExtend_1", "value"}).size(), 3);
+    QCOMPARE(observed.value({"Su30TrainSelector_1", "value"}).size(), 5);
+    QCOMPARE(observed.value({"TpGain_1", "value"}).size(), 7);
+    QCOMPARE(observed.value({"DiscreteTextIndicator_4", "value"}).size(), 10);
+    QCOMPARE(userInput.size(), 0);
+    QCOMPARE(static_cast<const TCommonModel*>(source)->ModelHeader.FrameCount, 0u);
+    for (const auto id : {"Su30Mfd_1", "Su30Mfd_2", "Su30HdgBaroDisplay_1"}) {
+        auto* screen = demo.objectById(id)->findChild<QQuickItem*>("displayKeyTest");
+        QVERIFY(screen);
+        QCOMPARE(screen->property("count").toInt(), QString(id).contains("Mfd") ? 28 : 3);
+    }
+    demo.setSignalsOnly(true);
+    const auto singleFrame = poll(generator);
+    std::memcpy(replay.bytes + offset, source, sizeof(TCommonModel));
+    bridge.onNewData(singleFrame);
+    receiver.onNewData(poll(playback));
+    for (auto i = observed.cbegin(); i != observed.cend(); ++i) {
+        const auto property = i.key().second.toUtf8();
+        QCOMPARE(demo.objectById(i.key().first)->property(property).toDouble(),
+                 monitor.objectById(i.key().first)->property(property).toDouble());
+    }
+    QTest::qWait(100);
+    if (!dir.isEmpty())
+        QVERIFY(widget->grabFramebuffer().save(QDir(dir).filePath("cycle-rmp.png")));
+    demo.setSignalsOnly(false);
+    bridge.onNewData(poll(generator));
+    generator.setSimulationAutomatic(false);
+    bridge.onNewData(poll(generator));
+    QCOMPARE(demo.objectById("Su30Mfd_1")->property("top1").toInt(), 0);
+    QCOMPARE(demo.objectById("Su30Mfd_1")->findChild<QQuickItem*>("displayKeyTest")->property("count").toInt(), 0);
+    QVERIFY(demo.objectById("Su30LandingGear_1")->property("runtimeMode").toBool());
+    // Local checks may not run on the ordinary reader or mutate even a single byte there.
+    const QByteArray original(replay.bytes + offset, sizeof(TCommonModel));
+    playback.setSimulationAutomatic(true);
+    QCOMPARE(QByteArray(replay.bytes + offset, sizeof(TCommonModel)), original);
 }
 
 void RanetBoundaryTest::liveIndicatorSourcesWhenAvailable()
@@ -381,27 +733,19 @@ void RanetBoundaryTest::queuedSnapshotSurvivesDisconnectAndUpdatesBinding()
     QTemporaryDir dir;
     const auto path = writeRmp(dir, "Bit field;lamp;sample;100;0;1\n");
     QVERIFY(!path.isEmpty());
-    // Resolve a specific asset, not a directory name that may also exist near
-    // the shadow build (for example a deployment copy in the user's profile).
-    const QString lampFile = QFINDTESTDATA(
-        "../../../ComponentLibrary/elements/Controls/simple/Lamps/Red_lb/Red_lb.qml");
-    QVERIFY(!lampFile.isEmpty());
-    QDir libraryDir = QFileInfo(lampFile).absoluteDir();
-    for (int i = 0; i < 5; ++i)
-        QVERIFY(libraryDir.cdUp());
-    const QString library = libraryDir.canonicalPath();
+    const auto library = QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary");
     QFile scene(dir.filePath("scene.json"));
     QVERIFY(scene.open(QIODevice::WriteOnly));
-    scene.write(R"({"Lamp":[{"type":"Lamp","subtype":"Red_lb","name":"lamp_1",
-        "componentPath":"elements/Controls/simple/Lamps/Red_lb/Red_lb.qml",
-        "width":50,"height":50,"customProperties":{"oN":0}}]})");
+    scene.write(R"({"Lamp":[{"type":"Lamp","subtype":"FaultAnnunciator","name":"lamp_1",
+        "componentPath":"elements/Controls/simple/Indicators/FaultAnnunciator/FaultAnnunciator.qml",
+        "width":50,"height":50,"customProperties":{"m_value":0}}]})");
     scene.close();
     SimplifiedCabView view;
     view.setComponentLibraryPath(library);
-    view.loadJsonScene(scene.fileName());
+    QVERIFY(view.loadJsonScene(scene.fileName()));
     QVERIFY(view.objectById("lamp_1"));
     BindingManager bindings;
-    bindings.addBinding({"lamp", "lamp_1", "oN"});
+    bindings.addBinding({"lamp", "lamp_1", "m_value"});
     Mapping memory;
     QVERIFY(memory.bytes);
     memory.bytes[100] = 1;
@@ -415,7 +759,7 @@ void RanetBoundaryTest::queuedSnapshotSurvivesDisconnectAndUpdatesBinding()
             bridge.onNewData(snapshot);
             if (snapshot.hasData()) {
                 ++applied;
-                valueAfterDisconnect = view.objectById("lamp_1")->property("oN").toBool();
+                valueAfterDisconnect = view.objectById("lamp_1")->property("m_value").toBool();
                 QCOMPARE(bridge.inspectorRowsForView(&view).first().toMap()["value"].toBool(), true);
                 QVERIFY(bindings.validate(&view, snapshot).isEmpty());
             }

@@ -18,7 +18,7 @@ private slots:
 
 void Su30KnobsTest::loadsConstructorKnobs()
 {
-    const QString source = QFINDTESTDATA("../../../ComponentLibrary/elements/Controls/Su30/Su30HmtdsBright/Su30HmtdsBright.qml");
+    const QString source = QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary/elements/Controls/Su30/Su30HmtdsBright/Su30HmtdsBright.qml");
     QVERIFY(!source.isEmpty());
     QDir library(QFileInfo(source).absolutePath());
     for(int i=0;i<4;++i) QVERIFY(library.cdUp());
@@ -74,7 +74,7 @@ void Su30KnobsTest::loadsConstructorKnobs()
 
 void Su30KnobsTest::loadsIndependentWingLamps()
 {
-    const QString source = QFINDTESTDATA("../../../ComponentLibrary/common_qml/BaseSceneComponent.qml");
+    const QString source = QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary/common_qml/BaseSceneComponent.qml");
     QVERIFY(!source.isEmpty());
     const QString libraryPath = qEnvironmentVariable("SU30_TEST_LIBRARY", QFileInfo(source).dir().absoluteFilePath(".."));
     const QStringList keys = {"noseGearOn", "leftGearOn", "rightGearOn", "centerWarningOn", "leftFlapOn", "rightFlapOn", "noseWarningOn", "leftUpperFlapOn", "rightUpperFlapOn"};

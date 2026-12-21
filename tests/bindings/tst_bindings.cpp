@@ -1,3 +1,5 @@
+#include <QComboBox>
+#include <QCheckBox>
 #include <QtTest>
 #include <QTemporaryDir>
 #include <QMessageBox>
@@ -193,7 +195,70 @@ private slots:
     void removedViewDoesNotReceiveOrRetainDelivery();
     void rejectedPropertyWriteIsNotSuccessfulDelivery();
     void portableLibraryOverridesSharedSettings();
+    void simulationStartsInIsolationAndRestarts();
 };
+
+void BindingsTest::simulationStartsInIsolationAndRestarts()
+{
+    IsolatedSettings isolated;
+    QVERIFY(isolated.valid());
+    const QString library = QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary");
+    QSettings("CabinaTools","Shared").setValue("componentLibraryPath", library);
+    QSettings settings("qt_cab", "CabinaViewer");
+    settings.setValue("ranet/commonMemoryName", "KeepRealProfile");
+    settings.setValue("ranet/modelIndex", 15);
+    settings.setValue("session/mainScenePath", "another.json");
+    settings.sync();
+    MainWindow window(nullptr, QStringLiteral(TEST_MODEL_KAB));
+    window.show();
+    auto* view = window.findChild<SimplifiedCabView*>();
+    auto* bridge = window.findChild<ModelDataBridge*>();
+    auto* button = window.findChild<QPushButton*>("ranetConnection");
+    QVERIFY(view && bridge && button);
+    auto* mode = window.findChild<QComboBox*>("operatingMode");
+    QVERIFY(mode);
+    QTRY_VERIFY(bridge->latestSnapshot().automaticTimeMs() >= 0 && mode->isEnabled());
+    QCOMPARE(bridge->operatingMode(), ModelDataBridge::OperatingMode::Read);
+    auto* filter = window.findChild<QCheckBox*>("signalsOnly");
+    QVERIFY(filter && filter->isEnabled());
+    filter->click();
+    QVERIFY(view->signalsOnly());
+    mode->setCurrentIndex(1);
+    QTRY_COMPARE(bridge->operatingMode(), ModelDataBridge::OperatingMode::Write);
+    QVERIFY(!filter->isChecked() && !filter->isEnabled());
+    QVERIFY(!view->signalsOnly());
+    QCOMPARE(view->objectIds().size(), 170);
+    QCOMPARE(view->objectById("Su30LandingGear_1")->property("value").toInt(), 1);
+    auto* widget = view->findChild<QQuickWidget*>();
+    auto* clock = view->objectById("Su30Clock_1");
+    auto* key = clock->findChild<QQuickItem*>("stopwatchButton");
+    QVERIFY(key && widget);
+    const auto press = [&] {
+        QTest::mouseClick(widget, Qt::LeftButton, {}, key->mapToScene(key->boundingRect().center()).toPoint());
+    };
+    press();
+    QTRY_VERIFY(clock->property("stopwatchSeconds").toInt() > 0);
+    press();
+    QTest::qWait(250);
+    const auto paused = clock->property("stopwatchSeconds");
+    QTest::qWait(1050);
+    QCOMPARE(clock->property("stopwatchSeconds"), paused);
+    press();
+    QTRY_COMPARE(clock->property("stopwatchSeconds").toInt(), 0);
+    button->click();
+    QTRY_VERIFY(!bridge->latestSnapshot().hasData() && button->isEnabled());
+    QCOMPARE(bridge->operatingMode(), ModelDataBridge::OperatingMode::Read);
+    button->click();
+    QTRY_VERIFY(bridge->latestSnapshot().automaticTimeMs() >= 0 && mode->isEnabled());
+    QCOMPARE(bridge->operatingMode(), ModelDataBridge::OperatingMode::Read);
+    QVERIFY(bridge->latestSnapshot().hasData());
+    QVERIFY(filter->isEnabled());
+    window.close();
+    settings.sync();
+    QCOMPARE(settings.value("ranet/commonMemoryName").toString(), "KeepRealProfile");
+    QCOMPARE(settings.value("ranet/modelIndex").toInt(), 15);
+    QCOMPARE(settings.value("session/mainScenePath").toString(), "another.json");
+}
 
 void BindingsTest::portableLibraryOverridesSharedSettings()
 {
@@ -694,7 +759,7 @@ void BindingsTest::panelTransferKeepsWorkingBindings()
 
 void BindingsTest::su27CopyReportsRestorationResult()
 {
-    const QString source = QFINDTESTDATA("../../../WorkSpaceLibGit/WorkspaceLibrary/confJson/Su27.json");
+    const QString source = QStringLiteral(TEST_WORKSPACE_ROOT "/confJson/Su27.json");
     QVERIFY(!source.isEmpty());
     const auto originalBytes = readFile(source);
     QVERIFY(!originalBytes.isEmpty());

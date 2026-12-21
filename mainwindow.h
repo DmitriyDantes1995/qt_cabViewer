@@ -1,7 +1,7 @@
 #ifndef MAINWINDOW_H
 #define MAINWINDOW_H
 
-#include "../shared/componentlibrarysettings.h"
+#include "componentlibrarysettings.h"
 #include <QMainWindow>
 #include <QLabel>
 #include <QCloseEvent>
@@ -17,12 +17,13 @@ class QThread;
 class QLineEdit;
 class QSpinBox;
 class QComboBox;
+class QCheckBox;
 
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
 public:
-    MainWindow(QWidget *parent = nullptr);
+    explicit MainWindow(QWidget *parent = nullptr, const QString& simulationRmp = {});
     ~MainWindow();
     bool loadScene(const QString& filePath);
 
@@ -36,6 +37,8 @@ private slots:
     void toggleRanetConnection();
 
 private:
+    const QString m_simulationRmp;
+    QCheckBox* m_signalsOnly = nullptr;
     SimplifiedCabView* m_cabView;
     ReadRanet* m_readRanet = nullptr;
     QThread* m_ranetThread = nullptr;

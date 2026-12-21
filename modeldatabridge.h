@@ -63,12 +63,14 @@ private:
         QPointer<QObject> recipient;
         QString sourceName;
         QVariant value;
+        QVariant beforePreview;
     };
     struct CabViewEntry
     {
         QString name;
         QString scenePath;
         QPointer<SimplifiedCabView> view;
+        bool previewActive = false;
         // The destination identifies one property; changing its source replaces
         // the acknowledgement instead of keeping stale values for old sources.
         QMap<QPair<QString, QString>, DeliveredValue> delivered;
@@ -80,6 +82,9 @@ private:
     ReadRanet* m_readRanet = nullptr;
 
     ReadRanet::Snapshot m_snapshot;
+    void clearPreview(CabViewEntry& entry);
+    void deliverValue(CabViewEntry& entry, const QString& id, const QString& property,
+                      const QString& source, const QVariant& value);
     void deliverSnapshot(SimplifiedCabView* onlyView = nullptr);
     QObject* sceneObjectForUserEvent(const QString& objectId) const;
     bool validateWritableProperty(QObject* sceneObject,
@@ -87,7 +92,8 @@ private:
                                   const QString& propertyName) const;
     static bool dispatchRanetWrite(ReadRanet* readRanet,
                                    const QString& sourceName,
-                                   const QVariant& value);
+                                   const QVariant& value, bool mappedStates,
+                                   const std::shared_ptr<std::atomic_bool>& enabled);
     QSet<QString> m_reportedErrors;
     void reportErrorOnce(const QString& key, const QString& message);
     QList<CabViewEntry> m_cabViews;

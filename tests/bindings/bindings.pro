@@ -3,16 +3,18 @@ CONFIG += console c++17 testcase
 TEMPLATE = app
 TARGET = tst_bindings
 INCLUDEPATH += ../..
+include(../../constructor.pri)
+
 SOURCES += tst_bindings.cpp \
     ../../bindingmanager.cpp ../../bindingeditorwidget.cpp ../../mainwindow.cpp \
     ../../readranet.cpp ../../common/ModelCommonHeader.cpp ../../modeldatabridge.cpp \
     ../../simplifielcabview.cpp ../../scenewindow.cpp ../../panelinspectorwidget.cpp \
-    ../../../shared/panelshapegeometry.cpp \
-    ../../../shared/componentlibrarysettings.cpp
+    $$sharedDir/componentlibrarysettings.cpp
 HEADERS += ../../bindingmanager.h ../../bindingeditorwidget.h ../../mainwindow.h \
     ../../readranet.h ../../modeldatabridge.h ../../simplifielcabview.h \
     ../../scenewindow.h ../../panelinspectorwidget.h \
-    ../../../shared/panelshapegeometry.h \
-    ../../../shared/componentlibrarysettings.h
-RESOURCES += ../../qml.qrc
+    $$sharedDir/componentlibrarysettings.h
+
 win32: LIBS += -ladvapi32
+
+DEFINES += TEST_MODEL_KAB=\\\"$$editorDir/debug/import/ModelKab.rmp\\\"

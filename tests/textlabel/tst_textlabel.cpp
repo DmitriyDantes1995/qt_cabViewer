@@ -23,7 +23,7 @@ private slots:
 
 void TextLabelTest::restoresSmallSceneFonts()
 {
-    const QString library = QFINDTESTDATA("../../../WorkSpaceLibGit/WorkspaceLibrary/ComponentLibrary");
+    const QString library = QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary");
     QVERIFY(!library.isEmpty());
     const QString qaDir = qEnvironmentVariable("TEXTLABEL_SMALL_QA_DIR");
     QTemporaryDir temp;
@@ -50,7 +50,7 @@ void TextLabelTest::restoresSmallSceneFonts()
 
 void TextLabelTest::restoresConstructorAppearance()
 {
-    const QString library = QFINDTESTDATA("../../../WorkSpaceLibGit/WorkspaceLibrary/ComponentLibrary");
+    const QString library = QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary");
     QVERIFY(!library.isEmpty());
     QTemporaryDir temp;
     QString scene = qEnvironmentVariable("TEXTLABEL_QA_SCENE");
@@ -90,7 +90,7 @@ void TextLabelTest::restoresConstructorAppearance()
 
 void TextLabelTest::restoresLegacyDefaults()
 {
-    const QString library = QFINDTESTDATA("../../../WorkSpaceLibGit/WorkspaceLibrary/ComponentLibrary");
+    const QString library = QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary");
     QVERIFY(!library.isEmpty());
     QTemporaryDir temp;
     QString scene = qEnvironmentVariable("TEXTLABEL_QA_LEGACY_SCENE");
@@ -128,7 +128,7 @@ void TextLabelTest::restoresFullScene()
     const auto groups = QJsonDocument::fromJson(file.readAll()).object();
     SimplifiedCabView view;
     view.resize(1400, 950);
-    view.setComponentLibraryPath(qEnvironmentVariable("SU30_TEST_LIBRARY"));
+    view.setComponentLibraryPath(qEnvironmentVariable("SU30_TEST_LIBRARY", QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary")));
     view.loadJsonScene(scene);
     view.show();
     QTest::qWait(350);
@@ -157,6 +157,9 @@ void TextLabelTest::restoresFullScene()
             for (const auto &key : props.keys()) {
                 QVariant actual = item->property(key.toUtf8());
                 if (actual.metaType() == QMetaType::fromType<QJSValue>()) actual = actual.value<QJSValue>().toVariant();
+                if (actual.metaType() == QMetaType::fromType<QColor>() &&
+                    actual.value<QColor>() == QColor(props[key].toString()))
+                    continue;
                 if (item->metaObject()->indexOfProperty(key.toUtf8()) >= 0 && QJsonValue::fromVariant(actual) != props[key])
                     differences << id + "." + key;
             }
@@ -179,15 +182,20 @@ void TextLabelTest::restoresFullScene()
         QVERIFY(view.setObjectCustomProperty("EngineRpmIndicator_1", "n1Value", 90.0));
         QObject *needle = view.objectById("EngineRpmIndicator_1")->findChild<QObject *>("engineRpmN1Needle");
         QVERIFY(needle);
-        QCOMPARE(needle->property("rotation").toDouble(), 90.0);
+        auto* rpm = view.objectById("EngineRpmIndicator_1");
+        const auto min = rpm->property("n1OutputMinAngle").toDouble();
+        const auto max = rpm->property("n1OutputMaxAngle").toDouble();
+        const auto expected = min + 90.0 / rpm->property("n1InputMax").toDouble() * (max - min);
+        QCOMPARE(needle->property("rotation").toDouble(), expected);
         QCOMPARE(view.objectById("EngineRpmIndicator_1")->property("n2Value").toDouble(), 0.0);
         QVERIFY(view.setObjectCustomProperty("FaultAnnunciator_1", "m_value", true));
         QCOMPARE(view.objectById("FaultAnnunciator_1")->property("alarmState").toBool(), true);
         QCOMPARE(gestures.size(), 0);
-        QVERIFY(QMetaObject::invokeMethod(view.objectById("Su30HmtdsBright_1"), "commitFromUser", Q_ARG(QVariant, 61.25)));
+        const auto brightness = view.objectById("Su30HmtdsBright_2") ? "Su30HmtdsBright_2" : "Su30HmtdsBright_1";
+        QVERIFY(QMetaObject::invokeMethod(view.objectById(brightness), "commitFromUser", Q_ARG(QVariant, 61.25)));
         QCOMPARE(gestures.size(), 1);
-        QCOMPARE(gestures.constFirst().at(0).toString(), QString("Su30HmtdsBright_1"));
-        QCOMPARE(view.objectById("Su30HmtdsBright_1")->property("value").toDouble(), 61.25);
+        QCOMPARE(gestures.constFirst().at(0).toString(), QString(brightness));
+        QCOMPARE(view.objectById(brightness)->property("value").toDouble(), 61.25);
     }
 }
 
@@ -199,7 +207,7 @@ void TextLabelTest::restoresKnobBackgrounds()
 {"name":"Target","componentPath":"elements/Controls/Su30/Su30TargetType/Su30TargetType.qml","width":185.4,"height":185.8,"customProperties":{"value":2,"showBackground":false}},
 {"name":"Brightness","componentPath":"elements/Controls/Su30/Su30HmtdsBright/Su30HmtdsBright.qml","width":140,"height":140,"customProperties":{"value":37.5,"showBackground":true}}]})");
     fixture.flush();SimplifiedCabView view;
-    view.setComponentLibraryPath(qEnvironmentVariable("SU30_TEST_LIBRARY"));view.loadJsonScene(fixture.fileName());
+    view.setComponentLibraryPath(qEnvironmentVariable("SU30_TEST_LIBRARY", QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary")));view.loadJsonScene(fixture.fileName());
     QVERIFY2(view.restorationErrors().isEmpty(),qPrintable(view.restorationErrors().join('\n')));
     QCOMPARE(view.getSceneItems().size(),3);
     const QStringList ids={"Gain","Target","Brightness"};
@@ -224,7 +232,7 @@ void TextLabelTest::restoresMasterArmComposite()
     fixture.write(R"({"Su30MasterArmSwitch":[{"name":"Arm_1","type":"Su30MasterArmSwitch","subtype":"Su30MasterArmSwitch","componentPath":"elements/Controls/Su30/Su30MasterArmSwitch/Su30MasterArmSwitch.qml","x":120,"y":80,"width":160,"height":200,"rotation":15,"customProperties":{"value":1}}]})");
     fixture.flush();
     SimplifiedCabView view;
-    view.setComponentLibraryPath(qEnvironmentVariable("SU30_TEST_LIBRARY"));
+    view.setComponentLibraryPath(qEnvironmentVariable("SU30_TEST_LIBRARY", QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary")));
     view.loadJsonScene(fixture.fileName());
     QVERIFY2(view.restorationErrors().isEmpty(),qPrintable(view.restorationErrors().join('\n')));
     QCOMPARE(view.getSceneItems().size(),1);
@@ -288,7 +296,7 @@ void TextLabelTest::blueprintCoordinates()
     input.write(QJsonDocument(baseline["savedScene"].toObject()).toJson()); input.flush();
     SimplifiedCabView view;
     view.resize(1450,1000);
-    view.setComponentLibraryPath(qEnvironmentVariable("SU30_TEST_LIBRARY"));
+    view.setComponentLibraryPath(qEnvironmentVariable("SU30_TEST_LIBRARY", QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary")));
     view.loadJsonScene(input.fileName());
     view.show(); QTest::qWait(300);
     QVERIFY2(view.restorationErrors().isEmpty(),qPrintable(view.restorationErrors().join('\n')));

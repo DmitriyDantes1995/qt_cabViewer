@@ -3,11 +3,13 @@ CONFIG += console c++17 testcase
 TEMPLATE = app
 TARGET = tst_ranetboundary
 INCLUDEPATH += ../..
+include(../../constructor.pri)
+
 SOURCES += tst_ranetboundary.cpp ../../readranet.cpp ../../common/ModelCommonHeader.cpp
 HEADERS += ../../readranet.h ../../ranetintegerreader.h
 SOURCES += ../../modeldatabridge.cpp ../../bindingmanager.cpp ../../simplifielcabview.cpp
 HEADERS += ../../modeldatabridge.h ../../bindingmanager.h ../../simplifielcabview.h
-RESOURCES += ../../qml.qrc
-SOURCES += ../../../shared/panelshapegeometry.cpp
-HEADERS += ../../../shared/panelshapegeometry.h
+
 QT += svg
+
+DEFINES += TEST_MODEL_KAB=\\\"$$editorDir/debug/import/ModelKab.rmp\\\"

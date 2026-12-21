@@ -13,6 +13,12 @@ struct PropertyBinding
     QString sourceName;
     QString objectId;
     QString propertyName;
+    bool readOnly = false;
+    double scale = 1.0;
+    QList<int> states = {};  // Wire code -> component position.
+
+    QVariant toComponent(const QVariant& raw) const;
+    QVariant toSource(const QVariant& value) const;
 };
 
 class BindingManager : public QObject

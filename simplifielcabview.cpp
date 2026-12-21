@@ -1,9 +1,9 @@
 #include "simplifielcabview.h"
-#include "../shared/componentlibraryimports.h"
+#include "componentlibraryimports.h"
 #include "bindingmanager.h"
 #include <QImageReader>
 #include <QSignalBlocker>
-#include "../shared/panelshapegeometry.h"
+#include "panelshapegeometry.h"
 #include "qscrollbar.h"
 #include <QQmlComponent>
 #include <QTimer>
@@ -492,7 +492,7 @@ void SimplifiedCabView::createObject(const QJsonObject& obj, PendingScene& scene
     QString objectId = obj["name"].toString();
 
     item->setProperty("my_id", objectId);
-    item->setProperty("runtimeMode", true);
+    item->setProperty("runtimeMode", !m_automaticPlayback);
 
     if (!objectId.isEmpty()) {
         if (scene.objectsById.contains(objectId)) {
@@ -561,7 +561,8 @@ void SimplifiedCabView::attachExternalWindowCapture(QQuickItem* item)
 
     QQmlComponent captureComponent(
         m_quickWidget->engine(),
-        QUrl(QStringLiteral("qrc:/ExternalWindowCaptureLayer.qml")));
+        QUrl(m_displayTestEnabled ? QStringLiteral("qrc:/DisplayKeyTest.qml")
+                                  : QStringLiteral("qrc:/ExternalWindowCaptureLayer.qml")));
     if (!captureComponent.isReady()) {
         qWarning() << "External window capture layer error:"
                    << captureComponent.errorString();
@@ -579,9 +580,10 @@ void SimplifiedCabView::attachExternalWindowCapture(QQuickItem* item)
     initialProperties.insert(
         QStringLiteral("targetItem"),
         QVariant::fromValue(item));
-    initialProperties.insert(
-        QStringLiteral("excludedWindowTitles"),
-        excludedWindowTitles);
+    if (m_displayTestEnabled)
+        initialProperties.insert(QStringLiteral("hostView"), QVariant::fromValue(this));
+    else
+        initialProperties.insert(QStringLiteral("excludedWindowTitles"), excludedWindowTitles);
 
     QObject* captureObject =
         captureComponent.createWithInitialProperties(initialProperties);
@@ -764,6 +766,23 @@ void SimplifiedCabView::updateHighlightGeometry()
     m_highlightOverlay->setVisible(m_highlightedItem->isVisible()
                                    && rootRect.width() > 0.0
                                    && rootRect.height() > 0.0);
+}
+
+void SimplifiedCabView::setSignalsOnly(bool enabled)
+{
+    if (m_signalsOnly == enabled)
+        return;
+    m_signalsOnly = enabled;
+    emit signalsOnlyChanged();
+}
+
+void SimplifiedCabView::setAutomaticPlayback(bool automatic)
+{
+    if (m_automaticPlayback == automatic)
+        return;
+    m_automaticPlayback = automatic;
+    for (auto* object : std::as_const(m_objectsById))
+        object->setProperty("runtimeMode", !automatic);
 }
 
 bool SimplifiedCabView::setObjectCustomProperty(const QString& objectId,

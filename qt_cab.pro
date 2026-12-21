@@ -2,6 +2,8 @@ QT += svg core gui qml quick quickwidgets widgets multimedia
 CONFIG += c++17
 DEFINES += QT_DEPRECATED_WARNINGS
 
+include(constructor.pri)
+
 SOURCES += \
     bindingeditorwidget.cpp \
     bindingmanager.cpp \
@@ -13,11 +15,10 @@ SOURCES += \
     readranet.cpp \
     scenewindow.cpp \
     simplifielcabview.cpp \
-    ../shared/panelshapegeometry.cpp \
-    ../shared/componentlibrarysettings.cpp
+    $$sharedDir/componentlibrarysettings.cpp
 
 HEADERS += \
-    ../shared/componentlibraryimports.h \
+    $$sharedDir/componentlibraryimports.h \
     bindingeditorwidget.h \
     bindingmanager.h \
     mainwindow.h \
@@ -27,12 +28,9 @@ HEADERS += \
     readranet.h \
     scenewindow.h \
     simplifielcabview.h \
-    ../shared/panelshapegeometry.h \
-    ../shared/componentlibrarysettings.h
+    $$sharedDir/componentlibrarysettings.h
 
 # Default rules for deployment.
 qnx: target.path = /tmp/$${TARGET}/bin
 else: unix:!android: target.path = /opt/$${TARGET}/bin
 !isEmpty(target.path): INSTALLS += target
-
-RESOURCES += qml.qrc
