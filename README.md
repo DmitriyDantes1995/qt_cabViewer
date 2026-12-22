@@ -7,7 +7,7 @@
 Для проверки без стенда откройте собранный Viewer с аргументом `--simulate-su27` и путём к ModelKab.rmp. Пример для PowerShell из корня репозитория Viewer
 
 ```powershell
-.\build\qt611\app\release\qt_cab.exe --simulate-su27 "..\..\Constructor\Constructor\ControlPanelConstructor\debug\import\ModelKab.rmp"
+.\build\qt611\app\release\qt_cab.exe --simulate-su27 "..\Constructor-private\ControlPanelConstructor\debug\import\ModelKab.rmp"
 ```
 
 При таком запуске Viewer открывает сцену из общей библиотеки и читает карту с диска. Профиль стенда и сохранённая сессия остаются без изменений. Подключение к стенду в таком запуске недоступно.
@@ -90,20 +90,22 @@ BaseSceneComponent {
 
 ## Сборка
 
-Для Windows используйте Qt 6.11.0 и MinGW 13.1. Откройте `qt_cab.pro` в Qt Creator. По умолчанию ожидается такая структура
+Для Windows используйте Qt 6.11.0 и MinGW 13.1. Viewer собирает код и ресурсы из исходников Constructor. Если есть только Viewer, выполните в папке **рядом** с `qt_cabViewer`
 
-```text
-ProjectRoot/
-├── qt_cabViewer/qt_cabViewer/
-├── Constructor/Constructor/
-│   ├── shared/
-│   └── ControlPanelConstructor/
-└── WorkSpaceLibGit/WorkspaceLibrary/
-    ├── ComponentLibrary/
-    └── confJson/
+```powershell
+git clone --recurse-submodules https://github.com/DmitriyDantes1995/Constructor-private.git
 ```
 
-Общий `shared/componentlibrary.pri` использует `WORKSPACE_ROOT` из qmake или окружения, затем соседний WorkspaceLibrary, затем подмодуль Constructor. `CONSTRUCTOR_ROOT` задаёт путь к Constructor для Viewer. Явно выбранная в приложении библиотека имеет приоритет при запуске. Для QML-тестов передайте `-import <WORKSPACE_ROOT>/ComponentLibrary` обеим программам. Для запуска вне Qt Creator используйте windeployqt с каталогами QML программы и библиотеки.
+Если Constructor уже есть, обновите обе рабочие копии. В каталоге Constructor выполните `git submodule update --init --recursive`, если нет отдельной WorkspaceLibrary. В Qt Creator откройте `qt_cab.pro` и повторно запустите qmake.
+
+Варианты размещения без дополнительных настроек
+
+- `qt_cabViewer/` и `Constructor-private/` рядом. Имя `Constructor/` также поддерживается. Библиотека может лежать рядом в `WorkspaceLibrary/` или в подмодуле Constructor.
+- Прежняя структура `qt_cabViewer/qt_cabViewer/`, `Constructor/Constructor/` и `WorkSpaceLibGit/WorkspaceLibrary/` в одной рабочей папке.
+
+Для другого расположения укажите дополнительные аргументы qmake в настройках сборки Qt Creator, например `CONSTRUCTOR_ROOT=D:/repo/Constructor-private WORKSPACE_ROOT=D:/libs/WorkspaceLibrary`. Первый путь ведёт в папку с `shared` и `ControlPanelConstructor`, второй — в папку с `ComponentLibrary`. Аргумент qmake имеет приоритет над одноимённой переменной окружения. Автопоиск работает только для незаданных путей.
+
+При запуске приоритет имеет библиотека, выбранная в приложении. Для QML-тестов передайте `-import <WORKSPACE_ROOT>/ComponentLibrary` обеим программам. Для запуска вне Qt Creator используйте windeployqt с каталогами QML программы и библиотеки.
 
 ## Проверка
 

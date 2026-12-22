@@ -19,4 +19,4 @@ HEADERS += ../../bindingmanager.h ../../bindingeditorwidget.h ../../mainwindow.h
 
 win32: LIBS += -ladvapi32
 
-DEFINES += TEST_MODEL_KAB=\\\"$$editorDir/debug/import/ModelKab.rmp\\\"
+DEFINES += TEST_MODEL_KAB=\\\"$$shell_quote($$editorDir/debug/import/ModelKab.rmp)\\\"

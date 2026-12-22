@@ -14,4 +14,4 @@ HEADERS += ../../modeldatabridge.h ../../bindingmanager.h ../../simplifielcabvie
 
 QT += svg
 
-DEFINES += TEST_MODEL_KAB=\\\"$$editorDir/debug/import/ModelKab.rmp\\\"
+DEFINES += TEST_MODEL_KAB=\\\"$$shell_quote($$editorDir/debug/import/ModelKab.rmp)\\\"
