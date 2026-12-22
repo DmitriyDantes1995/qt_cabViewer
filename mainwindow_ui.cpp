@@ -568,7 +568,7 @@ QWidget* MainWindow::filesPage()
     m_cockpitLanguage->setCurrentIndex(
         qMax(0, m_cockpitLanguage->findData(settings.value("cockpitLanguage", "ru"))));
     connect(m_cockpitLanguage, &QComboBox::currentIndexChanged, this, [this] {
-        if (m_simulationRmp.isEmpty())
+        if (!m_isolatedLaunch)
             QSettings("qt_cab", "CabinaViewer").setValue("cockpitLanguage", m_cockpitLanguage->currentData());
     });
     tools->addWidget(m_cockpitLanguage);
@@ -813,7 +813,7 @@ QWidget* MainWindow::networkPage()
     connect(m_ranetModelIndexSpinBox, &QSpinBox::valueChanged, this, &MainWindow::updateStatus);
     connect(m_ranetMemoryNameEdit, &QLineEdit::textChanged, this, &MainWindow::updateStatus);
     connect(m_isolated, &QCheckBox::toggled, this, &MainWindow::updateAccess);
-    auto* note = label(m_simulationRmp.isEmpty()
+    auto* note = label(!m_isolatedLaunch
             ? tr("Подключение к стенду доступно только после отключения тестовой памяти. Запись включается "
                  "отдельно.")
             : tr("Изолированный запуск. Подключение к настоящему стенду заблокировано."), "purpose");

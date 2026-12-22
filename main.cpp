@@ -18,12 +18,24 @@ int main(int argc, char *argv[])
     QCommandLineParser parser;
     parser.addHelpOption();
     parser.addOption({"simulate-su27", "Open Su27.json on a private simulated ModelKab.", "rmp"});
+    parser.addOption({"simulate-scene", "Open a Constructor preview in isolated simulation.", "scene.json"});
+    parser.addOption({"library", "Use this ComponentLibrary for the preview only.", "directory"});
     parser.process(app);
-    const auto model = parser.value("simulate-su27");
-    if (parser.isSet("simulate-su27") && !QFileInfo(model).isFile())
-        parser.showHelp(1);
-    MainWindow window(nullptr, model);
-    if (model.isEmpty()) window.show();
+
+    MainWindow::Simulation simulation;
+    if (parser.isSet("simulate-scene")) {
+        const QFileInfo scene(parser.value("simulate-scene"));
+        const auto library = parser.value("library");
+        if (parser.isSet("simulate-su27") || !scene.isFile() || !ComponentLibrarySettings::isLibrary(library))
+            parser.showHelp(1);
+        simulation = {scene.absoluteFilePath(), QFileInfo(library).absoluteFilePath(), ":/debug/import/ModelKab.rmp"};
+    } else {
+        simulation.map = parser.value("simulate-su27");
+        if (parser.isSet("library") || (parser.isSet("simulate-su27") && !QFileInfo(simulation.map).isFile()))
+            parser.showHelp(1);
+    }
+    MainWindow window(nullptr, simulation);
+    if (simulation.scene.isEmpty() && simulation.map.isEmpty()) window.show();
     else window.showMaximized();
 
     return app.exec();

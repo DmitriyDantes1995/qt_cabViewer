@@ -31,6 +31,7 @@ panelQml.prefix = /
 panelQml.base = $$editorDir
 panelQml.files = $$editorDir/icons/topbar/folder.svg \
                  $$editorDir/icons/topbar/play.svg \
+                 $$editorDir/debug/import/ModelKab.rmp \
                  $$editorDir/BackgroundShapeInstance.qml \
                  $$editorDir/BackgroundShapeRenderer.qml \
                  $$editorDir/BackgroundShapeDocument.js

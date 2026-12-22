@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "scenefile.h"
 #include <QApplication>
 #include "simplifielcabview.h"
 #include "bindingeditorwidget.h"
@@ -93,9 +94,11 @@ void MainWindow::bindViewSettings(SimplifiedCabView* view)
     connect(m_cockpitLanguage, &QComboBox::currentIndexChanged, view, applyLanguage);
 }
 
-MainWindow::MainWindow(QWidget* parent, const QString& simulationRmp)
+MainWindow::MainWindow(QWidget* parent, const Simulation& simulation)
     : QMainWindow(parent)
-    , m_simulationRmp(simulationRmp)
+    , m_isolatedLaunch(!simulation.scene.isEmpty() || !simulation.map.isEmpty())
+    , m_previewScene(simulation.scene)
+    , m_library(nullptr, simulation.library)
 {
     resize(1390, 880);
     m_cabView = new SimplifiedCabView(this);
@@ -164,13 +167,17 @@ MainWindow::MainWindow(QWidget* parent, const QString& simulationRmp)
     auto* timer = new QTimer(this);
     connect(timer, &QTimer::timeout, this, &MainWindow::refreshValues);
     timer->start(160);
-    if (m_simulationRmp.isEmpty()) {
+    if (!m_isolatedLaunch) {
         restoreSession();
         showPage(m_cabView->scenePath().isEmpty() ? Files : Panel);
     } else {
-        const QDir scenes(QDir(m_library.libraryPath()).absoluteFilePath("../confJson"));
-        const bool ok = loadScene(QDir::cleanPath(scenes.absoluteFilePath("Su27.json")));
-        loadMaps({ m_simulationRmp });
+        // Only the original --simulate-su27 shortcut uses the built-in scene name.
+        const auto scene = simulation.scene.isEmpty()
+            ? QDir::cleanPath(QDir(m_library.libraryPath()).absoluteFilePath("../confJson/Su27.json"))
+            : simulation.scene;
+        const bool ok = loadScene(scene);
+        if (ok && !simulation.map.isEmpty())
+            loadMaps({ simulation.map });
         requestMode(Mode::Simulation);
         if (!ok)
             showPage(Files);
@@ -239,7 +246,7 @@ void MainWindow::setupRanet()
             if (error.isEmpty()) {
                 m_loadedRmpPaths = paths;
                 const auto indices = m_bridge->latestSnapshot().modelIndices();
-                if (indices.size() == 1 && !m_simulationRmp.isEmpty())
+                if (indices.size() == 1 && m_isolatedLaunch)
                     m_ranetModelIndexSpinBox->setValue(indices.first());
             }
             updateAccess();
@@ -291,7 +298,7 @@ void MainWindow::requestMode(Mode mode)
 
 void MainWindow::changeConnection()
 {
-    const bool isolated = !m_simulationRmp.isEmpty() || m_isolated->isChecked();
+    const bool isolated = m_isolatedLaunch || m_isolated->isChecked();
     const auto name = m_ranetMemoryNameEdit->text().trimmed();
     const int index = m_ranetModelIndexSpinBox->value();
     m_connectionError.clear();
@@ -387,11 +394,11 @@ void MainWindow::updateStatus()
 {
     const auto mode = m_bridge->operatingMode();
     const bool sim = mode == Mode::Simulation;
-    const bool isolated = !m_simulationRmp.isEmpty() || m_isolated->isChecked();
+    const bool isolated = m_isolatedLaunch || m_isolated->isChecked();
     const auto& snap = m_bridge->latestSnapshot();
     const bool matches = snap.sourceCount() && snap.matchesModel(m_ranetModelIndexSpinBox->value());
     const bool available = !m_connected && !m_connecting;
-    m_isolated->setEnabled(m_simulationRmp.isEmpty() && available);
+    m_isolated->setEnabled(!m_isolatedLaunch && available);
     m_ranetMemoryNameEdit->setEnabled(available && !isolated);
     m_ranetModelIndexSpinBox->setEnabled(available);
     m_mapFile.browse->setEnabled(available && !m_loading);
@@ -464,12 +471,17 @@ void MainWindow::updateStatus()
             : !m_connected ? tr("○  Нет подключения")
                            : (mode == Mode::Write ? tr("●  Запись") : tr("●  Чтение"))
                 + (isolated ? tr("  ·  тест") : tr("  ·  РАНЕТ")));
-    const auto file = QFileInfo(activeBindings()->currentFilePath()).fileName();
-    m_filename->setText(tr("%1   ·   %2%3")
+    const auto bindingPath = activeBindings()->currentFilePath();
+    const auto file = QFileInfo(bindingPath).fileName();
+    const bool temporary = !m_previewScene.isEmpty() && bindingPath == SceneFile::bindingsPath(QFileInfo(m_previewScene));
+    const auto warning = temporary ? tr("Временная копия  ·  Сохранить привязки можно в «Проекте»     ") : QString();
+    m_filename->setText(warning + tr("%1   ·   %2%3")
             .arg(file.isEmpty() ? tr("Привязки") : file)
             .arg(activeBindings()->bindings().size())
             .arg(activeBindings()->hasUnsavedChanges() ? "  *" : ""));
-    setWindowTitle("Cabina Viewer — " + m_title->text() + " · " + m_status->text().toUpper());
+    const bool preview = !m_previewScene.isEmpty() && activeView()->scenePath() == m_previewScene;
+    const auto context = preview ? tr(" · КОПИЯ ИЗ CONSTRUCTOR") : QString();
+    setWindowTitle("Cabina Viewer — " + m_title->text() + context + " · " + m_status->text().toUpper());
     for (auto* window : findChildren<SceneWindow*>(QString(), Qt::FindDirectChildrenOnly))
         window->setWindowTitle(QFileInfo(window->scenePath()).fileName() + " · " + m_status->text());
 }
@@ -877,7 +889,7 @@ void MainWindow::returnPanel(SceneWindow* window)
 }
 void MainWindow::saveSession()
 {
-    if (!m_simulationRmp.isEmpty())
+    if (m_isolatedLaunch)
         return;
     QSettings settings("qt_cab", "CabinaViewer");
 

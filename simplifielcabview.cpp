@@ -617,10 +617,14 @@ bool SimplifiedCabView::eventFilter(QObject* watched, QEvent* event)
                 if (!item || !item->isVisible() || item->opacity() <= 0
                     || !item->contains(item->mapFromScene(point)))
                     continue;
-                if (!hit || item->z() > hit->z()
-                    || (item->z() == hit->z()
-                        && item->width() * item->height() < hit->width() * hit->height()))
+                if (!hit || item->z() > hit->z()) {
                     hit = item;
+                } else if (item->z() == hit->z()) {
+                    // Scene items share a parent. At equal z Qt paints later siblings on top.
+                    const auto siblings = item->parentItem()->childItems();
+                    if (siblings.indexOf(item) > siblings.indexOf(hit))
+                        hit = item;
+                }
             }
             return hit;
         };

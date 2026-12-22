@@ -18,7 +18,12 @@ class QTableWidget;
 class MainWindow : public QMainWindow {
     Q_OBJECT
 public:
-    explicit MainWindow(QWidget* parent = nullptr, const QString& simulationRmp = {});
+    struct Simulation {
+        QString scene;
+        QString library;
+        QString map;
+    };
+    explicit MainWindow(QWidget* parent = nullptr, const Simulation& simulation = {});
     ~MainWindow();
     bool loadScene(const QString& filePath);
 
@@ -31,7 +36,8 @@ private slots:
 private:
     using Mode = ModelDataBridge::OperatingMode;
     enum Page { Files, Panel, Bindings, Inspector, Network };
-    const QString m_simulationRmp;
+    const bool m_isolatedLaunch;
+    const QString m_previewScene;
     QVariantMap m_colors;
     ComponentLibrarySettings m_library;
     ReadRanet* m_readRanet;

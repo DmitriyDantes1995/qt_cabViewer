@@ -39,6 +39,33 @@ bool readRange(SceneChannel& channel, const QVariantMap& meta)
     return true;
 }
 
+// Use the effective calibration after the library profile and scene overrides
+// have been applied. BaseSceneComponent normalizes and sorts calibration points.
+QVariantMap gaugeChannels(QObject* object)
+{
+    if (!object->property("supportsGaugeCalibration").toBool())
+        return {};
+    QVariant profile;
+    QMetaObject::invokeMethod(object, "gaugeComponentProfileData", Q_RETURN_ARG(QVariant, profile));
+    return profile.toMap().value("channels").toMap();
+}
+
+void applyGaugeRange(QVariantMap& meta, const QVariantMap& gauge)
+{
+    if (gauge.isEmpty() || meta.contains("min") || meta.contains("max"))
+        return;
+    if (gauge.value("mappingMode") == "ByPoints") {
+        const auto points = gauge.value("mappingPoints").toList();
+        if (points.size() < 2)
+            return;
+        meta["min"] = points.first().toMap().value("input");
+        meta["max"] = points.last().toMap().value("input");
+    } else {
+        meta["min"] = gauge.value("inputMin");
+        meta["max"] = gauge.value("inputMax");
+    }
+}
+
 bool readDomain(SceneChannel& channel, const QVariantMap& meta)
 {
     const auto type = meta.value("type").toString().toLower();
@@ -62,7 +89,8 @@ bool readDomain(SceneChannel& channel, const QVariantMap& meta)
 SceneChannels::SceneChannels(const QMap<QString, QObject*>& objects)
 {
     for (auto it = objects.cbegin(); it != objects.cend(); ++it) {
-        const auto* obj = it.value();
+        auto* obj = it.value();
+        const auto gauges = gaugeChannels(obj);
         const auto schema = obj->property("propertySchema").toMap();
         const auto pulses = obj->property("componentInfo").toMap().value("pulseSequence").toStringList();
         auto keys = obj->property("customProperties").toMap().keys();
@@ -74,7 +102,7 @@ SceneChannels::SceneChannels(const QMap<QString, QObject*>& objects)
         });
         auto& fields = m_fields[it.key()];
         for (const auto& key : keys) {
-            const auto meta = schema.value(key).toMap();
+            auto meta = schema.value(key).toMap();
             // For legacy components without a schema only manual bindings are available.
             if (!schema.isEmpty() && !meta.value("bindable").toBool())
                 continue;
@@ -84,6 +112,8 @@ SceneChannels::SceneChannels(const QMap<QString, QObject*>& objects)
             field.action = meta.value("action").toString();
 
             SceneChannel ch;
+            if (!gauges.isEmpty() && meta.value("type") == "number")
+                applyGaugeRange(meta, gauges.value(meta.value("gaugeChannel", key).toString()).toMap());
             if (!readDomain(ch, meta))
                 continue;
             ch.id = it.key();

@@ -223,15 +223,120 @@ private slots:
     void componentNavigation();
     void projectGuidesFirstRun();
     void operatorModes();
+    void operatorPicksFrontInstrumentWhenGaugesOverlap();
+    void simulationUsesGaugeCalibrationWhenSchemaHasNoLimits();
+    void constructorPreviewUsesItsOwnSceneAndLibrary();
     void simulationStartsInIsolationAndRestarts();
 };
+
+void BindingsTest::operatorPicksFrontInstrumentWhenGaugesOverlap()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto scene = dir.filePath("overlap.json");
+    QVERIFY(writeFile(scene, R"([
+        {"type":"AirspeedMachIndicator","name":"front","stackingOrder":2,"width":300,"height":300,
+         "componentPath":"elements/Controls/simple/Indicators/AirspeedMachIndicator/AirspeedMachIndicator.qml"},
+        {"type":"AirspeedMachIndicator","name":"back","stackingOrder":1,"width":100,"height":100,"x":100,"y":100,
+         "componentPath":"elements/Controls/simple/Indicators/AirspeedMachIndicator/AirspeedMachIndicator.qml"}
+    ])"));
+    SimplifiedCabView view;
+    view.setOperatorView(true);
+    view.setComponentLibraryPath(QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary"));
+    QVERIFY(view.loadJsonScene(scene));
+    view.show();
+    auto *quick = view.findChild<QQuickWidget*>();
+    auto *front = qobject_cast<QQuickItem *>(view.objectById("front"));
+    auto *back = qobject_cast<QQuickItem *>(view.objectById("back"));
+    QVERIFY(quick && front && back);
+    QObject *selected = nullptr;
+    connect(&view, &SimplifiedCabView::objectSelected, &view, [&](QObject *item) { selected = item; });
+    const auto center = front->mapToScene(front->boundingRect().center()).toPoint();
+    QTest::mouseClick(quick, Qt::LeftButton, {}, center);
+    QCOMPARE(selected, front);
+    back->setZ(front->z() + 1);
+    QTest::mouseClick(quick, Qt::LeftButton, {}, center);
+    QCOMPARE(selected, back);
+}
+
+void BindingsTest::simulationUsesGaugeCalibrationWhenSchemaHasNoLimits()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto scene = dir.filePath("gauges.json");
+    QVERIFY(writeFile(scene, R"([
+        {"type":"AirspeedMachIndicator","name":"speed",
+         "componentPath":"elements/Controls/simple/Indicators/AirspeedMachIndicator/AirspeedMachIndicator.qml"},
+        {"type":"AltimeterIndicator","name":"height","gaugeInstanceOverride":true,
+         "componentPath":"elements/Controls/simple/Indicators/AltimeterIndicator/AltimeterIndicator.qml",
+         "customProperties":{"largeNeedleInputMin":-30,"largeNeedleInputMax":240,
+                             "smallNeedleMappingMode":"ByPoints","smallNeedleMappingPoints":[
+                                 {"input":80,"output":130},{"input":20,"output":40}]}}
+    ])"));
+    SimplifiedCabView view;
+    view.setComponentLibraryPath(QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary"));
+    QVERIFY2(view.loadJsonScene(scene), qPrintable(view.restorationErrors().join("\n")));
+    const auto &channels = view.channels();
+    const auto *speed = channels.find("speed", "value");
+    QVERIFY(speed);
+    QCOMPARE(speed->sample(0).toDouble(), 0.0);
+    QCOMPARE(speed->sample(5000).toDouble(), 360.0);
+    const auto *large = channels.find("height", "largeNeedleValue");
+    const auto *small = channels.find("height", "smallNeedleValue");
+    QVERIFY(large && small);
+    QCOMPARE(large->minimum, -30.0);
+    QCOMPARE(large->maximum, 240.0);
+    QCOMPARE(small->minimum, 20.0);
+    QCOMPARE(small->maximum, 80.0);
+}
+
+void BindingsTest::constructorPreviewUsesItsOwnSceneAndLibrary()
+{
+    IsolatedSettings isolated;
+    QVERIFY(isolated.valid());
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QSettings shared("CabinaTools", "Shared");
+    shared.setValue("componentLibraryPath", "keep-existing-library");
+    QSettings profile("qt_cab", "CabinaViewer");
+    profile.setValue("session/mainScenePath", "keep-existing-scene");
+    const auto scene = dir.filePath("Моя панель.2.json");
+    const auto companion = dir.filePath("Моя панель.2.bindings.json");
+    QVERIFY(writeSceneFixture(dir, QFileInfo(scene).fileName(), 1,
+                              "elements/Controls/Su30/Su30LandingGear/Su30LandingGear.qml"));
+    QVERIFY(writeFile(companion, R"([{"objectId":"lamp","property":"value","source":"tbl_gears"}])"));
+    const QString library = QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary");
+    DismissSceneErrors errors;
+    {
+        MainWindow window(nullptr, {scene, library, ":/debug/import/ModelKab.rmp"});
+        window.show();
+        auto *view = window.findChild<SimplifiedCabView*>();
+        auto *bridge = window.findChild<ModelDataBridge*>();
+        QVERIFY(view && bridge);
+        QVERIFY2(errors.messages.isEmpty(), qPrintable(errors.messages.join("\n")));
+        QCOMPARE(view->scenePath(), scene);
+        QVERIFY(view->objectById("lamp"));
+        QCOMPARE(bridge->bindingsForView(view)->currentFilePath(), companion);
+        QCOMPARE(bridge->bindingsForView(view)->bindings().size(), 1);
+        QCOMPARE(bridge->operatingMode(), ModelDataBridge::OperatingMode::Simulation);
+        QTRY_VERIFY(bridge->latestSnapshot().sourceCount() > 0);
+        QTRY_VERIFY(bridge->simulationMs() > 0);
+        QVERIFY(!bridge->latestSnapshot().hasData());
+        auto *lock = window.findChild<QCheckBox*>("isolated");
+        QVERIFY(lock && lock->isChecked() && !lock->isEnabled());
+        QVERIFY(window.windowTitle().contains("Моя панель.2"));
+        window.close();
+    }
+    QCOMPARE(shared.value("componentLibraryPath").toString(), "keep-existing-library");
+    QCOMPARE(profile.value("session/mainScenePath").toString(), "keep-existing-scene");
+}
 
 void BindingsTest::componentNavigation()
 {
     IsolatedSettings isolated;
     QVERIFY(isolated.valid());
     QSettings("CabinaTools", "Shared").setValue("componentLibraryPath", QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary"));
-    MainWindow window(nullptr, QStringLiteral(TEST_MODEL_KAB));
+    MainWindow window(nullptr, {{}, {}, QStringLiteral(TEST_MODEL_KAB)});
     window.resize(1280, 800);
     window.show();
     const auto button = [&](const char* name) { return window.findChild<QPushButton*>(name); };
@@ -370,7 +475,7 @@ void BindingsTest::operatorModes()
     QVERIFY(isolated.valid());
     QSettings("CabinaTools", "Shared")
         .setValue("componentLibraryPath", QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary"));
-    MainWindow window(nullptr, QStringLiteral(TEST_MODEL_KAB));
+    MainWindow window(nullptr, {{}, {}, QStringLiteral(TEST_MODEL_KAB)});
     window.show();
     for (auto name : { "modeRead", "modeWrite", "modeSimulation", "pauseSimulation", "stepSimulation" })
         QVERIFY2(window.findChild<QPushButton*>(name), name);
@@ -387,7 +492,7 @@ void BindingsTest::simulationStartsInIsolationAndRestarts()
     settings.setValue("ranet/modelIndex", 15);
     settings.setValue("session/mainScenePath", "another.json");
     settings.sync();
-    MainWindow window(nullptr, QStringLiteral(TEST_MODEL_KAB));
+    MainWindow window(nullptr, {{}, {}, QStringLiteral(TEST_MODEL_KAB)});
     window.show();
     auto* view = window.findChild<SimplifiedCabView*>();
     auto* bridge = window.findChild<ModelDataBridge*>();
