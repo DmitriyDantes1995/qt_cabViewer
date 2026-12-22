@@ -194,6 +194,7 @@ void ReadRanet::connectToRanet(
 
     if (!m_readTimer) {
         m_readTimer = new QTimer(this);
+        m_readTimer->setTimerType(Qt::PreciseTimer);
         m_readTimer->setInterval(50);
 
         connect(
@@ -536,9 +537,14 @@ void ReadRanet::publishSnapshot()
     if (snapshot.m_simulated && m_automatic)
         snapshot.m_automaticTimeMs = m_frameTimeMs;
     if (m_connected && (m_link == Link::Ready || m_link == Link::Paused || m_link == Link::ReadOnly
-                        || m_link == Link::Playing || m_link == Link::WriteStalled))
-        snapshot.m_bytes = QByteArray(reinterpret_cast<const char*>(m_modelBuffer),
-                                     m_mappedSize);
+                        || m_link == Link::Playing || m_link == Link::WriteStalled)) {
+        // Copy only the addressable prefix. The validated OS mapping remains
+        // the hard limit, even for an incomplete RMP or appended private cells.
+        qsizetype extent = sizeof(TModelHeader);
+        for (int end : std::as_const(m_rmpModelSizes))
+            extent = qMax(extent, qsizetype(end));
+        snapshot.m_bytes = QByteArray(reinterpret_cast<const char*>(m_modelBuffer), qMin(extent, m_mappedSize));
+    }
     emit newData(snapshot);
 }
 
@@ -585,12 +591,13 @@ QVariant ReadRanet::Snapshot::readValue(const QString& sourceName) const
 {
     if (!hasData())
         return QVariant();
-    if (!m_sources.contains(sourceName)) {
+    const auto it = m_sources.constFind(sourceName);
+    if (it == m_sources.cend()) {
         qDebug() << "Unknown Ranet source:" << sourceName;
         return QVariant();
     }
 
-    SourceInfo info = m_sources.value(sourceName);
+    const auto& info = it.value();
     const qsizetype memorySize = m_bytes.size();
     if (info.type == "bit" && (info.bitOffset < 0 || info.bitOffset > 7
                               || info.bitLength < 1 || info.bitLength > 32)) {

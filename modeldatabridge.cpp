@@ -77,6 +77,9 @@ void ModelDataBridge::setOperatingMode(OperatingMode mode)
 
 void ModelDataBridge::onNewData(const ReadRanet::Snapshot& snapshot)
 {
+    if (!m_snapshot.testChannels().isSharedWith(snapshot.testChannels()))
+        for (auto& entry : m_cabViews)
+            entry.modelBindings.clear();
     if (m_operatingMode == OperatingMode::Simulation) {
         m_snapshot = snapshot;
         return;
@@ -239,12 +242,15 @@ void ModelDataBridge::deliverSnapshot(SimplifiedCabView* onlyView)
     for (auto& entry : m_cabViews) {
         if (!entry.view || !entry.bindings || (onlyView && entry.view != onlyView))
             continue;
+        const bool supplement = elapsed >= 0 && !entry.view->signalsOnly() && !m_snapshot.modelPid();
         QSet<QPair<QString, QString>> assigned;
-        const auto bindings = entry.bindings->frameBindings(*entry.view, m_snapshot);
+        if (m_snapshot.modelPid() && entry.modelBindings.isEmpty())
+            entry.modelBindings = entry.bindings->frameBindings(*entry.view, m_snapshot);
+        const auto bindings = m_snapshot.modelPid() ? entry.modelBindings : entry.bindings->bindings();
         for (const auto& binding : bindings) {
             if (!entry.view->channels().field(binding.objectId, binding.propertyName))
                 continue;
-            if (elapsed >= 0)
+            if (supplement)
                 assigned.insert({ binding.objectId, binding.propertyName });
             if (m_operatingMode == OperatingMode::Write && binding.canWrite(m_snapshot.simulated()))
                 continue;
@@ -260,7 +266,7 @@ void ModelDataBridge::deliverSnapshot(SimplifiedCabView* onlyView)
             continue;
         // Supplement unmapped channels in the isolated demonstration only.
         entry.view->setAutomaticPlayback(true);
-        if (entry.view->signalsOnly() || m_snapshot.modelPid()) {
+        if (!supplement) {
             clearPreview(entry);
             continue;
         }
@@ -383,12 +389,15 @@ void ModelDataBridge::addCabView(SimplifiedCabView* cabView,
     entry.name = name;
     entry.bindings = bindings;
     entry.bindingConnection = connect(bindings, &BindingManager::stateChanged, this, [this, cabView] {
-        if (m_operatingMode != OperatingMode::Simulation) {
-            for (auto& record : m_cabViews)
-                if (record.view == cabView)
+        for (auto& record : m_cabViews) {
+            if (record.view == cabView) {
+                record.modelBindings.clear();
+                if (m_operatingMode != OperatingMode::Simulation)
                     record.delivered.clear();
-            deliverSnapshot(cabView);
+            }
         }
+        if (m_operatingMode != OperatingMode::Simulation)
+            deliverSnapshot(cabView);
         emit bindingsChanged(cabView);
     });
     entry.scenePath = cabView->scenePath();
@@ -398,6 +407,7 @@ void ModelDataBridge::addCabView(SimplifiedCabView* cabView,
         for (auto& entry : m_cabViews)
             if (entry.view == cabView) {
                 entry.scenePath = path;
+                entry.modelBindings.clear();
                 entry.delivered.clear();
             }
         // sceneChanged is emitted only on commit/clear, never on a failed load.

@@ -71,6 +71,8 @@ private:
         QPointer<SimplifiedCabView> view;
         QPointer<BindingManager> bindings;
         QMetaObject::Connection bindingConnection;
+        // Merged scene bindings and private SIM channels, valid only for this view.
+        QList<PropertyBinding> modelBindings;
         bool previewActive = false;
         // The destination identifies one property; changing its source replaces
         // the acknowledgement instead of keeping stale values for old sources.

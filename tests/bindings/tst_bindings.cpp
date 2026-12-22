@@ -234,6 +234,7 @@ private slots:
     void selfCheckHandlesMissingSignals();
     void selfCheckRejectsWrongFeedback();
     void separateModelCoversUnmappedChannels();
+    void sustainedPanelExchange();
     void operatorMustRearmAfterLostHeartbeat();
     void operatorPicksFrontInstrumentWhenGaugesOverlap();
     void simulationUsesGaugeCalibrationWhenSchemaHasNoLimits();
@@ -735,6 +736,29 @@ void BindingsTest::separateModelCoversUnmappedChannels()
     QVERIFY(!view->signalsOnly());
     QCOMPARE(frame.sourcesForUi().size(), count);
     QCOMPARE(doc->bindings().size(), 82);
+    // Keep the partner running while a saved binding temporarily replaces a
+    // test channel. A separate document leaves the user's scene untouched.
+    {
+        SimplifiedCabView other;
+        other.setComponentLibraryPath(QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary"));
+        BindingManager links;
+        QVERIFY(other.loadJsonScene(scene, &links));
+        ModelDataBridge receiver(nullptr, &other, &links);
+        const auto snapshot = frame;
+        const auto key = QStringLiteral("top1");
+        const auto display = QStringLiteral("Su30Mfd_1");
+        const bool simulated = snapshot.readValue("SIM/Su30Mfd_1/top1").toBool();
+        receiver.onNewData(snapshot);
+        auto* mfd = other.objectById(display);
+        QVERIFY(mfd);
+        QCOMPARE(mfd->property("top1").toBool(), simulated);
+        const auto alternate = snapshot.readValue("tbl_gears").toBool() == simulated
+            ? QList<int>{1,0} : QList<int>{0,1};
+        QVERIFY(links.addOrUpdateBinding({"tbl_gears", display, key, true, 1, alternate}));
+        QCOMPARE(mfd->property("top1").toBool(), !simulated);
+        QVERIFY(links.removeBinding(display, key));
+        QCOMPARE(mfd->property("top1").toBool(), simulated);
+    }
     QSignalSpy writes(view, &SimplifiedCabView::userPropertyChanged);
     const auto point = [view](const QString& id, const QString& key) {
         auto* item = qobject_cast<QQuickItem*>(view->objectById(id));
@@ -882,6 +906,92 @@ void BindingsTest::separateModelCoversUnmappedChannels()
     QTRY_VERIFY(frame.simulated());
     QCOMPARE(frame.sourceCount(), count);
     QVERIFY(!frame.hasSource("SIM/Su30Mfd_1/top1"));
+}
+
+void BindingsTest::sustainedPanelExchange()
+{
+    IsolatedSettings isolated;
+    QVERIFY(isolated.valid());
+    const auto scene = QStringLiteral(TEST_WORKSPACE_ROOT "/confJson/Su27.json");
+    const auto path = QStringLiteral(TEST_WORKSPACE_ROOT "/confJson/Su27.bindings.json");
+    const auto original = readFile(path);
+    MainWindow window(nullptr, {scene, QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary"),
+                                ":/debug/import/ModelKab.rmp"});
+    window.setAttribute(Qt::WA_ShowWithoutActivating);
+    window.resize(1360, 850);
+    window.show();
+    const auto button = [&](const char* id) { return window.findChild<QPushButton*>(id); };
+    auto* bridge = window.findChild<ModelDataBridge*>();
+    auto* view = window.findChild<SimplifiedCabView*>();
+    auto* quick = view->findChild<QQuickWidget*>();
+    auto* peer = window.findChild<QCheckBox*>("separateModel");
+    auto* inspector = window.findChild<PanelInspectorModel*>();
+    auto* log = bridge->commandLog();
+    using Mode = ModelDataBridge::OperatingMode;
+    const auto& frame = bridge->latestSnapshot();
+    QTRY_VERIFY(frame.hasSource("tbl_gears"));
+    const auto sources = frame.sourceCount();
+    const auto duration = qint64(qEnvironmentVariableIntValue("CABINA_SOAK_SECONDS")) * 1000;
+    const auto gear = QStringLiteral("Su30LandingGear_1");
+    auto* lever = qobject_cast<QQuickItem*>(view->objectById(gear));
+    QVERIFY(lever && quick && peer && inspector);
+    int rounds = 0, commands = 0, starts = 0;
+    QElapsedTimer elapsed;
+    elapsed.start();
+    do {
+        button("modeRead")->click();
+        peer->setChecked(true);
+        button("ranetConnection")->click();
+        QTRY_VERIFY_WITH_TIMEOUT(frame.modelPid() > 0 && frame.automaticTimeMs() >= 0, 6500);
+        const auto pid = frame.modelPid();
+        ++starts;
+        const int cycles = duration > 0 ? 5 : 1;
+        for (int cycle = 0; cycle < cycles; ++cycle) {
+            QCOMPARE(frame.modelPid(), pid);
+            QCOMPARE(frame.sourceCount(), sources + 65);
+            const auto before = frame.automaticTimeMs();
+            const auto initial = frame.readValue("Alpha");
+            QTRY_VERIFY_WITH_TIMEOUT(frame.automaticTimeMs() >= before + 500 && initial != frame.readValue("Alpha"), 3000);
+            QCOMPARE(bridge->operatingMode(), Mode::Read);
+            button("modeWrite")->click();
+            QTRY_COMPARE(bridge->operatingMode(), Mode::Write);
+            const auto point = lever->mapToScene(lever->boundingRect().center()).toPoint();
+            for (int i = 0; i < 8; ++i) {
+                const bool down = !(i % 2);
+                QTest::mouseClick(quick, Qt::LeftButton, {}, point);
+                QTRY_COMPARE_WITH_TIMEOUT(frame.readValue("tbl_gears").toBool(), down, 2000);
+                QTRY_COMPARE_WITH_TIMEOUT(view->objectById("WingConfigurationFace_2")->property("leftGearOn").toBool(), down, 2000);
+                ++commands;
+                QCOMPARE(log->rowCount(), qMin(commands, CommandLogModel::Capacity));
+                QCOMPARE(log->index(0, CommandLogModel::Status).data().toString(), "Записано");
+            }
+            button("interruptTestFrames")->click();
+            QTRY_COMPARE(frame.link(), ReadRanet::Link::Interrupted);
+            QCOMPARE(bridge->operatingMode(), Mode::Read);
+            QVERIFY(!button("modeWrite")->isEnabled());
+            button("interruptTestFrames")->click();
+            QTRY_VERIFY(frame.writable() && frame.automaticTimeMs() >= 0);
+            QCOMPARE(bridge->operatingMode(), Mode::Read);
+            button("navInspector")->click();
+            QTRY_COMPARE(inspector->testCount(), 65);
+            button("inspectAudit")->click();
+            QCOMPARE(inspector->count(PanelInspectorModel::Unlinked), 65);
+            QCOMPARE(inspector->count(PanelInspectorModel::Writable), 7);
+            button("inspectAudit")->click();
+            QCOMPARE(inspector->count(PanelInspectorModel::Writable), 81);
+            QCOMPARE(inspector->rowCount(), 147);
+            QCOMPARE(inspector->count(PanelInspectorModel::Errors), 0);
+            button("navPanel")->click();
+            ++rounds;
+        }
+        button("modeSimulation")->click();
+        QTRY_VERIFY(!frame.hasData() && !frame.modelPid() && frame.sourceCount() == sources);
+        QTRY_VERIFY(bridge->simulationMs() >= 200);
+        QCOMPARE(bridge->operatingMode(), Mode::Simulation);
+        qInfo() << "Panel soak ms" << elapsed.elapsed() << "starts" << starts
+                << "interruptions" << rounds << "commands" << commands;
+    } while (starts < 2 || elapsed.elapsed() < duration);
+    QCOMPARE(readFile(path), original);
 }
 
 void BindingsTest::operatorMustRearmAfterLostHeartbeat()
@@ -2574,7 +2684,10 @@ void BindingsTest::constantSignalReplaysToNewRecipients()
     for (int i = 0; i < 3; ++i) bridge.onNewData(source.snapshot);
     QCOMPARE(lamp->property("deliveries").toInt(), 1);
     QCOMPARE(second->property("deliveries").toInt(), 1);
+    QSignalSpy updates(lamp, SIGNAL(customPropertiesChanged()));
     bridge.onNewData(source.setValue(11));
+    QCOMPARE(updates.size(), 1); // The QML setter owns its property bag.
+    QCOMPARE(lamp->property("customProperties").toMap().value("value").toInt(), 11);
     QCOMPARE(lamp->property("value").toInt(), 11);
     QCOMPARE(second->property("value").toInt(), 11);
     QCOMPARE(lamp->property("deliveries").toInt(), 2);

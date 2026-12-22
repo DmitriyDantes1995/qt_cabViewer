@@ -3,6 +3,7 @@
 #include "bindingmanager.h"
 #include "scenefile.h"
 #include <QImageReader>
+#include <QMetaMethod>
 #include <QHelpEvent>
 #include <QToolTip>
 #include <QSignalBlocker>
@@ -896,16 +897,20 @@ bool SimplifiedCabView::setObjectCustomProperty(const QString& objectId,
     if (!obj->setProperty(propertyName.toUtf8().constData(), value))
         return false;
 
-    QVariantMap customProps = obj->property("customProperties").toMap();
-    customProps[propertyName] = value;
-    obj->setProperty("customProperties", customProps);
+    // The component setter owns customProperties. Replacing its entire map
+    // first also re-runs settings restoration on every needle movement.
+    const auto* meta = obj->metaObject();
+    const int setter = meta->indexOfMethod("setCustomProperty(QVariant,QVariant)");
+    if (setter >= 0)
+        return meta->method(setter).invoke(obj, Qt::DirectConnection,
+            Q_ARG(QVariant, QVariant(propertyName)), Q_ARG(QVariant, value));
 
-    QMetaObject::invokeMethod(
-        obj,
-        "setCustomProperty",
-        Q_ARG(QVariant, QVariant(propertyName)),
-        Q_ARG(QVariant, value)
-        );
+    // Plain scene items may expose a property map without the library setter.
+    if (meta->indexOfProperty("customProperties") >= 0) {
+        auto properties = obj->property("customProperties").toMap();
+        properties[propertyName] = value;
+        obj->setProperty("customProperties", properties);
+    }
 
     return true;
 }
