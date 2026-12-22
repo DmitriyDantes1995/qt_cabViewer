@@ -1370,6 +1370,9 @@ void BindingsTest::portableLibraryOverridesSharedSettings()
         QVERIFY(QDir().mkpath(path+"/elements"));
     }
     QSettings("CabinaTools","Shared").setValue("componentLibraryPath",shared);
+    QSettings installed("qt_cab", "CabinaViewer");
+    installed.setValue("ranet/modelIndex", 15);
+    installed.sync();
     const QString ini=QCoreApplication::applicationDirPath()+"/portable.ini";
     QVERIFY2(!QFile::exists(ini),"Run this test from a separate build directory");
     const auto cleanup=qScopeGuard([&]{QFile::remove(ini);});
@@ -1382,6 +1385,14 @@ void BindingsTest::portableLibraryOverridesSharedSettings()
     auto *view=main.findChild<SimplifiedCabView *>();
     QVERIFY(view);
     QCOMPARE(view->componentLibraryPath(),portable);
+    auto* index = main.findChild<QSpinBox*>("modelIndex");
+    QVERIFY(index);
+    QCOMPARE(index->value(), 8);
+    index->setValue(12);
+    main.close();
+    QCOMPARE(installed.value("ranet/modelIndex").toInt(), 15);
+    MainWindow reopened;
+    QCOMPARE(reopened.findChild<QSpinBox*>("modelIndex")->value(), 12);
     QCOMPARE(QSettings("CabinaTools","Shared").value("componentLibraryPath").toString(),shared);
 }
 

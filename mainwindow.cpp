@@ -6,7 +6,7 @@
 #include "bindingeditorwidget.h"
 #include <QFileDialog>
 #include <QDebug>
-#include <QSettings>
+#include "viewersettings.h"
 #include <QFileInfo>
 #include <QTimer>
 #include <QCloseEvent>
@@ -754,7 +754,7 @@ void MainWindow::refreshValues()
 
 void MainWindow::loadBindingsManually()
 {
-    QSettings settings("qt_cab", "CabinaViewer");
+    auto settings = viewerSettings();
     QString lastDir = settings.value("lastBindingsDir", "").toString();
 
     QString fileName = QFileDialog::getOpenFileName(
@@ -772,7 +772,7 @@ void MainWindow::loadBindingsManually()
 }
 void MainWindow::exportBindingsAs()
 {
-    QSettings settings("qt_cab", "CabinaViewer");
+    auto settings = viewerSettings();
     QString lastDir = settings.value("lastBindingsDir", "").toString();
 
     QString fileName = QFileDialog::getSaveFileName(
@@ -823,7 +823,7 @@ SceneWindow* MainWindow::createPanelWindow(const QString& scenePath, bool transf
 
     QString safeKey = QString::fromUtf8(scenePath.toUtf8().toBase64());
 
-    QSettings settings("qt_cab", "CabinaViewer");
+    auto settings = viewerSettings();
     QByteArray geometry = settings.value("panelWindows/" + safeKey + "/geometry").toByteArray();
 
     if (!geometry.isEmpty()) {
@@ -877,7 +877,7 @@ void MainWindow::openCurrentSceneAsPanelWindow()
 
 void MainWindow::onLoadJson()
 {
-    QSettings settings("qt_cab", "CabinaViewer");
+    auto settings = viewerSettings();
 
     QString lastDir = settings.value("lastSceneDir", "").toString();
 
@@ -928,7 +928,7 @@ void MainWindow::saveSession()
 {
     if (m_isolatedLaunch)
         return;
-    QSettings settings("qt_cab", "CabinaViewer");
+    auto settings = viewerSettings();
 
     settings.setValue("session/rmpPaths", m_loadedRmpPaths);
     settings.setValue("session/mainScenePath", m_cabView->scenePath());
@@ -960,7 +960,7 @@ void MainWindow::restoreSession()
 {
     restoreRanetConnectionSettings();
 
-    QSettings settings("qt_cab", "CabinaViewer");
+    auto settings = viewerSettings();
 
     const auto paths = settings.value("session/rmpPaths").toStringList();
     QString mainScenePath = settings.value("session/mainScenePath").toString();
@@ -982,7 +982,7 @@ void MainWindow::restoreSession()
 
 void MainWindow::restoreRanetConnectionSettings()
 {
-    QSettings settings("qt_cab", "CabinaViewer");
+    auto settings = viewerSettings();
 
     QString memoryName = settings.value(kRanetMemoryNameKey, kDefaultRanetMemoryName).toString().trimmed();
     if (memoryName.isEmpty())

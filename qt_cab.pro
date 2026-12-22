@@ -25,7 +25,7 @@ HEADERS += \
     $$sharedDir/componentlibraryimports.h \
     bindingeditorwidget.h \
     bindingmanager.h \
-    mainwindow.h \
+    viewersettings.h mainwindow.h \
     modeldatabridge.h \
     commandlogmodel.h \
     panelinspectormodel.h \

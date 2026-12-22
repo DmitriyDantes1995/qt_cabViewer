@@ -19,20 +19,28 @@ int main(int argc, char *argv[])
     parser.addHelpOption();
     parser.addOption({"simulate-su27", "Open Su27.json on a private simulated ModelKab.", "rmp"});
     parser.addOption({"simulate-scene", "Open a Constructor preview in isolated simulation.", "scene.json"});
-    parser.addOption({"library", "Use this ComponentLibrary for the preview only.", "directory"});
+    parser.addOption({"library", "Use this ComponentLibrary for this simulation only.", "directory"});
     parser.process(app);
 
     MainWindow::Simulation simulation;
+    if (parser.isSet("library")) {
+        const auto library = parser.value("library");
+        if ((!parser.isSet("simulate-scene") && !parser.isSet("simulate-su27"))
+            || !ComponentLibrarySettings::isLibrary(library))
+            parser.showHelp(1);
+        simulation.library = QFileInfo(library).absoluteFilePath();
+    }
     if (parser.isSet("simulate-scene")) {
         const QFileInfo scene(parser.value("simulate-scene"));
-        const auto library = parser.value("library");
-        if (parser.isSet("simulate-su27") || !scene.isFile() || !ComponentLibrarySettings::isLibrary(library))
+        if (parser.isSet("simulate-su27") || !scene.isFile() || simulation.library.isEmpty())
             parser.showHelp(1);
-        simulation = {scene.absoluteFilePath(), QFileInfo(library).absoluteFilePath(), ":/debug/import/ModelKab.rmp"};
-    } else {
-        simulation.map = parser.value("simulate-su27");
-        if (parser.isSet("library") || (parser.isSet("simulate-su27") && !QFileInfo(simulation.map).isFile()))
+        simulation.scene = scene.absoluteFilePath();
+        simulation.map = ":/debug/import/ModelKab.rmp";
+    } else if (parser.isSet("simulate-su27")) {
+        const QFileInfo map(parser.value("simulate-su27"));
+        if (!map.isFile())
             parser.showHelp(1);
+        simulation.map = map.absoluteFilePath();
     }
     MainWindow window(nullptr, simulation);
     if (simulation.scene.isEmpty() && simulation.map.isEmpty()) window.show();

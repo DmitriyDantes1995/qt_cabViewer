@@ -10,7 +10,7 @@
 #include <QPushButton>
 #include <QFileDialog>
 #include <QDebug>
-#include <QSettings>
+#include "viewersettings.h"
 #include <QFileInfo>
 #include <QDir>
 #include <QLineEdit>
@@ -570,12 +570,12 @@ QWidget* MainWindow::filesPage()
     m_cockpitLanguage->setAccessibleName(tr("Язык приборов"));
     m_cockpitLanguage->addItem("Русский", "ru");
     m_cockpitLanguage->addItem("English", "en");
-    QSettings settings("qt_cab", "CabinaViewer");
+    auto settings = viewerSettings();
     m_cockpitLanguage->setCurrentIndex(
         qMax(0, m_cockpitLanguage->findData(settings.value("cockpitLanguage", "ru"))));
     connect(m_cockpitLanguage, &QComboBox::currentIndexChanged, this, [this] {
         if (!m_isolatedLaunch)
-            QSettings("qt_cab", "CabinaViewer").setValue("cockpitLanguage", m_cockpitLanguage->currentData());
+            viewerSettings().setValue("cockpitLanguage", m_cockpitLanguage->currentData());
     });
     tools->addWidget(m_cockpitLanguage);
     tools->addStretch();

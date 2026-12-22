@@ -4,7 +4,7 @@
 #include "panelinspectorwidget.h"
 #include <QMessageBox>
 
-#include <QSettings>
+#include "viewersettings.h"
 #include <QCloseEvent>
 #include <QToolBar>
 #include <QAction>
@@ -55,7 +55,7 @@ QString SceneWindow::viewName() const
 }
 void SceneWindow::closeEvent(QCloseEvent* event)
 {
-    QSettings settings("qt_cab", "CabinaViewer");
+    auto settings = viewerSettings();
 
     QString key = scenePath().isEmpty() ? m_viewName : scenePath();
     QString safeKey = QString::fromUtf8(key.toUtf8().toBase64());
