@@ -10,11 +10,11 @@ HEADERS += ../../panelinspectormodel.h ../../commandlogmodel.h
 SOURCES += tst_bindings.cpp \
     ../../bindingmanager.cpp ../../bindingeditorwidget.cpp ../../mainwindow.cpp ../../mainwindow_ui.cpp \
     ../../readranet.cpp ../../common/ModelCommonHeader.cpp ../../modeldatabridge.cpp \
-    ../../simplifielcabview.cpp ../../scenewindow.cpp ../../panelinspectorwidget.cpp \
+    ../../simplifielcabview.cpp ../../scenewindow.cpp ../../panelinspectorwidget.cpp ../../panelcheck.cpp ../../selfcheckwidget.cpp \
     $$sharedDir/componentlibrarysettings.cpp
 HEADERS += ../../bindingmanager.h ../../bindingeditorwidget.h ../../mainwindow.h \
     ../../readranet.h ../../modeldatabridge.h ../../simplifielcabview.h \
-    ../../scenewindow.h ../../panelinspectorwidget.h \
+    ../../scenewindow.h ../../panelinspectorwidget.h ../../panelcheck.h ../../selfcheckwidget.h \
     $$sharedDir/componentlibrarysettings.h
 
 win32: LIBS += -ladvapi32

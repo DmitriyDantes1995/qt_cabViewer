@@ -17,6 +17,7 @@
 #include <QSignalBlocker>
 #include <QMessageBox>
 #include "panelinspectorwidget.h"
+#include "selfcheckwidget.h"
 #include <QTableWidget>
 #include <QCheckBox>
 #include <QLabel>
@@ -150,19 +151,21 @@ MainWindow::MainWindow(QWidget* parent, const Simulation& simulation)
         activeView()->focusObject(m_id);
     });
     connect(m_bindingEditor, &BindingEditorWidget::inspectRequested, this, [this] { showPage(Inspector); });
-    connect(m_inspector, &PanelInspectorWidget::panelRequested, this,
-        [this](const QString& id, const QString& key) {
-            m_search->clear();
-            m_toggle->setChecked(true);
-            selectComponent(id, key);
-            showPage(Panel);
-            activeView()->focusObject(id);
-        });
-    connect(m_inspector, &PanelInspectorWidget::editRequested, this,
-        [this](const QString& id, const QString& key) {
-            selectComponent(id, key);
-            openBindingEditor();
-        });
+    const auto showInstrument = [this](const QString& id, const QString& key) {
+        m_search->clear();
+        m_toggle->setChecked(true);
+        selectComponent(id, key);
+        showPage(Panel);
+        activeView()->focusObject(id);
+    };
+    const auto editProperty = [this](const QString& id, const QString& key) {
+        selectComponent(id, key);
+        openBindingEditor();
+    };
+    connect(m_inspector, &PanelInspectorWidget::panelRequested, this, showInstrument);
+    connect(m_inspector, &PanelInspectorWidget::editRequested, this, editProperty);
+    connect(m_selfCheck, &SelfCheckWidget::panelRequested, this, showInstrument);
+    connect(m_selfCheck, &SelfCheckWidget::editRequested, this, editProperty);
     // The operator list has its own refresh budget, independent of the model frame rate.
     auto* timer = new QTimer(this);
     connect(timer, &QTimer::timeout, this, &MainWindow::refreshValues);
@@ -334,6 +337,8 @@ void MainWindow::showPage(Page page)
         updatePreview();
     if (page == Inspector)
         m_inspector->setView(activeView());
+    if (page != SelfCheck)
+        m_selfCheck->stop();
     m_pages->setCurrentIndex(page);
     for (int i = 0; i < m_nav.size(); ++i)
         m_nav[i]->setChecked(i == page);
@@ -439,6 +444,8 @@ void MainWindow::updateStatus()
     for (int page = 0; page < m_nav.size(); ++page)
         m_nav[page]->setEnabled(canNavigate && (loaded || page == Files || page == Network));
     m_nav[Network]->setText(m_connecting ? tr("Подключение…") : tr("РАНЕТ"));
+    if (m_pages->currentIndex() == SelfCheck)
+        m_selfCheck->setContext(activeView(), m_ranetModelIndexSpinBox->value(), available && !m_loading);
     const bool project = m_pages->currentIndex() == Files;
     m_modeRail->setVisible(loaded && (m_pages->currentIndex() == Panel || m_pages->currentIndex() == Network));
     m_footer->setVisible(!project);
@@ -916,6 +923,7 @@ void MainWindow::saveSession()
 
 void MainWindow::closeEvent(QCloseEvent* event)
 {
+    m_selfCheck->stop();
     saveSession();
     QMainWindow::closeEvent(event);
 }

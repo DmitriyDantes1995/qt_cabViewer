@@ -17,7 +17,7 @@ SOURCES += \
     modeldatabridge.cpp \
     commandlogmodel.cpp \
     panelinspectormodel.cpp \
-    panelinspectorwidget.cpp \
+    panelinspectorwidget.cpp panelcheck.cpp selfcheckwidget.cpp \
     readranet.cpp \
     scenewindow.cpp \
     simplifielcabview.cpp \
@@ -31,7 +31,7 @@ HEADERS += \
     modeldatabridge.h \
     commandlogmodel.h \
     panelinspectormodel.h \
-    panelinspectorwidget.h \
+    panelinspectorwidget.h panelcheck.h selfcheckwidget.h \
     ranetintegerreader.h \
     readranet.h \
     scenewindow.h \

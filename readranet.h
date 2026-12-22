@@ -56,14 +56,15 @@ public:
         bool sharesCatalog(const Snapshot& other) const { return m_sources.isSharedWith(other.m_sources); }
         bool writable() const { return m_writable; }
         bool matchesModel(int index) const;
-        QList<int> modelIndices() const { return m_indices; }
+        QList<int> modelIndices() const { return m_indices.values(); }
         QStringList loadedRmpFileNames() const;
 
     private:
         friend class ReadRanet;
         bool m_simulated = false;
         bool m_writable = false;
-        QList<int> m_indices;
+        QMap<QString, int> m_indices, m_sizes;
+        QMap<QString, bool> m_layouts;
         qint64 m_automaticTimeMs = -1;
         QByteArray m_bytes;
         QMap<QString, SourceInfo> m_sources;
@@ -71,6 +72,7 @@ public:
     };
 
     explicit ReadRanet(QObject* parent = nullptr);
+    explicit ReadRanet(const Snapshot& catalog);
     ~ReadRanet() override;
 
     // Worker-thread API. GUI consumers use Snapshot exclusively.

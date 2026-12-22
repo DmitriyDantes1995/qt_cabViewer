@@ -72,6 +72,16 @@ ReadRanet::ReadRanet(QObject* parent)
     qRegisterMetaType<ReadRanet::Snapshot>();
 }
 
+ReadRanet::ReadRanet(const Snapshot& catalog) : ReadRanet()
+{
+    // Only the implicitly shared RMP catalog. No frame, connection or write queue is inherited.
+    m_sources = catalog.m_sources;
+    m_ambiguous = catalog.m_ambiguous;
+    m_rmpIndices = catalog.m_indices;
+    m_rmpModelSizes = catalog.m_sizes;
+    m_rmpLayoutsComplete = catalog.m_layouts;
+}
+
 bool ReadRanet::inWorkerThread() const
 {
     if (QThread::currentThread() == thread())
@@ -416,7 +426,9 @@ void ReadRanet::publishSnapshot()
     Snapshot snapshot;
     snapshot.m_sources = m_sources;
     snapshot.m_ambiguous = m_ambiguous;
-    snapshot.m_indices = m_rmpIndices.values();
+    snapshot.m_indices = m_rmpIndices;
+    snapshot.m_sizes = m_rmpModelSizes;
+    snapshot.m_layouts = m_rmpLayoutsComplete;
     if (m_connected && m_modelBuffer) {
         const auto& h = m_modelBuffer->ModelHeader;
         snapshot.m_writable = !(h.StopModel || h.ReadOnly || h.Playing || h.Pause);

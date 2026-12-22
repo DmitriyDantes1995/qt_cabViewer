@@ -228,6 +228,9 @@ private slots:
     void componentNavigation();
     void projectGuidesFirstRun();
     void operatorModes();
+    void selfCheckExercisesFullPanel();
+    void selfCheckHandlesMissingSignals();
+    void selfCheckRejectsWrongFeedback();
     void operatorPicksFrontInstrumentWhenGaugesOverlap();
     void simulationUsesGaugeCalibrationWhenSchemaHasNoLimits();
     void constructorPreviewUsesItsOwnSceneAndLibrary();
@@ -472,6 +475,216 @@ void BindingsTest::projectGuidesFirstRun()
     filters->button(4)->click();
     QVERIFY(!action("inspectPanel")->isEnabled());
     QVERIFY(window.findChild<QLabel*>("emptyInspector")->isVisible());
+}
+
+void BindingsTest::selfCheckExercisesFullPanel()
+{
+    IsolatedSettings isolated;
+    QVERIFY(isolated.valid());
+    const QString scene = QStringLiteral(TEST_WORKSPACE_ROOT "/confJson/Su27.json");
+    const auto json = readFile(scene);
+    const QString path = QStringLiteral(TEST_WORKSPACE_ROOT "/confJson/Su27.bindings.json");
+    const auto originalBindings = readFile(path);
+    MainWindow window(nullptr, {scene, QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary"),
+                                ":/debug/import/ModelKab.rmp"});
+    window.resize(1024, 710);
+    window.show();
+    auto* bridge = window.findChild<ModelDataBridge*>();
+    auto* view = window.findChild<SimplifiedCabView*>();
+    auto* document = bridge->bindingsForView(view);
+    QTRY_VERIFY(bridge->latestSnapshot().hasSource("tbl_gears"));
+    bridge->setSimulationPaused(true);
+    const auto elapsed = bridge->simulationMs();
+    QSignalSpy writes(view, &SimplifiedCabView::userPropertyChanged);
+    QMap<QPair<QString, QString>, QVariant> before;
+    for (const auto& ch : view->channels().dynamic())
+        before[{ch.id, ch.key}] = view->objectById(ch.id)->property(ch.key.toUtf8());
+    const auto button = [&](const char* name) { return window.findChild<QPushButton*>(name); };
+    auto* nav = button("navSelfCheck");
+    auto* run = button("runSelfCheck");
+    auto* report = window.findChild<QTableWidget*>("checkReport");
+    auto* summary = window.findChild<QLabel*>("checkSummary");
+    QVERIFY(nav && run && report && summary);
+    const auto capture = [&](const QString& name) {
+        const auto out = qEnvironmentVariable("PANEL_TEST_OUTPUT");
+        if (out.isEmpty()) return;
+        QTest::qWait(100);
+        QVERIFY(window.grab().save(out + "/viewer-check-" + name + ".png"));
+    };
+    nav->click();
+    QVERIFY(run->isVisible() && run->isEnabled());
+    capture("ready");
+    QCOMPARE(window.width(), 1024);
+    run->click();
+    QTRY_VERIFY(run->text().contains("Остановить"));
+    QTest::qWait(140);
+    run->click();
+    QVERIFY(summary->text().contains("Остановлено"));
+    QCOMPARE(report->rowCount(), 0);
+    run->click();
+    button("navPanel")->click();
+    nav->click();
+    QVERIFY(summary->text().contains("Остановлено"));
+    run->click();
+    QTRY_VERIFY_WITH_TIMEOUT(run->text().contains("Повторить"), 20000);
+    qInfo() << "Self-check" << summary->text();
+    capture("compact");
+    window.resize(1390, 880);
+    capture("complete");
+    for (int i = 0; i < report->rowCount(); ++i)
+        if (report->item(i, 0)->text() == "Ошибка")
+            qWarning() << "Check failed" << report->item(i, 1)->text() << report->item(i, 2)->text()
+                       << report->item(i, 3)->text() << report->item(i, 0)->toolTip();
+    QCOMPARE(report->rowCount(), 147 + 6);
+    QCOMPARE(summary->text(), "Ошибок 0   ·   Сценарии 6/6   ·   Без привязки 65   ·   Не проверено 0");
+    auto* coverage = window.findChild<QLabel*>("checkCoverage");
+    QVERIFY(coverage);
+    QVERIFY(coverage->text().contains("Объектов 170"));
+    QVERIFY(coverage->text().contains("Приборов 64"));
+    QVERIFY(coverage->text().contains("Свойств 147"));
+    QVERIFY(coverage->text().contains("Привязок 82"));
+    QVERIFY(coverage->text().contains("Проверено команд 20"));
+    QCOMPARE(writes.count(), 0);
+    QCOMPARE(bridge->commandLog()->rowCount(), 0);
+    QVERIFY(!bridge->latestSnapshot().hasData());
+    QCOMPARE(bridge->simulationMs(), elapsed);
+    QCOMPARE(bridge->operatingMode(), ModelDataBridge::OperatingMode::Simulation);
+    QVERIFY(bridge->simulationPaused());
+    for (auto it = before.cbegin(); it != before.cend(); ++it)
+        QCOMPARE(view->objectById(it.key().first)->property(it.key().second.toUtf8()), it.value());
+    QCOMPARE(readFile(path), originalBindings);
+    QCOMPARE(readFile(scene), json);
+    QVERIFY(!document->hasUnsavedChanges());
+    auto visible = [&] {
+        int n = 0;
+        for (int i = 0; i < report->rowCount(); ++i)
+            n += !report->isRowHidden(i);
+        return n;
+    };
+    button("checkErrors")->click();
+    QCOMPARE(visible(), 0);
+    button("checkMissing")->click();
+    QCOMPARE(visible(), 65);
+    button("checkScenarios")->click();
+    QCOMPARE(visible(), 6);
+    capture("scenarios");
+    QSet<QString> sources;
+    for (int i = 0; i < report->rowCount(); ++i) {
+        if (report->isRowHidden(i)) continue;
+        QCOMPARE(report->item(i, 0)->text(), "Пройдено");
+        sources.insert(report->item(i, 2)->text());
+    }
+    QCOMPARE(sources, QSet<QString>({"tbl_gears", "tbl_trimrp", "tbl_leading_edge",
+        "btn_hydro_akk_test", "btn_timesec", "btn_timeflight"}));
+    auto* search = window.findChild<QLineEdit*>("checkSearch");
+    QVERIFY(search);
+    search->setText("lmp_ip_gear_rh");
+    QCOMPARE(visible(), 1);
+    QCOMPARE(report->item(report->currentRow(), 2)->text(), "tbl_gears");
+    search->clear();
+    button("checkPanel")->click();
+    QVERIFY(button("navPanel")->isChecked());
+    nav->click();
+    QCOMPARE(report->rowCount(), 153);
+    QVERIFY(document->removeBinding("Su30LandingGear_1", "value"));
+    QTRY_COMPARE(report->rowCount(), 0);
+    button("navPanel")->click();
+    button("modeRead")->click();
+    QTRY_VERIFY(button("ranetConnection")->isEnabled());
+    button("ranetConnection")->click();
+    QTRY_VERIFY(bridge->latestSnapshot().hasData());
+    nav->click();
+    QVERIFY(!run->isEnabled());
+}
+
+void BindingsTest::selfCheckHandlesMissingSignals()
+{
+    IsolatedSettings isolated;
+    QVERIFY(isolated.valid());
+    QTemporaryDir dir;
+    const auto scene = dir.filePath("Check.json");
+    QVERIFY(writeSceneFixture(dir, "Check.json", 1,
+        "elements/Controls/Su30/Su30LandingGear/Su30LandingGear.qml"));
+    MainWindow window(nullptr, {scene, QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary"), {}});
+    window.show();
+    const auto button = [&](const char* name) { return window.findChild<QPushButton*>(name); };
+    auto* nav = button("navSelfCheck");
+    auto* run = button("runSelfCheck");
+    auto* report = window.findChild<QTableWidget*>("checkReport");
+    QVERIFY(nav && run && report);
+    const auto originalFile = readFile(dir.filePath("Check.bindings.json"));
+    QVERIFY(!originalFile.isEmpty());
+    // Changing the file on disk must not replace the scene currently being tested.
+    QVERIFY(writeFile(scene, "invalid scene"));
+    nav->click();
+    QVERIFY(window.findChild<QLabel*>("checkCoverage")->text().contains("RMP"));
+    run->click();
+    QTRY_VERIFY(run->text().contains("Повторить"));
+    QCOMPARE(report->rowCount(), 1);
+    QCOMPARE(report->item(0, 0)->text(), "Без привязки");
+    QVERIFY(report->item(0, 3)->text().contains("2/2"));
+    auto* doc = window.findChild<BindingManager*>();
+    QVERIFY(doc->addOrUpdateBinding("one", "lamp", "value"));
+    QVERIFY(doc->addOrUpdateBinding("missing", "gone", "value"));
+    QTRY_COMPARE(report->rowCount(), 0);
+    run->click();
+    QTRY_VERIFY(run->text().contains("Повторить"));
+    QCOMPARE(report->rowCount(), 2);
+    button("checkMissing")->click();
+    QCOMPARE(report->item(report->currentRow(), 0)->text(), "Не проверено");
+    button("checkErrors")->click();
+    QVERIFY(report->currentItem());
+    QCOMPARE(report->item(report->currentRow(), 0)->text(), "Ошибка");
+    QVERIFY(!button("checkPanel")->isEnabled());
+    button("checkEdit")->click();
+    QCOMPARE(window.findChild<QComboBox*>("bindingObject")->currentData().toString(), "gone");
+    QVERIFY(doc->hasUnsavedChanges());
+    QCOMPARE(readFile(dir.filePath("Check.bindings.json")), originalFile);
+}
+
+void BindingsTest::selfCheckRejectsWrongFeedback()
+{
+    IsolatedSettings isolated;
+    QVERIFY(isolated.valid());
+    const QString scene = QStringLiteral(TEST_WORKSPACE_ROOT "/confJson/Su27.json");
+    MainWindow window(nullptr, {scene, QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary"),
+                                ":/debug/import/ModelKab.rmp"});
+    window.show();
+    auto* bridge = window.findChild<ModelDataBridge*>();
+    QTRY_VERIFY(bridge->latestSnapshot().hasSource("tbl_gears"));
+    auto* doc = bridge->bindingsForView(window.findChild<SimplifiedCabView*>());
+    auto gear = doc->lookup("Su30LandingGear_1", "value");
+    gear.states = {0, 1}; // Legal mapping, but the cockpit uses the opposite switch direction.
+    QVERIFY(doc->addOrUpdateBinding(gear));
+    QVERIFY(doc->removeBinding("VerticalScaleIndicator_3", "value"));
+    auto lamp = doc->lookup("WingConfigurationFace_2", "leftUpperFlapOn");
+    lamp.states = {1, 0}; // Raw signal is correct, the indicator now shows its opposite.
+    QVERIFY(doc->addOrUpdateBinding(lamp));
+    const auto button = [&](const char* name) { return window.findChild<QPushButton*>(name); };
+    auto* nav = button("navSelfCheck");
+    auto* run = button("runSelfCheck");
+    auto* report = window.findChild<QTableWidget*>("checkReport");
+    QVERIFY(nav && run && report);
+    nav->click();
+    run->click();
+    QTRY_VERIFY_WITH_TIMEOUT(run->text().contains("Повторить"), 20000);
+    button("checkScenarios")->click();
+    int found = 0;
+    for (int i = 0; i < report->rowCount(); ++i) {
+        if (report->isRowHidden(i)) continue;
+        const auto name = report->item(i, 2)->text();
+        if (name == "tbl_gears" || name == "btn_hydro_akk_test" || name == "tbl_leading_edge") {
+            ++found;
+            QCOMPARE(report->item(i, 0)->text(), "Ошибка");
+            if (name == "tbl_leading_edge")
+                QVERIFY(report->item(i, 3)->text().contains("lmp_ip_le_flap_lh"));
+        }
+    }
+    QCOMPARE(found, 3);
+    const auto out = qEnvironmentVariable("PANEL_TEST_OUTPUT");
+    if (!out.isEmpty()) QVERIFY(window.grab().save(out + "/viewer-check-failures.png"));
+    QVERIFY(doc->hasUnsavedChanges());
+    QCOMPARE(bridge->commandLog()->rowCount(), 0);
 }
 
 void BindingsTest::operatorModes()

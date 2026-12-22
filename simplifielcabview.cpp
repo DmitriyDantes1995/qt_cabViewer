@@ -201,32 +201,11 @@ struct SimplifiedCabView::PendingScene
 
 bool SimplifiedCabView::loadJsonScene(const QString& path, BindingManager* bindings)
 {
-    const auto fail = [this, &path](const QStringList& errors) {
-        m_restorationErrors = errors;
-        m_restorationErrors.prepend(tr("Библиотека компонентов: %1").arg(m_componentLibraryPath));
-        m_restorationErrors.prepend(tr("Не удалось загрузить сцену: %1")
-                                       .arg(QDir::toNativeSeparators(path)));
-        emit sceneRestorationFailed(m_restorationErrors);
-        return false;
-    };
-    if (!m_rootItem)
-        return fail({tr("Область сцены ещё не готова.")});
-
     QString error;
     const auto groups = SceneFile::read(path, error);
     if (!error.isEmpty())
-        return fail({error});
+        return sceneError(path, {error});
 
-    PendingScene scene;
-    scene.filePath = QFileInfo(path).absoluteFilePath();
-    scene.content.setWidth(scene.documentWidth);
-    scene.content.setHeight(scene.documentHeight);
-    const auto rejectPending = [&scene, &fail](const QStringList& errors) {
-        // Error dialogs run a nested event loop. Remove temporary objects before
-        // notifying UI so their timers cannot keep running behind the dialog.
-        qDeleteAll(scene.content.childItems());
-        return fail(errors);
-    };
     QVector<QJsonObject> objects;
     for (const auto& group : groups) {
         for (const auto& entry : group.second) {
@@ -241,6 +220,39 @@ bool SimplifiedCabView::loadJsonScene(const QString& path, BindingManager* bindi
     std::stable_sort(objects.begin(), objects.end(), [](const QJsonObject &a, const QJsonObject &b) {
         return a["stackingOrder"].toInt() < b["stackingOrder"].toInt();
     });
+    return restoreScene(path, objects, bindings);
+}
+
+bool SimplifiedCabView::loadSceneCopy(const SimplifiedCabView& source)
+{
+    // Use the records already committed to the working scene, even if its file changed since opening.
+    setComponentLibraryPath(source.componentLibraryPath());
+    setCockpitLanguage(source.m_quickWidget->engine()->uiLanguage());
+    return restoreScene(source.scenePath(), source.m_sceneRecords, nullptr);
+}
+
+bool SimplifiedCabView::sceneError(const QString& path, const QStringList& errors)
+{
+    m_restorationErrors = errors;
+    m_restorationErrors.prepend(tr("Библиотека компонентов: %1").arg(m_componentLibraryPath));
+    m_restorationErrors.prepend(tr("Не удалось загрузить сцену: %1").arg(QDir::toNativeSeparators(path)));
+    emit sceneRestorationFailed(m_restorationErrors);
+    return false;
+}
+
+bool SimplifiedCabView::restoreScene(const QString& path, const QVector<QJsonObject>& objects, BindingManager* bindings)
+{
+    if (!m_rootItem)
+        return sceneError(path, {tr("Область сцены ещё не готова.")});
+    PendingScene scene;
+    scene.filePath = QFileInfo(path).absoluteFilePath();
+    scene.content.setWidth(scene.documentWidth);
+    scene.content.setHeight(scene.documentHeight);
+    const auto rejectPending = [this, &scene, &path](const QStringList& errors) {
+        // A nested error dialog must not leave the temporary component timers running.
+        qDeleteAll(scene.content.childItems());
+        return sceneError(path, errors);
+    };
     for (const auto &obj : objects)
         if (obj["type"].toString() == "__sceneSettings") createObject(obj, scene);
     for (const auto &obj : objects)
@@ -270,6 +282,7 @@ bool SimplifiedCabView::loadJsonScene(const QString& path, BindingManager* bindi
             child->setParentItem(sceneParent);
         }
         m_sceneFilePath = scene.filePath;
+        m_sceneRecords = objects;
         m_rootItem->setProperty("documentWidth", scene.documentWidth);
         m_rootItem->setProperty("documentHeight", scene.documentHeight);
         m_rootItem->setProperty("backgroundGeometry", scene.backgroundGeometry);
@@ -908,6 +921,7 @@ void SimplifiedCabView::clearScene()
     m_writable.clear();
     m_rootItem->setProperty("markers", QVariantList());
     m_sceneFilePath.clear();
+    m_sceneRecords.clear();
     m_restorationErrors.clear();
     m_rootItem->setProperty("backgroundSource", QUrl());
     m_rootItem->setProperty("backgroundGeometry", QVariant());

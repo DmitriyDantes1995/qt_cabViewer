@@ -18,6 +18,7 @@
 #include <QComboBox>
 #include <QCheckBox>
 #include "panelinspectorwidget.h"
+#include "selfcheckwidget.h"
 #include <QTableWidget>
 #include <QHeaderView>
 #include <QStackedWidget>
@@ -109,6 +110,7 @@ void MainWindow::reloadAppearance()
     setStyleSheet(sheet);
     m_cabView->setAppearance(colors);
     m_inspector->setAppearance(colors);
+    m_selfCheck->setAppearance(colors);
     for (auto* window : findChildren<SceneWindow*>(QString(), Qt::FindDirectChildrenOnly)) {
         window->setPalette(theme);
         window->setStyleSheet(sheet);
@@ -133,6 +135,7 @@ void MainWindow::reloadAppearance()
     m_nav[Panel]->setIcon(icon("cockpit", "simulation"));
     m_nav[Bindings]->setIcon(icon("links", "links"));
     m_nav[Inspector]->setIcon(icon("inspect", "write"));
+    m_nav[SelfCheck]->setIcon(icon("check", "simulation"));
     m_nav[Network]->setIcon(icon("network", "network"));
     m_modes[int(Mode::Simulation)]->setIcon(icon("topbar/play", "simulation"));
     m_modes[int(Mode::Read)]->setIcon(icon("receive", "read"));
@@ -162,15 +165,16 @@ void MainWindow::setupUi()
     auto* nav = row("header");
     nav->setContentsMargins(16, 12, 16, 12);
     nav->setSpacing(7);
-    const QStringList pages { tr("Проект"), tr("Панель"), tr("Привязки"), tr("Инспектор"), tr("РАНЕТ") };
+    const QStringList pages { tr("Проект"), tr("Панель"), tr("Привязки"), tr("Инспектор"), tr("Самопроверка"), tr("РАНЕТ") };
     const QStringList tips {
         tr("Открыть сцену, проверить файлы и выбрать режим работы"),
         tr("Посмотреть кабину, выбрать прибор и управлять режимами"),
         tr("Связать свойство прибора с сигналом РАНЕТ"),
         tr("Сравнить показания приборов с данными ячеек и найти ошибки"),
+        tr("Проверить приборы, привязки и отклик на команды без стенда"),
         tr("Настроить тестовую память или подключение к стенду")
     };
-    const char* names[] = { "navFiles", "navPanel", "navBindings", "navInspector", "navNetwork" };
+    const char* names[] = { "navFiles", "navPanel", "navBindings", "navInspector", "navSelfCheck", "navNetwork" };
     for (int i = 0; i < pages.size(); ++i) {
         auto* b = button(pages[i], names[i]);
         b->setCheckable(true);
@@ -282,6 +286,7 @@ void MainWindow::setupUi()
     m_pages->addWidget(panelPage());
     addForm(m_bindingEditor = new BindingEditorWidget(m_bridge, this));
     m_pages->addWidget(m_inspector = new PanelInspectorWidget(m_bridge));
+    m_pages->addWidget(m_selfCheck = new SelfCheckWidget(m_bridge));
     auto* find = new QShortcut(QKeySequence::Find, this);
     connect(find, &QShortcut::activated, this, [this] {
         QLineEdit* field = nullptr;
@@ -292,6 +297,7 @@ void MainWindow::setupUi()
             break;
         case Bindings: field = m_bindingEditor->searchField(); break;
         case Inspector: field = m_inspector->searchField(); break;
+        case SelfCheck: field = m_selfCheck->searchField(); break;
         default: return;
         }
         field->setFocus(Qt::ShortcutFocusReason);

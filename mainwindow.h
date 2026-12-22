@@ -6,6 +6,7 @@
 #include <QPointer>
 
 class BindingEditorWidget;
+class SelfCheckWidget;
 class QLabel;
 class QPushButton;
 class QLineEdit;
@@ -35,7 +36,7 @@ private slots:
 
 private:
     using Mode = ModelDataBridge::OperatingMode;
-    enum Page { Files, Panel, Bindings, Inspector, Network };
+    enum Page { Files, Panel, Bindings, Inspector, SelfCheck, Network };
     const bool m_isolatedLaunch;
     const QString m_previewScene;
     QVariantMap m_colors;
@@ -86,6 +87,7 @@ private:
     QTableWidget* m_components;
     BindingEditorWidget* m_bindingEditor;
     PanelInspectorWidget* m_inspector;
+    SelfCheckWidget* m_selfCheck;
 
     void setupUi();
     QWidget* panelPage();

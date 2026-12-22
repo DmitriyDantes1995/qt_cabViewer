@@ -43,6 +43,7 @@ public:
     ~SimplifiedCabView();
 
     bool loadJsonScene(const QString& path, BindingManager* bindings = nullptr);
+    bool loadSceneCopy(const SimplifiedCabView& source);
     QString scenePath() const { return m_sceneFilePath; }
     const SceneChannels& channels() const { return m_channels; }
     QString componentTitle(const QString& id) const;
@@ -109,6 +110,9 @@ private:
     QPoint m_panOrigin;
     double m_fitZoom = 1.0;
     struct PendingScene;
+    QVector<QJsonObject> m_sceneRecords;
+    bool restoreScene(const QString& path, const QVector<QJsonObject>& objects, BindingManager* bindings);
+    bool sceneError(const QString& path, const QStringList& errors);
     void createObject(const QJsonObject& obj, PendingScene& scene);
     void activateObject(QQuickItem* item);
     void attachExternalWindowCapture(QQuickItem* item);
