@@ -1,5 +1,6 @@
 #include <QtTest>
 #include <QTemporaryDir>
+#include <QProcess>
 #include <QUuid>
 #include <QThread>
 #include <cstring>
@@ -73,6 +74,7 @@ private slots:
     void readsPackedIndicatorFields();
     void packedIndicatorsReachIndependentBindings();
     void simulatedDisplaysAndFeedback();
+    void separateModelDisconnectAndRestart();
     void automaticPanelReplaysThroughOrdinaryReader();
     void liveIndicatorSourcesWhenAvailable();
     void rejectsMalformedOffset();
@@ -445,6 +447,55 @@ void RanetBoundaryTest::packedIndicatorsReachIndependentBindings()
     QCOMPARE(prop("Su30LandingGear_1","value").toInt(), 1);
     QCOMPARE(header->FrameCount, 16u);
     QCOMPARE(memory.bytes[126], char(0));
+}
+
+void RanetBoundaryTest::separateModelDisconnectAndRestart()
+{
+    ReadRanet reader;
+    ReadRanet::Snapshot frame;
+    connect(&reader, &ReadRanet::newData, &reader, [&](const auto& data) { frame = data; });
+    QSignalSpy failures(&reader, &ReadRanet::connectionFailed);
+    QTemporaryDir dir;
+    QVERIFY(reader.loadSourcesFromRmp(writeRmp(dir, "Model index=8\nBit field;tbl_gears;gear;139;7;1\n")));
+    reader.connectTestModel(8, true, {});
+    QVERIFY(!reader.isConnected());
+    QCOMPARE(failures.count(), 1);
+    QVERIFY(reader.loadSourcesFromRmp(":/debug/import/ModelKab.rmp"));
+    const auto count = frame.sourceCount();
+    ReadRanet::TestChannel test;
+    test.domain.id = "switch";
+    test.domain.key = "key";
+    test.domain.positions = {{0, {}}, {1, {}}};
+    test.writable = true;
+    reader.connectTestModel(8, false, {test});
+    QVERIFY(reader.isConnected());
+    const auto pid = frame.modelPid();
+    QVERIFY(pid > 0 && pid != QCoreApplication::applicationPid());
+    QVERIFY(frame.simulated() && frame.writable());
+    auto* peer = reader.findChild<QProcess*>();
+    QVERIFY(peer && peer->processId() == pid);
+    QCOMPARE(frame.sourceCount(), count + 1);
+    QVERIFY(reader.writeBit(test.name(), true));
+    QTRY_VERIFY(frame.readValue(test.name()).toBool());
+    QVERIFY(reader.writeBit("tbl_gears", true));
+    QTRY_VERIFY(frame.readValue("lmp_ip_gear_lh").toBool());
+    const auto old = frame;
+    peer->kill();
+    QTRY_VERIFY(!reader.isConnected());
+    QCOMPARE(failures.count(), 2);
+    QVERIFY(!frame.hasData() && !frame.simulated() && !frame.modelPid());
+    QCOMPARE(frame.sourceCount(), count);
+    QVERIFY(!reader.hasSource(test.name()));
+    QVERIFY(!reader.writeBit("tbl_gears", false));
+    reader.connectTestModel(8, false, {test});
+    QVERIFY(reader.isConnected() && frame.modelPid());
+    QVERIFY(!reader.matchesWriteTarget(old));
+    QVERIFY(!frame.readValue(test.name()).toBool());
+    QVERIFY(!frame.readValue("tbl_gears").toBool());
+    reader.disconnectFromRanet();
+    QCOMPARE(frame.sourceCount(), count);
+    QVERIFY(!reader.findChild<QProcess*>());
+    QVERIFY(old.readValue(test.name()).toBool());
 }
 
 void RanetBoundaryTest::simulatedDisplaysAndFeedback()

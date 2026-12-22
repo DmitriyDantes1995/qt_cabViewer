@@ -4,6 +4,8 @@
 #include <QObject>
 #include <QMap>
 #include <QTimer>
+#include "scenechannels.h"
+class QProcess;
 #include <QQueue>
 #include <QDeadlineTimer>
 #include <QElapsedTimer>
@@ -36,12 +38,22 @@ public:
     enum class WriteResult { Pending, Written, Rejected, Cancelled, TargetChanged, Superseded, Timeout };
     Q_ENUM(WriteResult)
 
+    // Exists only for the lifetime of an explicitly requested private model.
+    struct TestChannel {
+        SceneChannel domain;
+        QString scene;
+        bool writable = false;
+        QString name() const { return "SIM/" + domain.id + "/" + domain.key; }
+    };
+
     // A value copy: no mapped pointers, no access to the worker's mutable state.
     // The byte copy and catalog belong to the same worker event. This does not
     // establish an atomic frame protocol with an external RaNET producer.
     class Snapshot
     {
     public:
+        qint64 modelPid() const { return m_modelPid; }
+        const QList<TestChannel>& testChannels() const { return m_tests; }
         bool simulated() const { return m_simulated; }
         qint64 automaticTimeMs() const { return m_automaticTimeMs; }
         bool hasData() const { return !m_bytes.isEmpty(); }
@@ -62,6 +74,8 @@ public:
     private:
         friend class ReadRanet;
         bool m_simulated = false;
+        qint64 m_modelPid = 0;
+        QList<TestChannel> m_tests;
         bool m_writable = false;
         QMap<QString, int> m_indices, m_sizes;
         QMap<QString, bool> m_layouts;
@@ -75,6 +89,8 @@ public:
     explicit ReadRanet(const Snapshot& catalog);
     ~ReadRanet() override;
 
+    void connectTestModel(int index, bool automatic, const QList<TestChannel>& tests);
+    int serveTestModel();
     // Worker-thread API. GUI consumers use Snapshot exclusively.
     bool loadSourcesFromRmp(const QString& filePath, bool append = false);
     bool hasSource(const QString& sourceName) const;
@@ -82,7 +98,7 @@ public:
     int sourceBitLength(const QString& sourceName) const;
     bool isConnected() const;
     bool matchesWriteTarget(const Snapshot& requested) const;
-    bool sendControl(const QString& sourceName, quint32 value,
+    bool sendControl(const QString& sourceName, const QVariant& value,
                      const std::shared_ptr<std::atomic_bool>& enabled, quint64 id = 0);
 
 public slots:
@@ -119,6 +135,13 @@ private slots:
     void readNextFrame();
 
 private:
+    QProcess* m_partner = nullptr;
+    QList<TestChannel> m_tests;
+    QByteArray layoutId() const;
+    bool addTestChannels(const QList<TestChannel>& tests);
+    void stopTestModel();
+    bool advancePartner(char command);
+    void updateTestChannels(qint64 elapsed);
     bool inWorkerThread() const;
     bool loadRmpFile(const QString& filePath, bool append);
     void publishSnapshot();
@@ -140,7 +163,7 @@ private:
     void cancelPending();
     struct PendingControl {
         QString source;
-        quint32 value;
+        QVariant value;
         std::weak_ptr<std::atomic_bool> enabled;
         QDeadlineTimer deadline;
         quint64 id;

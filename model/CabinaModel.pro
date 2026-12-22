@@ -1,0 +1,13 @@
+QT = core
+CONFIG += console c++17
+CONFIG -= app_bundle
+TEMPLATE = app
+TARGET = CabinaModel
+INCLUDEPATH += ..
+HEADERS += ../readranet.h ../scenechannels.h
+SOURCES += main.cpp ../readranet.cpp ../testmodel.cpp ../scenechannels.cpp ../common/ModelCommonHeader.cpp
+modelMap.prefix = /
+modelMap.base = $$EDITOR_DIR
+modelMap.files = $$EDITOR_DIR/debug/import/ModelKab.rmp
+RESOURCES += modelMap
+win32: LIBS += -ladvapi32

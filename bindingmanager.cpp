@@ -74,6 +74,61 @@ QList<PropertyBinding> BindingManager::bindings() const
     return m_bindings;
 }
 
+QList<ReadRanet::TestChannel> BindingManager::testChannels(const SimplifiedCabView& view) const
+{
+    QList<ReadRanet::TestChannel> result;
+    for (const auto& ch : view.channels().dynamic()) {
+        // Only display controls and the three unresolved captions belong to this
+        // profile. A deleted gauge/lever binding must remain visible as missing.
+        const auto* item = view.objectById(ch.id);
+        const auto text = item->property("m_text").toString();
+        const bool lamp = item->property("my_type").toString() == "FaultAnnunciator" && ch.key == "m_value"
+            && (text == "MANUAL PROTEST" || text == "RESERVE" || text == "VOR/ILS");
+        if (!lamp && !item->property("supportsWindowCapture").toBool())
+            continue;
+        // Never replace a saved link, even when it points at a missing signal.
+        if (!lookup(ch.id, ch.key).sourceName.isEmpty())
+            continue;
+        if (!ch.positions.isEmpty() && (ch.positions.size() != 2
+            || ch.positions.first().value.toDouble() != 0 || ch.positions.last().value.toDouble() != 1))
+            continue;
+        const auto access = view.channels().field(ch.id, ch.key)->access;
+        result.append({ch, view.scenePath(), access == "readwrite" || access == "write"});
+    }
+    return result;
+}
+
+QList<PropertyBinding> BindingManager::frameBindings(const SimplifiedCabView& view,
+                                                     const ReadRanet::Snapshot& frame) const
+{
+    auto links = m_bindings;
+    for (const auto& test : frame.testChannels()) {
+        const auto& d = test.domain;
+        if (test.scene != view.scenePath() || !lookup(d.id, d.key).sourceName.isEmpty()
+            || !view.channels().find(d.id, d.key))
+            continue;
+        PropertyBinding link;
+        link.objectId = d.id;
+        link.propertyName = d.key;
+        link.sourceName = test.name();
+        link.readOnly = true;
+        link.testWrite = test.writable;
+        links.append(link);
+    }
+    return links;
+}
+
+PropertyBinding BindingManager::frameBinding(const SimplifiedCabView& view, const ReadRanet::Snapshot& frame,
+                                              const QString& id, const QString& key) const
+{
+    if (!frame.modelPid())
+        return lookup(id, key);
+    for (const auto& binding : frameBindings(view, frame))
+        if (binding.objectId == id && binding.propertyName == key)
+            return binding;
+    return {};
+}
+
 void BindingManager::swapDocument(BindingManager& other)
 {
     m_bindings.swap(other.m_bindings);

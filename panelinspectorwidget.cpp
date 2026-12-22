@@ -301,7 +301,8 @@ void PanelInspectorWidget::updateSummary()
     const int errors = m_model->count(PanelInspectorModel::Errors);
     m_help->setText(tr("Ошибок %1   ·   Без карты RMP %2   ·   Без привязки %3     —     %4")
         .arg(errors).arg(pending).arg(missing)
-        .arg(pending ? tr("Добавьте карту в «Проекте», чтобы проверить адреса.")
+        .arg(m_model->testCount() ? tr("Только для имитации · %1 ячеек. Введите SIM/ в поиске.").arg(m_model->testCount())
+             : pending ? tr("Добавьте карту в «Проекте», чтобы проверить адреса.")
              : problems && errors ? tr("Выберите строку для пояснения. Двойной щелчок откроет привязку.")
              : problems || mode == PanelInspectorModel::Unlinked
                 ? tr("Двойной щелчок откроет привязку. Для имитации сигнал не требуется.")

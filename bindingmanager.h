@@ -39,6 +39,10 @@ public:
     bool createEmptyFile(const QString& filePath);
 
     QList<PropertyBinding> bindings() const;
+    QList<ReadRanet::TestChannel> testChannels(const SimplifiedCabView& view) const;
+    QList<PropertyBinding> frameBindings(const SimplifiedCabView& view, const ReadRanet::Snapshot& frame) const;
+    PropertyBinding frameBinding(const SimplifiedCabView& view, const ReadRanet::Snapshot& frame,
+                                 const QString& id, const QString& key) const;
     QStringList validate(SimplifiedCabView* cabView, const ReadRanet::Snapshot& snapshot) const;
     QVariantList bindingsForUi() const;
     bool save();

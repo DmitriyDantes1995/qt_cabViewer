@@ -7,5 +7,3 @@ include(../../constructor.pri)
 
 SOURCES += tst_su30knobs.cpp ../../bindingmanager.cpp ../../simplifielcabview.cpp
 HEADERS += ../../bindingmanager.h ../../simplifielcabview.h
-SOURCES += ../../readranet.cpp ../../common/ModelCommonHeader.cpp
-HEADERS += ../../readranet.h

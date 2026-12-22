@@ -10,7 +10,6 @@ QM_FILES_RESOURCE_PREFIX = /translation
 SOURCES += \
     bindingeditorwidget.cpp \
     bindingmanager.cpp \
-    common/ModelCommonHeader.cpp \
     main.cpp \
     mainwindow.cpp \
     mainwindow_ui.cpp \
@@ -18,7 +17,6 @@ SOURCES += \
     commandlogmodel.cpp \
     panelinspectormodel.cpp \
     panelinspectorwidget.cpp panelcheck.cpp selfcheckwidget.cpp \
-    readranet.cpp \
     scenewindow.cpp \
     simplifielcabview.cpp \
     $$sharedDir/componentlibrarysettings.cpp
@@ -33,7 +31,6 @@ HEADERS += \
     panelinspectormodel.h \
     panelinspectorwidget.h panelcheck.h selfcheckwidget.h \
     ranetintegerreader.h \
-    readranet.h \
     scenewindow.h \
     simplifielcabview.h \
     $$sharedDir/componentlibrarysettings.h
@@ -42,3 +39,5 @@ HEADERS += \
 qnx: target.path = /tmp/$${TARGET}/bin
 else: unix:!android: target.path = /opt/$${TARGET}/bin
 !isEmpty(target.path): INSTALLS += target
+
+include(testmodel.pri)

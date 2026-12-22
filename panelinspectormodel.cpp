@@ -130,6 +130,7 @@ void PanelInspectorModel::rebuild()
     m_rows.clear();
     m_counts.fill(0);
     m_unchecked = 0;
+    m_testCount = 0;
     auto* manager = m_bridge->bindingsForView(m_view);
     if (!manager)
         return;
@@ -161,6 +162,8 @@ void PanelInspectorModel::rebuild()
         row.cells[Access] = error ? issue
             : !linked         ? tr("Без привязки")
             : needsMap        ? tr("Нужна карта RMP")
+            : source.startsWith("SIM/") && m_frame.modelPid()
+                ? (binding.testWrite ? tr("SIM · запись") : tr("SIM · чтение"))
             : binding.testWrite ? tr("Запись только в тесте")
             : binding.readOnly  ? tr("Чтение")
                                 : tr("Чтение / запись");
@@ -179,7 +182,8 @@ void PanelInspectorModel::rebuild()
             row.cells[Address], row.cells[Access], row.description }.join(" ");
         m_rows.append(std::move(row));
     };
-    const auto bindings = manager->bindings();
+    const auto bindings = manager->frameBindings(*m_view, m_frame);
+    m_testCount = bindings.size() - manager->bindings().size();
     for (const auto& binding : bindings) {
         assigned.insert({ binding.objectId, binding.propertyName });
         append(binding.objectId, binding.propertyName, binding);

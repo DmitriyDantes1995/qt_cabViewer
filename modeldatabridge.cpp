@@ -128,7 +128,8 @@ void ModelDataBridge::onUserPropertyChanged(const QString& objectId,
         return;
     }
 
-    const auto binding = manager->lookup(objectId, propertyName);
+    // Delivery and input must resolve the same session-scoped signal.
+    const auto binding = manager->frameBinding(*view, m_snapshot, objectId, propertyName);
     const auto wireValue = binding.toSource(value, m_snapshot.simulated());
     const auto source = binding.sourceName;
     const auto id = m_commandLog.start(QFileInfo(view->scenePath()).fileName(), view->componentTitle(objectId),
@@ -190,7 +191,7 @@ bool ModelDataBridge::dispatchRanetWrite(ReadRanet* readRanet,
                        << "value:" << value;
             return false;
         }
-        return readRanet->writeFloat(sourceName, floatValue, id);
+        return readRanet->sendControl(sourceName, floatValue, enabled, id);
     }
 
     if (sourceType == "uint16") {
@@ -234,7 +235,7 @@ void ModelDataBridge::deliverSnapshot(SimplifiedCabView* onlyView)
         if (!entry.view || !entry.bindings || (onlyView && entry.view != onlyView))
             continue;
         QSet<QPair<QString, QString>> assigned;
-        const auto bindings = entry.bindings->bindings();
+        const auto bindings = entry.bindings->frameBindings(*entry.view, m_snapshot);
         for (const auto& binding : bindings) {
             if (!entry.view->channels().field(binding.objectId, binding.propertyName))
                 continue;
@@ -254,7 +255,7 @@ void ModelDataBridge::deliverSnapshot(SimplifiedCabView* onlyView)
             continue;
         // Supplement unmapped channels in the isolated demonstration only.
         entry.view->setAutomaticPlayback(true);
-        if (entry.view->signalsOnly()) {
+        if (entry.view->signalsOnly() || m_snapshot.modelPid()) {
             clearPreview(entry);
             continue;
         }

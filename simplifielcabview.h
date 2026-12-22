@@ -88,7 +88,7 @@ signals:
     void zoomChanged(int percent);
     void sceneChanged(const QString& path);
     void sceneRestorationFailed(const QStringList& errors);
-    void objectSelected(QObject* obj);
+    void objectSelected(QObject* obj, const QString& property = {});
     void userPropertyChanged(const QString& objectId,
                              const QString& propertyName,
                              const QVariant& value);

@@ -786,6 +786,12 @@ QWidget* MainWindow::networkPage()
     m_isolated->setObjectName("isolated");
     m_isolated->setChecked(true);
     inputs->addWidget(m_isolated);
+    m_separateModel = new QCheckBox(tr("Отдельная программа CabinaModel"));
+    m_separateModel->setObjectName("separateModel");
+    m_separateModel->setToolTip(tr("Модель запускается автоматически. Ячейки SIM существуют только до отключения."));
+    inputs->addWidget(m_separateModel);
+    connect(m_isolated, &QCheckBox::toggled, m_separateModel, &QCheckBox::setVisible);
+    connect(m_separateModel, &QCheckBox::toggled, this, &MainWindow::updateAccess);
     auto* memoryName = label(tr("Имя общей памяти стенда"), "purpose");
     inputs->addWidget(memoryName);
     m_ranetMemoryNameEdit = new QLineEdit;

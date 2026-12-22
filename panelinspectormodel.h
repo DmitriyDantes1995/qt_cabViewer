@@ -27,6 +27,7 @@ public:
     void refresh();
     int count(int category) const { return m_counts.at(category); }
     int uncheckedCount() const { return m_unchecked; }
+    int testCount() const { return m_testCount; }
     int rowFor(const QString& id, const QString& key) const;
 
 private:
@@ -57,5 +58,6 @@ private:
     QString m_query;
     int m_category = All;
     int m_unchecked = 0;
+    int m_testCount = 0;
     bool m_dirty = true;
 };

@@ -2,6 +2,7 @@
 #include "ranetintegerreader.h"
 
 #include <QFileInfo>
+#include <QProcess>
 #include <QTextStream>
 #include <QStringConverter>
 #include <QThread>
@@ -92,6 +93,7 @@ bool ReadRanet::inWorkerThread() const
 
 ReadRanet::~ReadRanet()
 {
+    stopTestModel();
     if (m_readTimer) {
         m_readTimer->stop();
     }
@@ -205,6 +207,7 @@ void ReadRanet::disconnectFromRanet()
 {
     if (!inWorkerThread())
         return;
+    stopTestModel();
     m_simulationTime.invalidate();
     cancelPending();
     const bool wasConnected = m_connected;
@@ -235,8 +238,12 @@ void ReadRanet::readNextFrame()
         return;
     }
 
-    if (m_simulationTime.isValid())
+    if (m_partner) {
+        if (!advancePartner('T'))
+            return;
+    } else if (m_simulationTime.isValid()) {
         updateSimulatedFrame();
+    }
     const auto& header = m_modelBuffer->ModelHeader;
     if (header.StopModel || header.ReadOnly || header.Playing || header.Pause) {
         cancelPending();
@@ -253,7 +260,7 @@ void ReadRanet::readNextFrame()
             }
             if (!header.WriteSize) {
                 m_pending.dequeue();
-                if (!writeValue(next.source, next.value, true, next.id))
+                if (!writeValue(next.source, next.value, sourceType(next.source) != "float", next.id))
                     emit controlFinished(next.id, next.source, next.value, WriteResult::Rejected);
             }
             break;
@@ -310,8 +317,13 @@ void ReadRanet::setSimulationAutomatic(bool automatic)
     m_stopwatch = {};
     m_automatic = automatic;
     m_simulationTime.restart();
-    std::memset(m_modelBuffer, 0, sizeof(TCommonModel));
-    readNextFrame();
+    if (m_partner) {
+        if (advancePartner(automatic ? 'R' : 'W'))
+            publishSnapshot();
+    } else {
+        std::memset(m_modelBuffer, 0, sizeof(TCommonModel));
+        readNextFrame();
+    }
 }
 
 void ReadRanet::updateSimulatedFrame()
@@ -418,6 +430,7 @@ void ReadRanet::updateSimulatedFrame()
     signal("Nrh", 110 * (1 - sweep));
     signal("T4lh", 1200 * sweep);
     signal("T4rh", 1200 * (1 - sweep));
+    updateTestChannels(m_frameTimeMs);
     m_modelBuffer->ModelHeader.WriteSize = 0;
 }
 
@@ -434,6 +447,10 @@ void ReadRanet::publishSnapshot()
         snapshot.m_writable = !(h.StopModel || h.ReadOnly || h.Playing || h.Pause);
     }
     snapshot.m_simulated = m_simulationTime.isValid();
+    if (m_partner) {
+        snapshot.m_modelPid = m_partner->processId();
+        snapshot.m_tests = m_tests;
+    }
     if (snapshot.m_simulated && m_automatic)
         snapshot.m_automaticTimeMs = m_frameTimeMs;
     if (m_connected && m_modelBuffer && m_mappedSize > 0)
@@ -446,6 +463,7 @@ bool ReadRanet::matchesWriteTarget(const Snapshot& requested) const
 {
     // A name can resolve to a different address between the GUI event and worker dispatch.
     return inWorkerThread() && m_connected && requested.simulated() == m_simulationTime.isValid()
+        && requested.modelPid() == (m_partner ? m_partner->processId() : 0)
         && requested.m_sources.isSharedWith(m_sources);
 }
 
@@ -578,7 +596,7 @@ bool ReadRanet::writeBit(const QString& sourceName, bool value)
     return writeValue(sourceName, quint32(value), true);
 }
 
-bool ReadRanet::sendControl(const QString& source, quint32 value,
+bool ReadRanet::sendControl(const QString& source, const QVariant& value,
                             const std::shared_ptr<std::atomic_bool>& enabled, quint64 id)
 {
     if (!inWorkerThread() || !m_connected || !enabled->load())
@@ -586,13 +604,27 @@ bool ReadRanet::sendControl(const QString& source, quint32 value,
     const auto& header = m_modelBuffer->ModelHeader;
     if (header.StopModel || header.ReadOnly || header.Playing || header.Pause)
         return false;
-    const bool word = sourceType(source) == "uint16";
-    if (word && (!m_simulationTime.isValid() || m_automatic || value > 65535))
+    const auto type = sourceType(source);
+    const bool word = type == "uint16";
+    const bool analog = type == "float";
+    if (analog) {
+        bool ok = false;
+        const float input = value.toFloat(&ok);
+        if (!ok || !qIsFinite(input))
+            return false;
+        // Only the private partner queues dial samples. Live writes retain
+        // their original busy handling and never replay a delayed float.
+        if (!m_partner)
+            return writeFloat(source, input, id);
+        if (m_automatic)
+            return false;
+    } else if (word && (!m_simulationTime.isValid() || m_automatic || value.toUInt() > 65535)) {
         return false;
+    }
     if (!header.WriteSize && m_pending.isEmpty())
-        return writeValue(source, value, true, id);
-    // A drag produces many intermediate ADC samples. Preserve the latest one.
-    if (word && !m_pending.isEmpty() && m_pending.back().source == source
+        return writeValue(source, value, !analog, id);
+    // Preserve button edges but coalesce consecutive samples of the same dial.
+    if ((word || analog) && !m_pending.isEmpty() && m_pending.back().source == source
         && m_pending.back().enabled.lock() == enabled) {
         const auto previous = m_pending.back();
         m_pending.back().value = value;
@@ -657,7 +689,7 @@ bool ReadRanet::writeValue(const QString& source, const QVariant& value, bool in
 
 bool ReadRanet::loadSourcesFromRmp(const QString& filePath, bool append)
 {
-    if (!inWorkerThread())
+    if (!inWorkerThread() || m_partner)
         return false;
     const bool loaded = loadRmpFile(filePath, append);
     publishSnapshot();
@@ -669,6 +701,10 @@ void ReadRanet::loadSourcesFromRmpFiles(const QStringList& filePaths)
 {
     if (!inWorkerThread())
         return;
+    if (m_partner) {
+        emit catalogResult(filePaths, tr("Отключите тестовую модель перед сменой карт."), 0);
+        return;
+    }
     // Stage a batch on this thread. A broken second file must not replace the first catalog.
     ReadRanet candidate;
     for (const auto& path : filePaths) {
@@ -923,6 +959,8 @@ QVariantMap ReadRanet::Snapshot::sourceInfo(const QString& name) const
     QString address = QString::number(it->offset);
     if (it->type == "bit")
         address += '.' + QString::number(it->bitOffset);
+    if (it->rmpFileName.isEmpty())
+        address.prepend("SIM ");
     return { { "name", name }, { "type", it->type }, { "offset", it->offset }, { "address", address },
         { "description", it->description }, { "bitOffset", it->bitOffset }, { "bitLength", it->bitLength },
         { "rmpPath", it->rmpPath }, { "rmpFileName", it->rmpFileName } };
@@ -933,7 +971,8 @@ QVariantList ReadRanet::Snapshot::sourcesForUi() const
     QVariantList result;
     result.reserve(m_sources.size());
     for (auto it = m_sources.cbegin(); it != m_sources.cend(); ++it)
-        result.append(sourceInfo(it.key()));
+        if (!it->rmpFileName.isEmpty())
+            result.append(sourceInfo(it.key()));
     return result;
 }
 

@@ -75,6 +75,7 @@ private:
     QLineEdit *m_ranetMemoryNameEdit, *m_search;
     QSpinBox* m_ranetModelIndexSpinBox;
     QCheckBox* m_isolated;
+    QCheckBox* m_separateModel;
     QComboBox *m_cockpitLanguage, *m_speed, *m_property, *m_views;
     QPushButton *m_pause, *m_step, *m_ranetConnectionButton, *m_panelButton, *m_return, *m_bind,
         *m_mark;

@@ -641,6 +641,20 @@ bool SimplifiedCabView::eventFilter(QObject* watched, QEvent* event)
             }
             return hit;
         };
+        // Multi-control components name their child buttons and dials after
+        // their bindable property. Use the same selection in read and write.
+        const auto selectAt = [this](QQuickItem* hit, const QPointF& point) {
+            const auto id = hit->property("my_id").toString();
+            QString key;
+            auto* item = hit;
+            while (item) {
+                if (m_channels.find(id, item->objectName()))
+                    key = item->objectName();
+                const auto p = item->mapFromScene(point);
+                item = item->childAt(p.x(), p.y());
+            }
+            emit objectSelected(hit, key);
+        };
         if (event->type() == QEvent::ToolTip) {
             auto* help = static_cast<QHelpEvent*>(event);
             auto* hit = componentAt(help->pos());
@@ -679,8 +693,7 @@ bool SimplifiedCabView::eventFilter(QObject* watched, QEvent* event)
             auto* hit = componentAt(wheel->position());
             if (!hit || !m_writable.contains(hit->property("my_id").toString()))
                 return true;
-            if (hit->property("my_id").toString() != highlightedObjectId())
-                emit objectSelected(hit);
+            selectAt(hit, wheel->position());
         }
         if (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonDblClick
             || event->type() == QEvent::MouseMove || event->type() == QEvent::MouseButtonRelease) {
@@ -707,7 +720,7 @@ bool SimplifiedCabView::eventFilter(QObject* watched, QEvent* event)
                     return true;
                 }
                 if (hit && mouse->button() == Qt::LeftButton) {
-                    emit objectSelected(hit);
+                    selectAt(hit, mouse->position());
                     return !m_writable.contains(hit->property("my_id").toString());
                 }
                 return true;
