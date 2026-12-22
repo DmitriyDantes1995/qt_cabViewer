@@ -1,4 +1,5 @@
 #include "bindingmanager.h"
+#include "scenefile.h"
 
 #include <QFile>
 #include <QFileInfo>
@@ -73,6 +74,16 @@ QList<PropertyBinding> BindingManager::bindings() const
     return m_bindings;
 }
 
+void BindingManager::swapDocument(BindingManager& other)
+{
+    m_bindings.swap(other.m_bindings);
+    m_currentFilePath.swap(other.m_currentFilePath);
+    m_lastError.swap(other.m_lastError);
+    std::swap(m_hasUnsavedChanges, other.m_hasUnsavedChanges);
+    emit stateChanged();
+    emit other.stateChanged();
+}
+
 void BindingManager::clear()
 {
     m_bindings.clear();
@@ -114,8 +125,7 @@ bool BindingManager::loadFromJson(const QString& filePath)
 
 bool BindingManager::loadForScene(const QString& scenePath)
 {
-    const QFileInfo scene(scenePath);
-    const QString path = scene.absolutePath() + "/" + scene.completeBaseName() + ".bindings.json";
+    const QString path = SceneFile::bindingsPath(QFileInfo(scenePath));
     QList<PropertyBinding> bindings;
     const bool ok = QFile::exists(path)
         ? readBindingsFromFile(path, bindings)
@@ -329,11 +339,11 @@ QString BindingManager::issue(
     auto* obj = view ? view->objectById(b.objectId) : nullptr;
     if (!obj)
         return tr("Компонент не найден");
-    const auto schema = obj->property("propertySchema").toMap();
-    const auto meta = schema.value(b.propertyName).toMap();
-    if (!obj->property("customProperties").toMap().contains(b.propertyName)
-        || (!schema.isEmpty() && !meta.value("bindable").toBool()))
+    const auto* meta = view->bindingMetadata(b.objectId, b.propertyName);
+    if (!meta)
         return tr("Недоступное свойство");
+    if (snapshot.ambiguous(b.sourceName))
+        return tr("У сигнала %1 несколько адресов. Выберите адрес в привязках.").arg(b.sourceName);
     const auto info = snapshot.sourceInfo(b.sourceName);
     if (info.isEmpty())
         return tr("Не найден сигнал %1").arg(b.sourceName);
@@ -368,7 +378,7 @@ QString BindingManager::issue(
     if (b.testWrite && !b.readOnly)
         return tr("Тестовая запись требует запрета записи в реальную память.");
     if (b.canWrite(true)) {
-        const auto access = meta.value("access").toString().toLower();
+        const auto access = meta->value("access").toString().toLower();
         if (!access.isEmpty() && access != "write" && access != "readwrite")
             return tr("Компонент допускает только чтение");
         if (type == "uint16" && b.testWrite && b.readOnly) {

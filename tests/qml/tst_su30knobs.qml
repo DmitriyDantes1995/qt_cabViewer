@@ -11,7 +11,7 @@ TestCase {
     SignalSpy { id: spy; signalName: "userPropertyChanged" }
     function control(name) {
         var path = name === "TpGain" ? "Other/TpGain" : "Su30/" + name
-        var component = Qt.createComponent("../../../ComponentLibrary/elements/Controls/" + path + "/" + name + ".qml")
+        var component = Qt.createComponent("../../../../WorkSpaceLibGit/WorkspaceLibrary/ComponentLibrary/elements/Controls/" + path + "/" + name + ".qml")
         compare(component.status, Component.Ready, component.errorString())
         var item = createTemporaryObject(component, suite, {x:200,y:200,runtimeMode:true})
         verify(item)
@@ -23,7 +23,7 @@ TestCase {
         return [{tag:"gain",name:"TpGain",values:[0,1,2,3,4,5,6],
                  labels:["0.4","0.5","0.6","0.7","0.8","0.9","1.0"],
                  angles:[-143.88,-34.61,33.66,87.49,106.53,126.58,147.45],knob:"gainKnob"},
-                {tag:"target",name:"Su30TargetType",values:[0,1,2],labels:["S","M","L"],
+                {tag:"target",name:"Su30TargetType",values:[0,1,2],labels:Qt.uiLanguage.startsWith("en") ? ["S","M","L"] : ["М","С","Б"],
                  angles:[-151.34,0,151.34],knob:"targetKnob"}]
     }
     function test_discreteScales(data) {

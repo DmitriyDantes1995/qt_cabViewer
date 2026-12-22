@@ -44,22 +44,30 @@ public:
     bool loadJsonScene(const QString& path, BindingManager* bindings = nullptr);
     QString scenePath() const { return m_sceneFilePath; }
     struct Channel {
-        QString id, key;
+        QString id, key, title, unit, format;
+        int intervalMs = 1000;
+        bool reverse = false;
         QVariantList positions;
-        double minimum = 0, maximum = 1;
+        double minimum = 0, maximum = 1, step = 0;
         int pulse = -1, pulseCount = 0;
-        bool bindable = true;
-        QVariant sample(qint64 elapsed) const;
+        QVariant sample(qint64 elapsed, bool stepping = false) const;
         QString label(const QVariant& value) const;
     };
     const QList<Channel>& channels() const { return m_channels; }
     QString componentTitle(const QString& id) const;
     const Channel* channel(const QString& id, const QString& key) const;
+    void setAppearance(const QVariantMap& colors);
     void setOperatorView(bool enabled);
-    void setWritableObjects(const QSet<QString>& ids);
+    void setWritableProperties(const QHash<QString, QStringList>& properties);
+    bool writable(const QString& id) const { return m_writable.contains(id); }
+    QString commandHint(const QString& id) const;
+    QString componentCaption(const QString& id) const;
+    QPixmap componentPreview(const QString& id, const QSize& size) const;
     void setMarkers(bool showAll);
+    QImage scenePreview() const;
     void fitPanel();
     void changeZoom(double factor);
+    int zoomPercent() const { return qRound(100 * m_zoom / m_fitZoom); }
     void focusObject(const QString& id);
     void resetView();
     QList<QObject*> getSceneItems() const { return m_objectPaths.keys(); }
@@ -67,6 +75,7 @@ public:
     QStringList restorationErrors() const { return m_restorationErrors; }
     QStringList customPropertiesForObject(const QString& objectId) const;
     QVariantList objectsForUi() const;
+    const QVariantMap* bindingMetadata(const QString& id, const QString& key) const;
 
     bool signalsOnly() const { return m_signalsOnly; }
     void setSignalsOnly(bool enabled);
@@ -109,7 +118,8 @@ protected:
 private:
     void collectChannels();
     QList<Channel> m_channels;
-    QSet<QString> m_writable;
+    QHash<QString, QMap<QString, QVariantMap>> m_bindingSchema;
+    QHash<QString, QStringList> m_writable;
     bool m_operator = false, m_fit = false, m_markers = false, m_panning = false;
     QPoint m_panOrigin;
     double m_fitZoom = 1.0;
@@ -123,7 +133,6 @@ private:
     void connectHighlightTracking();
 
     QScrollArea* m_scrollArea;
-    QWidget* m_scrollContent;
     QQuickWidget* m_quickWidget;
     QQuickItem* m_rootItem;
     QQuickItem* m_sceneContentItem = nullptr;

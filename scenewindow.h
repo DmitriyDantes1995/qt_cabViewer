@@ -13,11 +13,10 @@ class SceneWindow : public QMainWindow
     Q_OBJECT
 
 public:
-    explicit SceneWindow(const QString& title, QWidget* parent = nullptr,
-                         BindingManager* bindings = nullptr);
+    explicit SceneWindow(const QString& title, QWidget* parent = nullptr);
 
     SimplifiedCabView* cabView() const;
-    bool loadScene(const QString& filePath, bool reuseBindings = false);
+    bool loadScene(const QString& filePath, BindingManager* transfer = nullptr);
     QString viewName() const;
     QString scenePath() const;
     BindingManager* bindingManager() const { return m_bindings; }

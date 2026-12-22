@@ -11,7 +11,7 @@ TestCase {
     SignalSpy { id: spy; signalName: "userPropertyChanged" }
 
     function backend(name, properties) {
-        var component = Qt.createComponent("../../../ComponentLibrary/common_qml/" + name + ".qml")
+        var component = Qt.createComponent("../../../../WorkSpaceLibGit/WorkspaceLibrary/ComponentLibrary/common_qml/" + name + ".qml")
         compare(component.status, Component.Ready, component.errorString())
         var object = createTemporaryObject(component, suite, properties || {})
         verify(object !== null)
@@ -124,22 +124,26 @@ TestCase {
     function test_visual_packages_data() {
         return [
             { tag: "03", name: "Su30MfdButton", states: 2 },
-            { tag: "09", name: "Su30RedTipToggle", states: 2 },
+            { tag: "09", name: "UniversalToggleSwitch", group: "simple/Tumblers/2Position", appearance: "redTip", states: 2 },
             { tag: "10", name: "Su30YellowToggle3", states: 3 },
-            { tag: "12", name: "Su30RingToggle", states: 2 },
+            { tag: "12", name: "UniversalToggleSwitch", group: "simple/Tumblers/2Position", appearance: "su30Ring", states: 2 },
             { tag: "14", name: "Su30RudderTrimToggle", states: 3 },
             { tag: "15", name: "Su30TrainSelector", states: 5 },
-            { tag: "17", name: "Su30RotaryKnob", states: 0 },
+            { tag: "17", name: "Su27Selector", group: "Su27", states: 7 },
             { tag: "26", name: "Su30Annunciator", states: 2 },
             { tag: "27", name: "Su30RoundLamp", states: 2 },
             { tag: "28", name: "Su30ResetButton", states: 2 }
         ]
     }
     function test_visual_packages(data) {
-        var component = Qt.createComponent("../../../ComponentLibrary/elements/Controls/Su30/" + data.name + "/" + data.name + ".qml")
+        var component = Qt.createComponent("../../../../WorkSpaceLibGit/WorkspaceLibrary/ComponentLibrary/elements/Controls/" + (data.group || "Su30") + "/" + data.name + "/" + data.name + ".qml")
         compare(component.status, Component.Ready, component.errorString())
         var control = createTemporaryObject(component, suite, { x: 50, y: 50, runtimeMode: true })
         verify(control !== null)
+        if (data.appearance) {
+            control.appearance = data.appearance
+            compare(control.effectiveAppearance, data.appearance)
+        }
         verify(control.width > 0 && control.height > 0)
         compare(control.stateCount, data.states)
         spy.target = control

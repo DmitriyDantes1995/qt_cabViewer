@@ -29,7 +29,8 @@ public:
     const ReadRanet::Snapshot& latestSnapshot() const { return m_snapshot; }
     void addCabView(SimplifiedCabView* cabView,
                     const QString& name,
-                    const QString& scenePath);
+                    BindingManager* bindings);
+    BindingManager* bindingsForView(const SimplifiedCabView* view) const;
 
     void removeCabView(SimplifiedCabView* cabView);
     QVariantList cabViewsForUi() const;
@@ -41,7 +42,6 @@ public:
     void stepSimulation();
     qint64 simulationMs() const { return m_elapsed; }
     bool simulationPaused() const { return !m_timer.isActive(); }
-    void refreshBindings();
 
 public slots:
     void setOperatingMode(OperatingMode mode);
@@ -53,6 +53,7 @@ public slots:
 signals:
     void operatingModeChanged(OperatingMode mode);
     void viewsChanged();
+    void bindingsChanged();
 
 private:
     struct DeliveredValue
@@ -67,6 +68,8 @@ private:
         QString name;
         QString scenePath;
         QPointer<SimplifiedCabView> view;
+        QPointer<BindingManager> bindings;
+        QMetaObject::Connection bindingConnection;
         bool previewActive = false;
         // The destination identifies one property; changing its source replaces
         // the acknowledgement instead of keeping stale values for old sources.
@@ -75,7 +78,6 @@ private:
         QMetaObject::Connection userConnection;
         QMetaObject::Connection destroyedConnection;
     };
-    BindingManager* m_bindingManager = nullptr;
     ReadRanet* m_readRanet = nullptr;
 
     ReadRanet::Snapshot m_snapshot;

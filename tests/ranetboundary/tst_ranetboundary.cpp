@@ -68,6 +68,7 @@ class RanetBoundaryTest : public QObject
 private slots:
     void offlineSimulationCoversScene();
     void rejectedBatchKeepsCatalog();
+    void repeatedNamesRequireAddress();
     void readsPackedIndicatorFields();
     void packedIndicatorsReachIndependentBindings();
     void simulatedDisplaysAndFeedback();
@@ -152,6 +153,39 @@ void RanetBoundaryTest::rejectedBatchKeepsCatalog()
     QVERIFY(result.takeFirst().at(1).toString().isEmpty());
     QVERIFY(reader.hasSource("new"));
     QVERIFY(reader.hasSource("old"));
+}
+
+void RanetBoundaryTest::repeatedNamesRequireAddress()
+{
+    QTemporaryDir tmp;
+    const auto a = writeRmp(tmp, "Bit field;lamp;a;150;1;1\n", "a.rmp");
+    const auto b = writeRmp(tmp, "Bit field;lamp;b;150;2;1\n", "b.rmp");
+    Mapping memory;
+    QVERIFY(memory.bytes);
+    ReadRanet reader;
+    reader.loadSourcesFromRmpFiles({a, a});
+    QVERIFY(reader.hasSource("lamp"));
+    reader.connectToRanet(memory.name, 0);
+    QVERIFY(reader.isConnected());
+    const auto first = poll(reader);
+    for (const auto& paths : {QStringList{a, b}, QStringList{b, a, b}}) {
+        reader.loadSourcesFromRmpFiles(paths);
+        const auto snapshot = poll(reader);
+        QVERIFY(snapshot.ambiguous("lamp"));
+        QCOMPARE(snapshot.sourceCount(), 2);
+        QVERIFY(!snapshot.readValue("lamp").isValid());
+        QVERIFY(!reader.writeBit("lamp", true));
+        QVERIFY(reader.writeBit("lamp;150:bit.1/1", true));
+        QCOMPARE(memory.bytes[150], char(2));
+        QVERIFY(poll(reader).readValue("lamp;150:bit.1/1").toBool());
+        QVERIFY(!poll(reader).readValue("lamp;150:bit.2/1").toBool());
+        reinterpret_cast<TModelHeader*>(memory.bytes)->WriteSize = 0;
+        memory.bytes[150] = 0;
+    }
+    QVERIFY(first.hasSource("lamp"));
+    QVERIFY(!first.ambiguous("lamp"));
+    reader.loadSourcesFromRmpFiles({b});
+    QVERIFY(poll(reader).hasSource("lamp"));
 }
 
 void RanetBoundaryTest::readsPackedIndicatorFields()

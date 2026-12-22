@@ -2,6 +2,15 @@
     <qresource prefix="/">
         <file>empty.qml</file>
         <file>viewer.qss</file>
+        <file>icons/aircraft.svg</file>
+        <file>icons/cockpit.svg</file>
+        <file>icons/links.svg</file>
+        <file>icons/inspect.svg</file>
+        <file>icons/network.svg</file>
+        <file>icons/receive.svg</file>
+        <file>icons/send.svg</file>
+        <file>icons/chevron-up.svg</file>
+        <file>icons/chevron-down.svg</file>
         <file>ExternalWindowCaptureLayer.qml</file>
         <file>DisplayKeyTest.qml</file>
         <file alias="common_qml/qmldir">common_qml.qmldir</file>

@@ -46,6 +46,7 @@ public:
     bool hasUnsavedChanges() const;
     QString lastError() const;
 
+    void swapDocument(BindingManager& other);
     void clear();
     void addBinding(const PropertyBinding& binding);
     PropertyBinding lookup(const QString& id, const QString& property) const;

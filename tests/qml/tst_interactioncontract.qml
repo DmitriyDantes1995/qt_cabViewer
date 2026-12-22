@@ -1,61 +1,34 @@
 import QtQuick 2.15
 import QtTest 1.15
-import "../../../ComponentLibrary/elements/Controls/simple/Tumblers/2Position/Yellow_Tumb" as TwoPosition
-import "../../../ComponentLibrary/elements/Controls/simple/Tumblers/3Position/GraySquareTumbler3Position" as MultiPosition
-import "../../../ComponentLibrary/elements/Controls/simple/Buttons/simple_btn" as Buttons
-import "../../../ComponentLibrary/elements/Controls/simple/Buttons/red_btn" as RedButtons
-import "../../../ComponentLibrary/elements/Controls/simple/Buttons/Brown_btn" as BrownButtons
-import "../../../ComponentLibrary/elements/Controls/simple/Tumblers/2Position/Blue_Tumb" as BlueTumblers
-import "../../../ComponentLibrary/elements/Controls/simple/Tumblers/2Position/GrayTumbler2Position" as GrayTumblers
-import "../../../ComponentLibrary/elements/Controls/simple/Tumblers/2Position/StandardTumbler2Position" as StandardTumblers
-import "../../../ComponentLibrary/elements/Controls/simple/Tumblers/4Position/FourDirectionTumbler4Position" as FourPosition
+import "../../../../WorkSpaceLibGit/WorkspaceLibrary/ComponentLibrary/elements/Controls/simple/Tumblers/2Position/Yellow_Tumb" as TwoPosition
+import "../../../../WorkSpaceLibGit/WorkspaceLibrary/ComponentLibrary/elements/Controls/simple/Tumblers/MultiPositionToggle" as MultiPosition
+import "../../../../WorkSpaceLibGit/WorkspaceLibrary/ComponentLibrary/elements/Controls/simple/Buttons/RoundButton" as Buttons
+import "../../../../WorkSpaceLibGit/WorkspaceLibrary/ComponentLibrary/elements/Controls/simple/Tumblers/2Position/Blue_Tumb" as BlueTumblers
+import "../../../../WorkSpaceLibGit/WorkspaceLibrary/ComponentLibrary/elements/Controls/simple/Tumblers/2Position/UniversalToggleSwitch" as Tumblers
+import "../../../../WorkSpaceLibGit/WorkspaceLibrary/ComponentLibrary/elements/Controls/simple/Tumblers/2Position/StandardTumbler2Position" as StandardTumblers
 
 TestCase {
     id: testCase
     name: "InteractionContract"
+    visible: true
     when: windowShown
     width: 500
     height: 300
     property var controlPanel: panelLoader.item
 
-    TwoPosition.CustomTumbler_Yellow_2pos {
-        id: twoPosition
-        runtimeMode: true
-    }
-
-    MultiPosition.GraySquareTumbler3Position {
-        id: multiPosition
-        x: 150
-        runtimeMode: true
-    }
-
-    Buttons.Simple_btn {
-        id: momentaryButton
-        x: 300
-        runtimeMode: true
-    }
-
-    RedButtons.Red_btn { id: redButton; runtimeMode: true }
-    BrownButtons.Brown_btn { id: brownButton; runtimeMode: true }
-    BlueTumblers.CustomTumbler_Blue_2pos {
-        id: blueTumbler
-        runtimeMode: true
-    }
-    GrayTumblers.GrayTumbler2Position {
-        id: grayTumbler
-        runtimeMode: true
-    }
-    StandardTumblers.StandardTumbler2Position {
-        id: standardTumbler
-        runtimeMode: true
-    }
-    FourPosition.FourDirectionTumbler4Position {
-        id: fourPosition
-        runtimeMode: true
-    }
+    TwoPosition.CustomTumbler_Yellow_2pos { id: twoPosition; runtimeMode: true }
+    MultiPosition.MultiPositionToggle { id: multiPosition; x: 100; runtimeMode: true }
+    Buttons.RoundButton { id: momentaryButton; x: 200; runtimeMode: true }
+    Buttons.RoundButton { id: redButton; x: 300; appearance: "red"; runtimeMode: true }
+    Buttons.RoundButton { id: brownButton; x: 400; appearance: "brownRound"; runtimeMode: true }
+    BlueTumblers.CustomTumbler_Blue_2pos { id: blueTumbler; y: 145; runtimeMode: true }
+    Tumblers.UniversalToggleSwitch { id: grayTumbler; x: 100; y: 145; appearance: "metal"; runtimeMode: true }
+    StandardTumblers.StandardTumbler2Position { id: standardTumbler; x: 200; y: 145; runtimeMode: true }
+    MultiPosition.MultiPositionToggle { id: fourPosition; x: 300; y: 145; appearance: "classicFour"; runtimeMode: true }
     Loader {
         id: panelLoader
-        source: "../../../ComponentLibrary/elements/Controls/Panels/circle_pribor_1.qml"
+        x: 500
+        source: "../../../../WorkSpaceLibGit/WorkspaceLibrary/ComponentLibrary/elements/Controls/Panels/circle_pribor_1.qml"
         onLoaded: item.runtimeMode = true
     }
 
@@ -81,8 +54,8 @@ TestCase {
 
     function init() {
         twoPosition.oN = 0
-        multiPosition.pos = 0
-        momentaryButton.oN = 0
+        multiPosition.value = 0
+        momentaryButton.value = 0
         twoPositionSpy.clear()
         multiPositionSpy.clear()
         buttonSpy.clear()
@@ -91,8 +64,8 @@ TestCase {
 
     function test_programmaticUpdatesStaySilent() {
         twoPosition.setCustomProperty("oN", 1)
-        multiPosition.setCustomProperty("pos", 2)
-        momentaryButton.setCustomProperty("oN", 1)
+        multiPosition.setCustomProperty("value", 2)
+        momentaryButton.setCustomProperty("value", 1)
 
         compare(twoPositionSpy.count, 0)
         compare(multiPositionSpy.count, 0)
@@ -113,85 +86,91 @@ TestCase {
     function test_multiPositionGesture() {
         verify(multiPosition.width > 0 && multiPosition.height > 0)
         compare(multiPosition.runtimeMode, true)
-        multiPosition.advancePositionFromUser()
+        selectDetent(multiPosition, 1)
 
-        compare(multiPosition.pos, 1)
+        compare(multiPosition.value, 1)
         compare(multiPositionSpy.count, 1)
-        compare(multiPositionSpy.signalArguments[0][0], "pos")
+        compare(multiPositionSpy.signalArguments[0][0], "value")
         compare(multiPositionSpy.signalArguments[0][1], 1)
     }
 
     function test_momentaryButtonGesture() {
         verify(momentaryButton.width > 0 && momentaryButton.height > 0)
         compare(momentaryButton.runtimeMode, true)
-        momentaryButton.setPressedFromUser(true)
-        compare(momentaryButton.oN, 1)
+        mousePress(momentaryButton)
+        compare(momentaryButton.value, 1)
         compare(buttonSpy.count, 1)
-        compare(buttonSpy.signalArguments[0][0], "oN")
+        compare(buttonSpy.signalArguments[0][0], "value")
         compare(buttonSpy.signalArguments[0][1], 1)
 
-        momentaryButton.setPressedFromUser(false)
-        compare(momentaryButton.oN, 0)
+        mouseRelease(momentaryButton)
+        compare(momentaryButton.value, 0)
         compare(buttonSpy.count, 2)
-        compare(buttonSpy.signalArguments[1][0], "oN")
+        compare(buttonSpy.signalArguments[1][0], "value")
         compare(buttonSpy.signalArguments[1][1], 0)
     }
 
     function verifyTwoPositionControl(control) {
-        control.oN = 0
+        control.value = 0
         genericSpy.target = control
         genericSpy.signalName = "userPropertyChanged"
         genericSpy.clear()
 
         control.toggleFromUser()
-        compare(control.oN, 1)
+        compare(control.value, 1)
         compare(genericSpy.count, 1)
-        compare(genericSpy.signalArguments[0][0], "oN")
+        compare(genericSpy.signalArguments[0][0], control.valuePropertyName)
         compare(genericSpy.signalArguments[0][1], 1)
 
         control.toggleFromUser()
-        compare(control.oN, 0)
+        compare(control.value, 0)
         compare(genericSpy.count, 2)
         compare(genericSpy.signalArguments[1][1], 0)
     }
 
     function test_additionalTwoPositionControls() {
-        verifyTwoPositionControl(brownButton)
         verifyTwoPositionControl(blueTumbler)
         verifyTwoPositionControl(grayTumbler)
         verifyTwoPositionControl(standardTumbler)
     }
 
-    function test_redMomentaryButton() {
-        redButton.oN = 0
-        genericSpy.target = redButton
-        genericSpy.signalName = "userPropertyChanged"
-        genericSpy.clear()
+    function test_coloredButtons() {
+        for (const control of [redButton, brownButton]) {
+            control.value = 0
+            genericSpy.target = control
+            genericSpy.signalName = "userPropertyChanged"
+            genericSpy.clear()
+            mousePress(control)
+            compare(control.value, 1)
+            mouseRelease(control)
+            compare(control.value, 0)
+            compare(genericSpy.count, 2)
+            compare(genericSpy.signalArguments[0][0], "value")
+            compare(genericSpy.signalArguments[0][1], 1)
+            compare(genericSpy.signalArguments[1][1], 0)
+        }
+    }
 
-        redButton.setPressedFromUser(true)
-        redButton.setPressedFromUser(false)
-
-        compare(genericSpy.count, 2)
-        compare(genericSpy.signalArguments[0][0], "oN")
-        compare(genericSpy.signalArguments[0][1], 1)
-        compare(genericSpy.signalArguments[1][0], "oN")
-        compare(genericSpy.signalArguments[1][1], 0)
+    function selectDetent(control, index) {
+        const angle = control.angles[index] * Math.PI / 180
+        const radius = Math.min(control.width, control.height) * 0.4
+        mouseClick(control, control.width / 2 + Math.sin(angle) * radius,
+                   control.height / 2 - Math.cos(angle) * radius)
     }
 
     function test_fourPositionControl() {
-        fourPosition.pos = 0
+        fourPosition.value = 0
         genericSpy.target = fourPosition
         genericSpy.signalName = "userPropertyChanged"
         genericSpy.clear()
+        for (const index of [1, 2, 3, 0])
+            selectDetent(fourPosition, index)
 
-        for (var expected = 1; expected <= 4; expected++)
-            fourPosition.advancePositionFromUser()
-
-        compare(fourPosition.pos, 0)
+        compare(fourPosition.value, 0)
         compare(genericSpy.count, 4)
-        compare(genericSpy.signalArguments[2][0], "pos")
+        compare(genericSpy.signalArguments[2][0], "value")
         compare(genericSpy.signalArguments[2][1], 3)
-        compare(genericSpy.signalArguments[3][0], "pos")
+        compare(genericSpy.signalArguments[3][0], "value")
         compare(genericSpy.signalArguments[3][1], 0)
     }
 
@@ -216,8 +195,7 @@ TestCase {
         var controls = [twoPosition, multiPosition, momentaryButton,
                         redButton, brownButton, blueTumbler, grayTumbler,
                         standardTumbler, fourPosition]
-        var properties = ["oN", "pos", "oN", "oN", "oN", "oN", "oN",
-                          "oN", "pos"]
+        var properties = ["oN", "value", "value", "value", "value", "oN", "value", "oN", "value"]
         for (var index = 0; index < controls.length; index++)
             compare(controls[index].propertySchema[properties[index]].access,
                     "readWrite")

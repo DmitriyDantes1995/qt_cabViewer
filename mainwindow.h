@@ -14,7 +14,6 @@ class QComboBox;
 class QCheckBox;
 class QStackedWidget;
 class QTableWidget;
-class QHBoxLayout;
 
 class MainWindow : public QMainWindow {
     Q_OBJECT
@@ -27,37 +26,57 @@ protected:
     void closeEvent(QCloseEvent* event) override;
 private slots:
     void openBindingEditor();
+    void reloadAppearance();
 
 private:
     using Mode = ModelDataBridge::OperatingMode;
-    enum Page { Panel, Files, Bindings, Inspector, Network };
+    enum Page { Files, Panel, Bindings, Inspector, Network };
     const QString m_simulationRmp;
+    QVariantMap m_colors;
     ComponentLibrarySettings m_library;
     ReadRanet* m_readRanet;
     QThread* m_ranetThread;
     ModelDataBridge* m_bridge;
-    BindingManager* m_bindingManager;
+    BindingManager* activeBindings() const { return m_bridge->bindingsForView(activeView()); }
+    QPushButton* m_exportBindings;
     SimplifiedCabView* m_cabView;
     QPointer<SceneWindow> m_external;
     int m_externalSceneCounter = 0;
     QStringList m_loadedRmpPaths;
     QString m_catalogError, m_connectionError, m_viewName = "Main View", m_id, m_key;
-    int m_duplicates = 0, m_issues = 0, m_writable = 0;
+    int m_issues = 0, m_writable = 0;
     Mode m_target = Mode::Read;
     bool m_connected = false, m_connecting = false, m_loading = false;
 
     QStackedWidget* m_pages;
     QList<QPushButton*> m_nav, m_modes;
-    QLabel *m_title, *m_caption, *m_help, *m_status, *m_count, *m_filename, *m_zoom, *m_total;
-    QLabel *m_scenePathLabel, *m_bindingsPathLabel, *m_rmpPathLabel, *m_catalogStatus, *m_libraryPath;
+    QLabel *m_title, *m_modeLabel, *m_help, *m_status, *m_count, *m_filename, *m_zoom, *m_total;
+    struct ProjectFile {
+        QLabel *state, *name, *path;
+        QPushButton *browse;
+        void display(const QStringList& paths, bool showPaths, bool ready, const QString& emptyText);
+    };
+    ProjectFile m_libraryFile, m_sceneFile, m_mapFile, m_bindingFile;
+    QLabel *m_catalogStatus, *m_projectHint, *m_preview, *m_previewTitle, *m_aircraft;
+    QWidget *m_modeRail, *m_footer;
+    QCheckBox* m_showPaths;
+    QList<QPushButton*> m_launch;
+    QList<QLabel*> m_launchHint;
+    void updateProject();
+    void updatePreview();
     QLabel *m_check, *m_ranetStatusLabel, *m_details, *m_value, *m_source, *m_selection, *m_feedback;
     QLineEdit *m_ranetMemoryNameEdit, *m_search;
     QSpinBox* m_ranetModelIndexSpinBox;
     QCheckBox* m_isolated;
     QComboBox *m_cockpitLanguage, *m_speed, *m_property, *m_views;
-    QPushButton *m_pause, *m_step, *m_ranetConnectionButton, *m_loadRmp, *m_panelButton, *m_return, *m_bind,
+    QPushButton *m_pause, *m_step, *m_ranetConnectionButton, *m_panelButton, *m_return, *m_bind,
         *m_mark;
-    QWidget* m_cycle;
+    QWidget *m_cycle, *m_side;
+    QLabel *m_noResults, *m_action, *m_purpose;
+    QCheckBox* m_commandsOnly;
+    QPushButton *m_focus, *m_externalButton, *m_toggle;
+    void filterComponents();
+    void updateZoomLabel();
     QTableWidget* m_components;
     BindingEditorWidget* m_bindingEditor;
     PanelInspectorWidget* m_inspector;
@@ -78,7 +97,7 @@ private:
     void refreshValues();
     void refreshInspector();
     void bindViewSettings(SimplifiedCabView* view);
-    SceneWindow* createPanelWindow(const QString& scenePath);
+    SceneWindow* createPanelWindow(const QString& scenePath, bool transfer = false);
     void openCurrentSceneAsPanelWindow();
     void returnPanel(SceneWindow* window);
     void saveSession();
@@ -89,7 +108,6 @@ private:
     void loadBindingsManually();
     void exportBindingsAs();
     void saveBindings();
-    void updateBindingsPathLabel();
     void showBindingsError(const QString& action, const QString& filePath);
     void selectComponentLibrary();
 };

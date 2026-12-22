@@ -9,12 +9,12 @@
 #include <QToolBar>
 #include <QAction>
 
-SceneWindow::SceneWindow(const QString& title, QWidget* parent, BindingManager* bindings)
+SceneWindow::SceneWindow(const QString& title, QWidget* parent)
     : QMainWindow(parent, Qt::Window)
     , m_viewName(title)
 {
     m_cabView = new SimplifiedCabView(this);
-    m_bindings = bindings ? bindings : new BindingManager(this);
+    m_bindings = new BindingManager(this);
     connect(m_cabView, &SimplifiedCabView::sceneRestorationFailed, this,
             [this](const QStringList& errors) {
         QMessageBox::warning(this, tr("Не удалось загрузить сцену"), errors.join('\n'));
@@ -39,12 +39,16 @@ SimplifiedCabView* SceneWindow::cabView() const
     return m_cabView;
 }
 
-bool SceneWindow::loadScene(const QString& filePath, bool reuseBindings)
+bool SceneWindow::loadScene(const QString& filePath, BindingManager* transfer)
 {
-    // Moving the current main scene reuses its working bindings document,
-    // including a custom save path and any edits that could not be saved.
-    return m_cabView->loadJsonScene(filePath, reuseBindings ? nullptr : m_bindings);
+    if (!transfer)
+        return m_cabView->loadJsonScene(filePath, m_bindings);
+    if (!m_cabView->loadJsonScene(filePath))
+        return false;
+    m_bindings->swapDocument(*transfer);
+    return true;
 }
+
 QString SceneWindow::viewName() const
 {
     return m_viewName;
@@ -85,6 +89,12 @@ void SceneWindow::openInspector()
     m_inspector = new PanelInspectorWidget(this);
     m_inspector->setWindowFlag(Qt::Window);
     connect(m_inspector, &PanelInspectorWidget::editRequested, this, &SceneWindow::editRequested);
+    connect(m_inspector, &PanelInspectorWidget::panelRequested, this, [this](const QString& id, const QString&) {
+        m_cabView->highlightObject(id);
+        m_cabView->focusObject(id);
+        raise();
+        activateWindow();
+    });
     m_inspector->setAttribute(Qt::WA_DeleteOnClose);
     m_inspector->setWindowTitle(tr("Инспектор · ") + windowTitle());
     m_inspector->resize(900, 500);

@@ -1,4 +1,4 @@
-import QtQuick 2.15
+import QtQuick
 
 Item {
     id: root
@@ -13,6 +13,18 @@ Item {
     signal backgroundLoadFailed(string source)
     property var markers: []
     property bool operatorView: false
+    property color selectionColor: palette.link
+
+    Rectangle {
+        objectName: "selectionFrame"
+        enabled: false
+        visible: false
+        z: 10001
+        color: Qt.rgba(root.selectionColor.r, root.selectionColor.g, root.selectionColor.b, 0.08)
+        border.color: root.selectionColor
+        border.width: 2 / root.scale
+        radius: 3 / root.scale
+    }
     Repeater {
         model: root.markers
         Rectangle {
@@ -22,9 +34,21 @@ Item {
             width: modelData.rect.width + 2
             height: modelData.rect.height + 2
             z: 10000
-            color: "transparent"
-            border.width: 1.6 / root.scale
-            border.color: modelData.write ? "#ffc17d" : "#7adbe0"
+            radius: 3 / root.scale
+            color: modelData.write ? "#1affb441" : "transparent"
+            border.width: (modelData.write ? 2 : 1) / root.scale
+            border.color: modelData.write ? "#ffbd5b" : root.selectionColor
+            Rectangle {
+                visible: modelData.write
+                width: 7 / root.scale
+                height: width
+                radius: width / 2
+                color: "#ffbd5b"
+                border.color: "#493014"
+                border.width: 1 / root.scale
+                x: parent.width - width / 2
+                y: -height / 2
+            }
             enabled: false
         }
     }

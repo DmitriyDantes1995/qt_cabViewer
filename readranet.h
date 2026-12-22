@@ -12,6 +12,7 @@
 #include <QVariant>
 #include <QStringList>
 #include <QByteArray>
+#include <QSet>
 
 #include "common/ModelCommonHeader.h"
 
@@ -25,6 +26,7 @@ class ReadRanet : public QObject
         QString description;
         QString rmpPath;
         QString rmpFileName;
+        QString qualifiedName(const QString& name) const;
         int offset = 0;
         int bitOffset = 0;
         int bitLength = 0;
@@ -44,6 +46,8 @@ public:
         bool hasSource(const QString& sourceName) const;
         QVariantList sourcesForUi() const;
         QVariantMap sourceInfo(const QString& name) const;
+        bool ambiguous(const QString& name) const { return m_ambiguous.contains(name); }
+        QSet<QString> ambiguousNames() const { return m_ambiguous; }
         int sourceCount() const { return m_sources.size(); }
         bool writable() const { return m_writable; }
         bool matchesModel(int index) const;
@@ -58,6 +62,7 @@ public:
         qint64 m_automaticTimeMs = -1;
         QByteArray m_bytes;
         QMap<QString, SourceInfo> m_sources;
+        QSet<QString> m_ambiguous;
     };
 
     explicit ReadRanet(QObject* parent = nullptr);
@@ -133,7 +138,7 @@ private:
     };
     QQueue<PendingControl> m_pending;
     QMap<QString, int> m_rmpIndices;
-    int m_duplicates = 0;
+    QSet<QString> m_ambiguous;
 
     QMap<QString, SourceInfo> m_sources;
     QMap<QString, int> m_rmpModelSizes;

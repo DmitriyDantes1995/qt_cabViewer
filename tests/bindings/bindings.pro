@@ -6,7 +6,7 @@ INCLUDEPATH += ../..
 include(../../constructor.pri)
 
 SOURCES += tst_bindings.cpp \
-    ../../bindingmanager.cpp ../../bindingeditorwidget.cpp ../../mainwindow.cpp \
+    ../../bindingmanager.cpp ../../bindingeditorwidget.cpp ../../mainwindow.cpp ../../mainwindow_ui.cpp \
     ../../readranet.cpp ../../common/ModelCommonHeader.cpp ../../modeldatabridge.cpp \
     ../../simplifielcabview.cpp ../../scenewindow.cpp ../../panelinspectorwidget.cpp \
     $$sharedDir/componentlibrarysettings.cpp

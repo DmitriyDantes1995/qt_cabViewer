@@ -1,7 +1,10 @@
 #include "simplifielcabview.h"
 #include "componentlibraryimports.h"
 #include "bindingmanager.h"
+#include "scenefile.h"
 #include <QImageReader>
+#include <QHelpEvent>
+#include <QToolTip>
 #include <QSignalBlocker>
 #include "panelshapegeometry.h"
 #include "qscrollbar.h"
@@ -22,7 +25,6 @@ SimplifiedCabView::SimplifiedCabView(QWidget *parent)
     : QWidget(parent)
     , m_panelGeometry(new PanelShapeGeometry(this))
     , m_scrollArea(nullptr)
-    , m_scrollContent(nullptr)
     , m_quickWidget(nullptr)
     , m_rootItem(nullptr)
     , m_zoom(1.0)
@@ -35,15 +37,10 @@ SimplifiedCabView::SimplifiedCabView(QWidget *parent)
     m_quickWidget->setResizeMode(QQuickWidget::SizeRootObjectToView);
     m_quickWidget->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
 
-    m_scrollContent = new QWidget();
-    m_scrollContent->setStyleSheet("background-color: #212830;");
-    QVBoxLayout* contentLayout = new QVBoxLayout(m_scrollContent);
-    contentLayout->setContentsMargins(0, 0, 0, 0);
-    contentLayout->addWidget(m_quickWidget);
-
     m_scrollArea = new QScrollArea(this);
-    m_scrollArea->setStyleSheet("QScrollArea { background-color: #212830; border: none; }");
-    m_scrollArea->setWidget(m_scrollContent);
+    m_scrollArea->setFrameShape(QFrame::NoFrame);
+    m_scrollArea->setObjectName("workspace");
+    m_scrollArea->setWidget(m_quickWidget);
     m_scrollArea->setWidgetResizable(false);
     m_scrollArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     m_scrollArea->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
@@ -59,6 +56,7 @@ SimplifiedCabView::SimplifiedCabView(QWidget *parent)
         if (status != QQuickWidget::Ready)
             return;
         m_rootItem = m_quickWidget->rootObject();
+        m_highlightOverlay = m_rootItem->findChild<QQuickItem*>("selectionFrame");
         m_sceneContentItem = m_rootItem->findChild<QQuickItem*>(QStringLiteral("sceneContent"));
         connect(m_rootItem, SIGNAL(backgroundLoadFailed(QString)), this,
                 SLOT(onBackgroundLoadFailed(QString)), Qt::QueuedConnection);
@@ -93,8 +91,6 @@ void SimplifiedCabView::onBackgroundLoadFailed(const QString& source)
 
 void SimplifiedCabView::updateScrollContentSize()
 {
-    if (!m_scrollContent) return;
-
     int w = m_baseWidth * m_zoom;
     int h = m_baseHeight * m_zoom;
 
@@ -102,9 +98,8 @@ void SimplifiedCabView::updateScrollContentSize()
     if (w > 10000) w = 10000;
     if (h > 10000) h = 10000;
 
-    m_scrollContent->setMinimumSize(w, h);
-    m_scrollContent->resize(w, h);
-
+    m_quickWidget->setMinimumSize(w, h);
+    m_quickWidget->resize(w, h);
 }
 
 void SimplifiedCabView::updateZoom()
@@ -113,7 +108,7 @@ void SimplifiedCabView::updateZoom()
 
     m_rootItem->setScale(m_zoom);
     updateScrollContentSize();
-    emit zoomChanged(qRound(100 * m_zoom / m_fitZoom));
+    emit zoomChanged(zoomPercent());
 }
 
 void SimplifiedCabView::resetView()
@@ -194,6 +189,7 @@ void SimplifiedCabView::wheelEvent(QWheelEvent* event)
 struct SimplifiedCabView::PendingScene
 {
     QQuickItem content;
+    QHash<QUrl, QQmlComponent*> components;
     QMap<QObject*, QString> objectPaths;
     QMap<QString, QObject*> objectsById;
     QString filePath;
@@ -220,16 +216,10 @@ bool SimplifiedCabView::loadJsonScene(const QString& path, BindingManager* bindi
     if (!m_rootItem)
         return fail({tr("Область сцены ещё не готова.")});
 
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly))
-        return fail({file.errorString()});
-    const QByteArray bytes = file.readAll();
-    if (file.error() != QFileDevice::NoError)
-        return fail({file.errorString()});
-    QJsonParseError parseError;
-    const auto doc = QJsonDocument::fromJson(bytes, &parseError);
-    if (parseError.error != QJsonParseError::NoError)
-        return fail({tr("JSON, байт %1: %2").arg(parseError.offset).arg(parseError.errorString())});
+    QString error;
+    const auto groups = SceneFile::read(path, error);
+    if (!error.isEmpty())
+        return fail({error});
 
     PendingScene scene;
     scene.filePath = QFileInfo(path).absoluteFilePath();
@@ -242,23 +232,16 @@ bool SimplifiedCabView::loadJsonScene(const QString& path, BindingManager* bindi
         return fail(errors);
     };
     QVector<QJsonObject> objects;
-    auto collect = [&](auto &&self, const QJsonValue &value) -> void {
-        if (value.isArray()) {
-            for (const auto &entry : value.toArray()) {
-                if (!entry.isObject())
-                    scene.errors << tr("Запись объекта сцены должна быть объектом JSON.");
-                else
-                    objects.append(entry.toObject());
-            }
-        } else if (value.isObject()) {
-            for (const auto &entry : value.toObject()) self(self, entry);
-        } else {
-            scene.errors << tr("Группа сцены должна содержать массив объектов JSON или вложенные группы.");
+    for (const auto& group : groups) {
+        for (const auto& entry : group.second) {
+            auto object = entry.toObject();
+            if (!object.contains("type") && !group.first.isEmpty())
+                object["type"] = group.first;
+            if (!object.contains("stackingOrder"))
+                object["stackingOrder"] = objects.size();
+            objects.append(object);
         }
-    };
-    collect(collect, doc.isArray() ? QJsonValue(doc.array()) : QJsonValue(doc.object()));
-    for (int i = 0; i < objects.size(); ++i)
-        if (!objects[i].contains("stackingOrder")) objects[i]["stackingOrder"] = i;
+    }
     std::stable_sort(objects.begin(), objects.end(), [](const QJsonObject &a, const QJsonObject &b) {
         return a["stackingOrder"].toInt() < b["stackingOrder"].toInt();
     });
@@ -271,10 +254,11 @@ bool SimplifiedCabView::loadJsonScene(const QString& path, BindingManager* bindi
 
     // Bindings are prepared only after all scene resources have restored. A
     // bindings failure keeps both the old scene and its valid save destination.
-    if (bindings && !bindings->loadForScene(scene.filePath)) {
-        const QFileInfo info(scene.filePath);
-        return rejectPending({info.absolutePath() + "/" + info.completeBaseName()
-                     + ".bindings.json: " + bindings->lastError()});
+    if (bindings) {
+        // sceneChanged publishes the new objects and their bindings as one transaction.
+        const QSignalBlocker staging(bindings);
+        if (!bindings->loadForScene(scene.filePath))
+            return rejectPending({SceneFile::bindingsPath(QFileInfo(scene.filePath)) + ": " + bindings->lastError()});
     }
 
     QQuickItem* sceneParent = m_sceneContentItem ? m_sceneContentItem : m_rootItem;
@@ -371,16 +355,20 @@ void SimplifiedCabView::createObject(const QJsonObject& obj, PendingScene& scene
         return;
     }
 
-    QQmlComponent component(m_quickWidget->engine(), hasShape ? QUrl("qrc:/BackgroundShapeInstance.qml") : QUrl::fromLocalFile(path));
-    if (!component.isReady()) {
-        scene.errors << obj["name"].toString() + ".componentPath: " + serializedPath + ": " + component.errorString();
+    // Reuse component definitions within this load only. A reload can point to another library.
+    const auto url = hasShape ? QUrl("qrc:/BackgroundShapeInstance.qml") : QUrl::fromLocalFile(path);
+    auto*& component = scene.components[url];
+    if (!component)
+        component = new QQmlComponent(m_quickWidget->engine(), url, &scene.content);
+    if (!component->isReady()) {
+        scene.errors << obj["name"].toString() + ".componentPath: " + serializedPath + ": " + component->errorString();
         qWarning() << scene.errors.constLast();
         return;
     }
-    QObject* object = component.create();
+    QObject* object = component->create();
     QQuickItem* item = qobject_cast<QQuickItem*>(object);
     if (!item) {
-        scene.errors << obj["name"].toString() + ".componentPath: creation failed: " + component.errorString();
+        scene.errors << obj["name"].toString() + ".componentPath: creation failed: " + component->errorString();
         delete object;
         return;
     }
@@ -623,7 +611,12 @@ bool SimplifiedCabView::eventFilter(QObject* watched, QEvent* event)
     if (m_operator && watched == m_quickWidget) {
         const auto componentAt = [this](const QPointF& point) {
             QQuickItem* hit = nullptr;
+            // Channels are grouped by component. Hit-test a multi-channel instrument only once.
+            QString last;
             for (const auto& ch : std::as_const(m_channels)) {
+                if (last == ch.id)
+                    continue;
+                last = ch.id;
                 auto* item = qobject_cast<QQuickItem*>(objectById(ch.id));
                 if (!item || !item->isVisible() || item->opacity() <= 0
                     || !item->contains(item->mapFromScene(point)))
@@ -635,6 +628,32 @@ bool SimplifiedCabView::eventFilter(QObject* watched, QEvent* event)
             }
             return hit;
         };
+        if (event->type() == QEvent::ToolTip) {
+            auto* help = static_cast<QHelpEvent*>(event);
+            auto* hit = componentAt(help->pos());
+            if (!hit) {
+                QToolTip::hideText();
+                return true;
+            }
+            const auto id = hit->property("my_id").toString();
+            QStringList lines { componentTitle(id) };
+            const auto caption = componentCaption(id);
+            if (!caption.isEmpty())
+                lines << caption;
+            for (const auto& ch : std::as_const(m_channels)) {
+                if (ch.id != id)
+                    continue;
+                if (lines.size() >= 5) {
+                    lines << tr("Остальные свойства — в списке приборов");
+                    break;
+                }
+                lines << ch.title + " · " + ch.label(hit->property(ch.key.toUtf8()));
+            }
+            lines << (writable(id) ? commandHint(id) : tr("Щелчок покажет свойства без записи"));
+            QToolTip::showText(help->globalPos(), lines.join("\n").toHtmlEscaped().replace("\n", "<br>"),
+                               m_quickWidget, hit->mapRectToScene(hit->boundingRect()).toAlignedRect());
+            return true;
+        }
         if (event->type() == QEvent::Wheel) {
             auto* wheel = static_cast<QWheelEvent*>(event);
             if (wheel->modifiers() & Qt::ControlModifier) {
@@ -679,6 +698,13 @@ bool SimplifiedCabView::eventFilter(QObject* watched, QEvent* event)
                     return !m_writable.contains(hit->property("my_id").toString());
                 }
                 return true;
+            }
+            if (event->type() == QEvent::MouseMove && !mouse->buttons()) {
+                auto* hit = componentAt(mouse->position());
+                const auto shape = !hit ? Qt::OpenHandCursor
+                    : writable(hit->property("my_id").toString()) ? Qt::PointingHandCursor : Qt::WhatsThisCursor;
+                if (m_quickWidget->cursor().shape() != shape)
+                    m_quickWidget->setCursor(shape);
             }
             if (m_writable.isEmpty())
                 return true;
@@ -725,37 +751,10 @@ bool SimplifiedCabView::highlightObject(const QString& objectId)
     clearHighlight();
 
     QQuickItem* item = qobject_cast<QQuickItem*>(objectById(objectId));
-    if (!item || !m_rootItem || !m_quickWidget || !m_quickWidget->engine())
+    if (!item || !m_highlightOverlay)
         return false;
-
-    QQmlComponent component(m_quickWidget->engine());
-    component.setData(R"(
-        import QtQuick 2.15
-        Rectangle {
-            color: "#0800dfff"
-            border.color: "#00dfff"
-            border.width: 3
-            radius: 3
-            enabled: false
-        }
-    )", QUrl(QStringLiteral("qrc:/BindingEditorHighlight.qml")));
-
-    QObject* overlayObject = component.create();
-    QQuickItem* overlay = qobject_cast<QQuickItem*>(overlayObject);
-    if (!overlay) {
-        qWarning() << "Cannot create binding editor highlight overlay:"
-                   << component.errorString();
-        delete overlayObject;
-        return false;
-    }
-
-    overlay->setParent(m_rootItem);
-    overlay->setParentItem(m_rootItem);
-    overlay->setAcceptedMouseButtons(Qt::NoButton);
-    overlay->setZ(std::numeric_limits<qreal>::max());
 
     m_highlightedItem = item;
-    m_highlightOverlay = overlay;
     m_highlightedObjectId = objectId;
 
     connectHighlightTracking();
@@ -769,12 +768,8 @@ void SimplifiedCabView::clearHighlight()
         disconnect(connection);
     m_highlightConnections.clear();
 
-    if (m_highlightOverlay) {
+    if (m_highlightOverlay)
         m_highlightOverlay->setVisible(false);
-        m_highlightOverlay->deleteLater();
-    }
-
-    m_highlightOverlay.clear();
     m_highlightedItem.clear();
     m_highlightedObjectId.clear();
 }
@@ -903,6 +898,18 @@ QStringList SimplifiedCabView::customPropertiesForObject(const QString& objectId
 
     return customProps.keys();
 }
+namespace {
+QString propertyTitle(const QString& key, const QVariantMap& metadata)
+{
+    const auto title = metadata.value("displayName", metadata.value("label")).toString();
+    if (title.isEmpty())
+        return key;
+    if (title == "Value" && metadata.value("type") == "enum")
+        return "Положение";
+    return QCoreApplication::translate("ComponentProperties", title.toUtf8());
+}
+}
+
 QVariantList SimplifiedCabView::objectsForUi() const
 {
     QVariantList result;
@@ -918,27 +925,12 @@ QVariantList SimplifiedCabView::objectsForUi() const
         item["type"] = obj->property("my_type").toString();
         item["subtype"] = obj->property("my_subtype").toString();
 
-        QVariantMap customProps = obj->property("customProperties").toMap();
-        const QVariantMap propertySchema = obj->property("propertySchema").toMap();
-        const bool schemaDefinesBindingContract = !propertySchema.isEmpty();
-
         QVariantList properties;
-        for (auto propIt = customProps.constBegin(); propIt != customProps.constEnd(); ++propIt) {
-            // Components with schema explicitly opt into metadata-driven
-            // binding suggestions. Components without schema retain the old
-            // show-all behavior for backward compatibility.
-            if (schemaDefinesBindingContract) {
-                const QVariantMap metadata = propertySchema.value(propIt.key()).toMap();
-                if (!metadata.value(QStringLiteral("bindable"), false).toBool())
-                    continue;
-            }
-            QVariantMap prop;
-            prop["name"] = propIt.key();
-            const QVariantMap metadata = propertySchema.value(propIt.key()).toMap();
-            prop["displayName"] = metadata.value("displayName",
-                                                metadata.value("label", propIt.key()));
-            prop["value"] = propIt.value();
-            properties.append(prop);
+        const auto fields = m_bindingSchema.value(it.key());
+        for (auto field = fields.cbegin(); field != fields.cend(); ++field) {
+            properties.append(QVariantMap { { "name", field.key() },
+                { "displayName", propertyTitle(field.key(), field.value()) },
+                { "value", obj->property(field.key().toUtf8()) } });
         }
 
         item["properties"] = properties;
@@ -965,6 +957,8 @@ void SimplifiedCabView::clearScene()
     m_objectPaths.clear();
     m_objectsById.clear();
     m_channels.clear();
+    m_bindingSchema.clear();
+    m_writable.clear();
     m_rootItem->setProperty("markers", QVariantList());
     m_sceneFilePath.clear();
     m_restorationErrors.clear();
@@ -1068,18 +1062,34 @@ void SimplifiedCabView::setDisplayTestEnabled(bool enabled)
     }
 }
 
+void SimplifiedCabView::setAppearance(const QVariantMap& colors)
+{
+    m_quickWidget->setClearColor(QColor(colors["workspace"].toString()));
+    m_rootItem->setProperty("selectionColor", QColor(colors["link"].toString()));
+}
+
 void SimplifiedCabView::setOperatorView(bool enabled)
 {
     m_operator = enabled;
     m_rootItem->setProperty("operatorView", enabled);
-    m_quickWidget->setClearColor(QColor(enabled ? "#212830" : "#1a1a1a"));
     if (enabled) {
+        m_quickWidget->setMouseTracking(true);
         m_quickWidget->installEventFilter(this);
         fitPanel();
     } else {
         m_quickWidget->removeEventFilter(this);
         resetView();
     }
+}
+
+QImage SimplifiedCabView::scenePreview() const
+{
+    // One snapshot when opening the project. Avoid a full GPU readback of a zoomed-in canvas.
+    const auto pixels = m_quickWidget->size() * m_quickWidget->devicePixelRatioF();
+    if (scenePath().isEmpty() || qint64(pixels.width()) * pixels.height() > 4096 * 2160)
+        return {};
+    // QWidget::grab delivers pending resize events even if the user has not opened the panel yet.
+    return m_quickWidget->grab().toImage();
 }
 
 void SimplifiedCabView::fitPanel()
@@ -1124,10 +1134,87 @@ void SimplifiedCabView::focusObject(const QString& id)
     m_scrollArea->verticalScrollBar()->setValue(qRound(point.y() * m_zoom) - mid.y());
 }
 
-void SimplifiedCabView::setWritableObjects(const QSet<QString>& ids)
+void SimplifiedCabView::setWritableProperties(const QHash<QString, QStringList>& properties)
 {
-    m_writable = ids;
+    if (m_writable == properties)
+        return;
+    m_writable = properties;
+    m_quickWidget->unsetCursor();
     setMarkers(m_markers);
+}
+
+QString SimplifiedCabView::commandHint(const QString& id) const
+{
+    const auto commands = m_writable.value(id);
+    if (commands.isEmpty())
+        return {};
+    const auto* object = objectById(id);
+    if (!object)
+        return {};
+    const auto hint = object->property("componentInfo").toMap().value("interaction").toString();
+    QStringList actions;
+    for (const auto& key : commands) {
+        const auto* field = bindingMetadata(id, key);
+        if (field && !field->value("action").toString().isEmpty())
+            actions << field->value("action").toString();
+    }
+    if (!actions.isEmpty())
+        return (hint.isEmpty() ? QString() : hint + " · ") + actions.join(" / ");
+    if (!hint.isEmpty())
+        return hint;
+    return tr("Щёлкните по прибору, чтобы переключить");
+}
+
+QString SimplifiedCabView::componentCaption(const QString& id) const
+{
+    auto* item = objectById(id);
+    if (!item)
+        return {};
+    const auto description = item->property("componentInfo").toMap().value("description").toString();
+    if (!description.isEmpty())
+        return description;
+    const auto text = item->property("m_text").toString();
+    const auto labels = item->property("m_textTranslations").toMap();
+    return labels.value(text).toMap().value("ru").toString().simplified();
+}
+
+QPixmap SimplifiedCabView::componentPreview(const QString& id, const QSize& size) const
+{
+    const auto* item = qobject_cast<QQuickItem*>(objectById(id));
+    if (!item || !item->isVisible())
+        return {};
+    const QRectF bounds = item->mapRectToItem(m_rootItem, item->boundingRect());
+    if (bounds.isEmpty())
+        return {};
+    // Render small controls at thumbnail resolution in the hidden panel. Do not pan or zoom
+    // an operator's visible (possibly detached) view, or change the scroll area geometry.
+    const auto origin = m_rootItem->position();
+    const auto scale = m_rootItem->scale();
+    const auto ratio = m_quickWidget->devicePixelRatioF();
+    const auto canvas = m_quickWidget->size() * ratio;
+    if (qint64(canvas.width()) * canvas.height() > 4096 * 2160) {
+        const auto region = item->mapRectToScene(item->boundingRect()).toAlignedRect();
+        return m_quickWidget->grab(region).scaled(size * ratio, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    }
+    const auto fit = qMin(size.width() / bounds.width(), size.height() / bounds.height());
+    const bool magnify = !m_quickWidget->isVisible() && scale < fit;
+    if (magnify) {
+        m_rootItem->setScale(fit);
+        m_rootItem->setPosition(-bounds.topLeft() * fit);
+    }
+    const QRect region = item->mapRectToScene(item->boundingRect()).toAlignedRect().intersected(m_quickWidget->rect());
+    const QRect pixels(region.topLeft() * ratio, region.size() * ratio);
+    const auto frame = m_quickWidget->grabFramebuffer();
+    auto image = pixels.isEmpty() || frame.isNull() ? QPixmap() : QPixmap::fromImage(frame.copy(pixels));
+    if (magnify) {
+        m_rootItem->setPosition(origin);
+        m_rootItem->setScale(scale);
+    }
+    if (image.isNull())
+        return {};
+    image = image.scaled(size * ratio, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    image.setDevicePixelRatio(ratio);
+    return image;
 }
 
 void SimplifiedCabView::setMarkers(bool showAll)
@@ -1158,18 +1245,17 @@ QString SimplifiedCabView::componentTitle(const QString& id) const
         return id;
     const auto type = object->property("my_type").toString();
     const auto subtype = object->property("my_subtype").toString();
+    const auto title = object->property("componentInfo").toMap().value("title").toString();
+    if (!title.isEmpty())
+        return title;
     const auto text = object->property("m_text").toString().simplified();
     if (!text.isEmpty())
         return text;
-    static const QMap<QString, QString> titles { { "Su30LandingGear", "Шасси" }, { "Su30Clock", "Часы" },
-        { "Su30RudderTrimToggle", "Триммер РН" }, { "Su30YellowToggle3", "Ближний / дальний" },
-        { "Su30FuelIndicator", "Топливо" }, { "Su30HdgBaroDisplay", "HDG / BARO" },
-        { "Su30RetractExtend", "Носки крыла" }, { "Su30HydraulicIndicator", "Гидросистема" },
+    // Instance captions for the original panel, whose drawing stores only technical IDs.
+    static const QMap<QString, QString> titles {
         { "Su30TrainSelector", "Серия" }, { "Su30TargetType", "Тип цели" }, { "TpGain", "Усиление" },
-        { "Su30HmtdsBright", "Яркость" }, { "Su30MasterArmSwitch", "Главный выключатель" },
-        { "Su30RingToggle", "Охлаждение" }, { "EngineRpmIndicator", "Обороты двигателей" },
-        { "AngleOfAttackLoadFactorIndicator", "Угол атаки и перегрузка" },
-        { "WingConfigurationFace", "Крыло и шасси" }, { "clin", "Клин" }, { "Simple_btn_1", "Сброс" },
+        { "Su30RingToggle", "Охлаждение" },
+        { "Simple_btn_1", "Сброс" },
         { "Simple_btn_2", "Визуальная коррекция" }, { "Simple_btn_3", "Контроль гидроаккумулятора" },
         { "VerticalScaleIndicator_1", "Левый тормоз" }, { "VerticalScaleIndicator_2", "Правый тормоз" },
         { "VerticalScaleIndicator_3", "Гидроаккумулятор" },
@@ -1185,8 +1271,8 @@ QString SimplifiedCabView::componentTitle(const QString& id) const
         { "RectangularIndicator_2", "Бленкер взрыва" } };
     if (type == "Su30Mfd" || subtype == "Su30Mfd")
         return object->property("x").toReal() < m_baseWidth / 2 ? tr("Левый МФИ") : tr("Правый МФИ");
-    return titles.value(
-        id, titles.value(id.section('_', 0, 0), titles.value(subtype, titles.value(type, id))));
+    const auto fallback = !subtype.isEmpty() ? subtype : !type.isEmpty() ? type : id;
+    return titles.value(id, titles.value(id.section('_', 0, 0), titles.value(subtype, titles.value(type, fallback))));
 }
 
 const SimplifiedCabView::Channel* SimplifiedCabView::channel(const QString& id, const QString& key) const
@@ -1197,106 +1283,116 @@ const SimplifiedCabView::Channel* SimplifiedCabView::channel(const QString& id, 
     return nullptr;
 }
 
+const QVariantMap* SimplifiedCabView::bindingMetadata(const QString& id, const QString& key) const
+{
+    const auto fields = m_bindingSchema.constFind(id);
+    if (fields == m_bindingSchema.cend())
+        return nullptr;
+    const auto field = fields->constFind(key);
+    return field == fields->cend() ? nullptr : &field.value();
+}
+
 void SimplifiedCabView::collectChannels()
 {
     m_channels.clear();
+    m_bindingSchema.clear();
     for (auto it = m_objectsById.cbegin(); it != m_objectsById.cend(); ++it) {
         auto* obj = it.value();
         const auto schema = obj->property("propertySchema").toMap();
         const auto custom = obj->property("customProperties").toMap();
-        auto keys = obj->property("buttonNames").value<QJSValue>().toVariant().toStringList();
-        if (custom.contains("feButton"))
-            keys = { "brightnessMinus", "brightnessPlus", "feButton" };
-        for (auto prop = custom.cbegin(); prop != custom.cend(); ++prop) {
+        const auto pulses = obj->property("componentInfo").toMap().value("pulseSequence").toStringList();
+        auto& fields = m_bindingSchema[it.key()];
+        auto keys = custom.keys();
+        const auto order = [&schema](const QString& key) {
+            return schema.value(key).toMap().value("order", 1000).toInt();
+        };
+        std::stable_sort(keys.begin(), keys.end(), [&](const QString& a, const QString& b) {
+            return order(a) < order(b);
+        });
+        for (const auto& key : keys) {
+            const auto meta = schema.value(key).toMap();
+            // Old scenes without a schema still expose their serialized fields for manual binding.
+            if (!schema.isEmpty() && !meta.value("bindable").toBool())
+                continue;
+            fields.insert(key, meta);
             Channel ch;
             ch.id = it.key();
-            ch.key = prop.key();
-            const auto meta = schema.value(ch.key).toMap();
-            ch.bindable = meta.value("bindable").toBool();
-            if (!ch.bindable)
-                continue;
-            const auto type = meta.value("type").toString();
+            ch.key = key;
+            ch.title = propertyTitle(key, meta);
+            ch.unit = meta.value("unit").toString();
+            ch.format = meta.value("format").toString();
+            ch.intervalMs = qMax(1, meta.value("intervalMs", 1000).toInt());
+            ch.reverse = meta.value("reverse").toBool();
+            const auto type = meta.value("type").toString().toLower();
             if (type == "bool" || type == "boolean") {
                 ch.positions = { QVariantMap { { "value", false }, { "label", "Выкл." } },
                     QVariantMap { { "value", true }, { "label", "Вкл." } } };
             } else if (type == "enum") {
-                ch.positions = meta.value("values").toList();
-                if (ch.positions.isEmpty() || ch.key == "fitMode")
+                ch.positions = meta.value("values", meta.value("options")).toList();
+                if (ch.positions.isEmpty())
                     continue;
-                ch.pulse = keys.indexOf(ch.key);
-                ch.pulseCount = keys.size();
             } else if (type == "number") {
-                QVariant lo = meta.value("min"), hi = meta.value("max");
-                if (!hi.isValid() && ch.key.endsWith("Value")) {
-                    const auto prefix = ch.key.chopped(5);
-                    lo = custom.value(prefix + "InputMin");
-                    hi = custom.value(prefix + "InputMax");
-                }
-                if (!hi.isValid() && ch.key == "value") {
-                    lo = custom.value("minimumValue");
-                    hi = custom.value("maximumValue");
-                }
-                if (ch.key == "hdg" || ch.key == "baro") {
-                    lo = 0;
-                    hi = 359;
-                }
-                if (!hi.isValid() || !lo.isValid())
+                bool lo = false, hi = false;
+                ch.minimum = meta.value("min").toDouble(&lo);
+                ch.maximum = meta.value("max").toDouble(&hi);
+                if (!lo || !hi || !qIsFinite(ch.minimum) || !qIsFinite(ch.maximum) || ch.maximum <= ch.minimum)
                     continue;
-                ch.minimum = lo.toDouble();
-                ch.maximum = hi.toDouble();
-                if (ch.minimum == 0 && (ch.maximum == 1 || ch.maximum == 2))
-                    for (int i = 0; i <= int(ch.maximum); ++i)
-                        ch.positions.append(QVariantMap { { "label", QString::number(i) }, { "value", i } });
-            } else
+                ch.step = meta.value("step").toDouble();
+                if (!qIsFinite(ch.step) || ch.step < 0)
+                    ch.step = 0;
+                // Enumerate small stepped controls, sweep larger instrument scales.
+                if (ch.step > 0 && (ch.maximum - ch.minimum) / ch.step <= 31) {
+                    const int last = qCeil((ch.maximum - ch.minimum) / ch.step - 1e-9);
+                    for (int i = 0; i <= last; ++i) {
+                        const double value = i == last ? ch.maximum : ch.minimum + i * ch.step;
+                        ch.positions.append(QVariantMap { { "label", QString::number(value) }, { "value", value } });
+                    }
+                }
+            } else {
                 continue;
+            }
+            if (ch.positions.size() == 2) {
+                ch.pulse = pulses.indexOf(key);
+                ch.pulseCount = pulses.size();
+            }
             m_channels.append(ch);
         }
     }
 }
 
-QVariant SimplifiedCabView::Channel::sample(qint64 elapsed) const
+QVariant SimplifiedCabView::Channel::sample(qint64 elapsed, bool stepping) const
 {
     if (pulse >= 0) {
-        const int interval = pulseCount > 3 ? 400 : 1200;
-        return int((elapsed / interval) % pulseCount == pulse && elapsed % interval < interval * 2 / 3);
+        const int interval = stepping ? 1000 : pulseCount > 3 ? 400 : 1200;
+        const bool pressed = (elapsed / interval) % pulseCount == pulse
+            && (stepping || elapsed % interval < interval * 2 / 3);
+        return positions.at(int(pressed)).toMap().value("value");
     }
-    const auto second = elapsed / 1000;
     if (!positions.isEmpty()) {
-        int position = second % positions.size();
-        if (id.startsWith("Su30LandingGear"))
-            position = (second / 3) % 2;
-        if (key.endsWith("GearOn"))
-            position = 1 - (second / 3) % 2;
-        return positions.at(position).toMap().value("value");
+        const auto index = (elapsed / intervalMs) % positions.size();
+        return positions.at(reverse ? positions.size() - 1 - index : index).toMap().value("value");
     }
     const double ratio = (1.0 - std::cos((elapsed % 10000) * M_PI / 5000.0)) * .5;
-    return minimum + (maximum - minimum) * ratio;
+    const double value = minimum + (maximum - minimum) * ratio;
+    if (step <= 0 || value == maximum)
+        return value;
+    return qMin(maximum, minimum + std::round((value - minimum) / step) * step);
 }
 
 QString SimplifiedCabView::Channel::label(const QVariant& value) const
 {
     if (!value.isValid())
         return QStringLiteral("—");
-    if (id.startsWith("Su30LandingGear"))
-        return value.toInt() == 0 ? "Выпущены" : "Убраны";
-    if (id.startsWith("Su30RudderTrimToggle"))
-        return QStringList { "Влево", "Нейтраль", "Вправо" }.value(value.toInt());
-    if (id.startsWith("Su30YellowToggle3"))
-        return QStringList { "Дальний", "Авто", "Ближний" }.value(value.toInt());
-    if (key == "visualVariant")
-        return value.toBool() ? "Верхнее" : "Среднее";
-    if (key.endsWith("Seconds"))
+    if (format == "time")
         return QTime(0, 0).addSecs(value.toInt()).toString("HH:mm:ss");
-    static const QMap<QString, QString> names { { "On", "Вкл." }, { "Off", "Выкл." }, { "Up", "Вверх" },
-        { "Down", "Вниз" }, { "Released", "Отпущена" }, { "Pressed", "Нажата" }, { "Position 0", "Выкл." },
-        { "Position 1", "Вкл." } };
     for (const auto& pos : positions) {
         const auto p = pos.toMap();
         if (p.value("value") == value) {
             const auto s = p.value("label").toString();
-            return names.value(s, s);
+            return s.isEmpty() ? value.toString() : QCoreApplication::translate("ComponentProperties", s.toUtf8());
         }
     }
-    return value.metaType().id() == QMetaType::Double ? QString::number(value.toDouble(), 'g', 5)
-                                                      : value.toString();
+    const auto number = value.metaType().id() == QMetaType::Double
+        ? QString::number(value.toDouble(), 'g', 5) : value.toString();
+    return unit.isEmpty() ? number : number + " " + unit;
 }

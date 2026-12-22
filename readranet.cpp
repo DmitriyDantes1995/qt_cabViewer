@@ -405,6 +405,7 @@ void ReadRanet::publishSnapshot()
 {
     Snapshot snapshot;
     snapshot.m_sources = m_sources;
+    snapshot.m_ambiguous = m_ambiguous;
     snapshot.m_indices = m_rmpIndices.values();
     if (m_connected && m_modelBuffer) {
         const auto& h = m_modelBuffer->ModelHeader;
@@ -640,10 +641,7 @@ void ReadRanet::loadSourcesFromRmpFiles(const QStringList& filePaths)
     ReadRanet candidate;
     for (const auto& path : filePaths) {
         const auto fullPath = QFileInfo(path).absoluteFilePath();
-        const int duplicatesBefore = candidate.m_duplicates;
-        const bool hasNewFields = candidate.loadRmpFile(path, true);
-        if (!candidate.m_rmpLayoutsComplete.value(fullPath)
-            || (!hasNewFields && candidate.m_duplicates == duplicatesBefore)
+        if (!candidate.loadRmpFile(path, true) || !candidate.m_rmpLayoutsComplete.value(fullPath)
             || candidate.m_rmpIndices.value(fullPath, 0) < 0) {
             emit catalogResult(
                 filePaths, tr("Не удалось прочитать карту %1. Предыдущий набор сохранён.").arg(path), 0);
@@ -660,10 +658,19 @@ void ReadRanet::loadSourcesFromRmpFiles(const QStringList& filePaths)
     m_rmpIndices.swap(candidate.m_rmpIndices);
     m_rmpModelSizes.swap(candidate.m_rmpModelSizes);
     m_rmpLayoutsComplete.swap(candidate.m_rmpLayoutsComplete);
-    m_duplicates = candidate.m_duplicates;
+    m_ambiguous.swap(candidate.m_ambiguous);
     publishSnapshot();
     emit sourcesChanged();
-    emit catalogResult(filePaths, {}, m_duplicates);
+    emit catalogResult(filePaths, {}, m_ambiguous.size());
+}
+
+QString ReadRanet::SourceInfo::qualifiedName(const QString& name) const
+{
+    // A semicolon cannot occur in an RMP name. The key survives reordering and moving files.
+    QString key = name + ';' + QString::number(offset) + ':' + type;
+    if (type == "bit")
+        key += QStringLiteral(".%1/%2").arg(bitOffset).arg(bitLength);
+    return key;
 }
 
 bool ReadRanet::loadRmpFile(const QString& filePath, bool append)
@@ -677,7 +684,7 @@ bool ReadRanet::loadRmpFile(const QString& filePath, bool append)
 
     m_pending.clear();
     if (!append) {
-        m_duplicates = 0;
+        m_ambiguous.clear();
         m_rmpIndices.clear();
         m_sources.clear();
         m_rmpModelSizes.clear();
@@ -785,15 +792,6 @@ bool ReadRanet::loadRmpFile(const QString& filePath, bool append)
         if (paramId.isEmpty())
             continue;
 
-        if (m_sources.contains(paramId)) {
-            qDebug() << "ReadRanet: duplicate source skipped:"
-                     << paramId
-                     << "from"
-                     << rmpFileName;
-            skippedDuplicates++;
-            continue;
-        }
-
         SourceInfo info;
         info.offset = byteOffset;
         info.type = type;
@@ -803,7 +801,24 @@ bool ReadRanet::loadRmpFile(const QString& filePath, bool append)
         info.rmpPath = rmpPath;
         info.rmpFileName = rmpFileName;
 
-        m_sources.insert(paramId, info);
+        QString key = paramId;
+        if (m_ambiguous.contains(paramId)) {
+            key = info.qualifiedName(paramId);
+        } else if (m_sources.contains(paramId)) {
+            const auto prior = m_sources.value(paramId);
+            const auto previousKey = prior.qualifiedName(paramId);
+            if (previousKey != info.qualifiedName(paramId)) {
+                m_ambiguous.insert(paramId);
+                m_sources.remove(paramId);
+                m_sources.insert(previousKey, prior);
+                key = info.qualifiedName(paramId);
+            }
+        }
+        if (m_sources.contains(key)) {
+            ++skippedDuplicates;
+            continue;
+        }
+        m_sources.insert(key, info);
         loaded++;
     }
 
@@ -811,7 +826,6 @@ bool ReadRanet::loadRmpFile(const QString& filePath, bool append)
         disconnectFromRanet();
         emit connectionFailed(tr("Loaded RMP does not match the connected model."));
     }
-    m_duplicates += skippedDuplicates;
     m_rmpModelSizes.insert(rmpPath, rmpModelSize);
     m_rmpLayoutsComplete.insert(rmpPath, rmpLayoutComplete);
 
@@ -828,7 +842,7 @@ bool ReadRanet::loadRmpFile(const QString& filePath, bool append)
              << "total:"
              << m_sources.size();
 
-    return loaded > 0;
+    return loaded + skippedDuplicates > 0;
 }
 
 bool ReadRanet::hasSource(const QString& sourceName) const

@@ -1,4 +1,6 @@
 #include <QLabel>
+#include <QFrame>
+#include <QButtonGroup>
 #include <QJSValue>
 #include <QtMath>
 #include <QLineEdit>
@@ -184,6 +186,13 @@ class BindingsTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void initTestCase()
+    {
+        QApplication::setStyle("Fusion");
+        static QTemporaryDir preferences;
+        QVERIFY(preferences.isValid());
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, preferences.path());
+    }
     void successfulWrite();
     void failedReplacementPreservesFile();
     void saveAsThenSwitchFiles();
@@ -199,14 +208,154 @@ private slots:
     void sceneAndBindingsStayConsistent();
     void panelTransferKeepsWorkingBindings();
     void su27CopyReportsRestorationResult();
+    void newLibraryComponentAcrossModes();
+    void documentsIsolateIdenticalComponentIds();
     void constantSignalReplaysToNewRecipients();
     void failedDeliveryRetriesWithoutUpdatingOtherViews();
     void removedViewDoesNotReceiveOrRetainDelivery();
     void rejectedPropertyWriteIsNotSuccessfulDelivery();
     void portableLibraryOverridesSharedSettings();
+    void componentNavigation();
+    void projectGuidesFirstRun();
     void operatorModes();
     void simulationStartsInIsolationAndRestarts();
 };
+
+void BindingsTest::componentNavigation()
+{
+    IsolatedSettings isolated;
+    QVERIFY(isolated.valid());
+    QSettings("CabinaTools", "Shared").setValue("componentLibraryPath", QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary"));
+    MainWindow window(nullptr, QStringLiteral(TEST_MODEL_KAB));
+    window.resize(1280, 800);
+    window.show();
+    const auto button = [&](const char* name) { return window.findChild<QPushButton*>(name); };
+    const auto capture = [&](const QString& name) {
+        QTest::qWait(150);
+        const auto dir = qEnvironmentVariable("PANEL_TEST_OUTPUT");
+        if (!dir.isEmpty())
+            QVERIFY(window.grab().save(dir + "/viewer-" + name + ".png"));
+    };
+    auto* bridge = window.findChild<ModelDataBridge*>();
+    auto* view = window.findChild<SimplifiedCabView*>();
+    QTRY_VERIFY(bridge->latestSnapshot().sourceCount() > 0);
+    button("pauseSimulation")->click();
+    button("navBindings")->click();
+    auto* object = window.findChild<QComboBox*>("bindingObject");
+    auto* property = window.findChild<QComboBox*>("bindingProperty");
+    auto* thumbnail = window.findChild<QLabel*>("bindingImage");
+    auto* title = window.findChild<QLabel*>("bindingTitle");
+    auto* value = window.findChild<QLabel*>("bindingActual");
+    QVERIFY(object && property && thumbnail && title && value);
+    QVERIFY(!thumbnail->pixmap().isNull());
+    const auto gear = thumbnail->pixmap().cacheKey();
+    object->setCurrentIndex(object->findData("FaultAnnunciator_14"));
+    object->activated(object->currentIndex());
+    QCOMPARE(property->currentData().toString(), QString("m_value"));
+    QVERIFY(title->text().contains("LIMIT"));
+    QVERIFY(!thumbnail->pixmap().isNull() && thumbnail->pixmap().cacheKey() != gear);
+    QVERIFY(!value->text().isEmpty());
+    QCOMPARE(view->highlightedObjectId(), QString("FaultAnnunciator_14"));
+    capture("limit");
+    // A cached frame can return a non-empty image of the canvas instead of the selected lamp.
+    const auto pixels = thumbnail->pixmap().toImage();
+    int redPixels = 0;
+    for (int y = 0; y < pixels.height(); ++y)
+        for (int x = 0; x < pixels.width(); ++x) {
+            const auto color = pixels.pixelColor(x, y);
+            redPixels += color.red() > color.green() + 18;
+        }
+    QVERIFY(redPixels > pixels.width());
+    property->setCurrentIndex(property->findData("m_text"));
+    property->activated(property->currentIndex());
+    QVERIFY(value->text().contains("LIMIT"));
+    QVERIFY(!button("saveBinding")->isEnabled());
+    QVERIFY(!button("removeBinding")->isEnabled());
+    capture("label");
+    button("navInspector")->click();
+    auto* table = window.findChild<PanelInspectorWidget*>()->findChild<QTableWidget*>();
+    auto* search = window.findChild<QLineEdit*>("inspectSearch");
+    search->setText("FaultAnnunciator_14");
+    QCOMPARE(table->rowCount(), 1);
+    QCOMPARE(table->item(0, 1)->data(Qt::UserRole).toString(), QString("m_value"));
+    QVERIFY(button("inspectPanel"));
+    button("inspectPanel")->click();
+    QCOMPARE(view->highlightedObjectId(), QString("FaultAnnunciator_14"));
+    QVERIFY(button("navPanel")->isChecked());
+    QVERIFY(view->zoomPercent() > 100);
+    auto* hint = window.findChild<QLabel*>("componentAction");
+    QVERIFY(hint && hint->isVisible() && hint->text().contains("пауз", Qt::CaseInsensitive));
+    capture("selected-lamp");
+    button("editComponent")->click();
+    QCOMPARE(property->currentData().toString(), QString("m_value"));
+    QCOMPARE(object->currentData().toString(), QString("FaultAnnunciator_14"));
+    QVERIFY(!bridge->latestSnapshot().hasData());
+}
+
+void BindingsTest::projectGuidesFirstRun()
+{
+    IsolatedSettings isolated;
+    QVERIFY(isolated.valid());
+    QSettings("CabinaTools","Shared").setValue("componentLibraryPath", QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary"));
+    MainWindow window;
+    window.resize(1024, 710);
+    window.show();
+    const auto action = [&](const char* id) { return window.findChild<QPushButton*>(id); };
+    auto* bridge = window.findChild<ModelDataBridge*>();
+    auto* title = window.findChild<QLabel*>("sceneName");
+    auto* paths = window.findChild<QCheckBox*>("showPaths");
+    auto* hint = window.findChild<QLabel*>("projectHint");
+    QVERIFY(bridge && title && hint && paths && action("startSimulation") && action("startRead"));
+    QVERIFY(title->mapTo(&window, QPoint()).x() < action("navFiles")->mapTo(&window, QPoint()).x());
+    QVERIFY(action("navFiles")->isChecked());
+    QVERIFY(!action("modeRead")->isVisible());
+    QVERIFY(!action("startSimulation")->isEnabled());
+    QVERIFY(action("chooseScene")->isEnabled());
+    QVERIFY(hint->text().contains("сцен", Qt::CaseInsensitive));
+    const auto dir = qEnvironmentVariable("PANEL_TEST_OUTPUT");
+    QTest::qWait(100);
+    if (!dir.isEmpty()) QVERIFY(window.grab().save(dir + "/viewer-empty.png"));
+    QCOMPARE(window.width(), 1024);
+    QTest::mouseClick(action("navNetwork"), Qt::LeftButton);
+    QVERIFY(!action("modeSimulation")->isVisible());
+    QVERIFY(!action("ranetConnection")->isEnabled());
+    action("navFiles")->click();
+    QVERIFY(window.loadScene(QStringLiteral(TEST_WORKSPACE_ROOT "/confJson/Su27.json")));
+    QCOMPARE(title->text(), QString("Су-27УБ"));
+    QVERIFY(action("startSimulation")->isEnabled());
+    QVERIFY(!action("startRead")->isEnabled());
+    action("navFiles")->click();
+    QTest::qWait(100);
+    if (!dir.isEmpty()) QVERIFY(window.grab().save(dir + "/viewer-scene-picked.png"));
+    auto* thumbnail = window.findChild<QLabel*>("scenePreview");
+    QVERIFY(thumbnail);
+    const auto preview = thumbnail->pixmap();
+    QVERIFY(!preview.isNull());
+    // Su27 is 1327 x 926. A stale size of the hidden canvas cuts off the bottom of the panel.
+    QVERIFY(qAbs(double(preview.width()) / preview.height() - 1327.0 / 926) < 0.02);
+    auto* path = window.findChild<QLabel*>("scenePath");
+    QVERIFY(path && !path->isVisible());
+    paths->click();
+    QVERIFY(path->isVisible() && path->text().endsWith("Su27.json"));
+    paths->click();
+    QTest::mouseClick(action("startSimulation"), Qt::LeftButton);
+    QTRY_VERIFY(action("navPanel")->isChecked());
+    QVERIFY(action("modeSimulation")->isVisible());
+    QCOMPARE(bridge->operatingMode(), ModelDataBridge::OperatingMode::Simulation);
+    QVERIFY(!bridge->latestSnapshot().hasData());
+    QTest::qWait(100);
+    action("navFiles")->click();
+    QTest::qWait(100);
+    if (!dir.isEmpty()) QVERIFY(window.grab().save(dir + "/viewer-files-small.png"));
+    QCOMPARE(window.width(), 1024);
+    QVERIFY(!action("startWrite")->isEnabled());
+    action("navInspector")->click();
+    auto* filters = window.findChild<QButtonGroup*>("inspectFilters");
+    QVERIFY(filters && filters->button(4)->text().endsWith(" 0"));
+    filters->button(4)->click();
+    QVERIFY(!action("inspectPanel")->isEnabled());
+    QVERIFY(window.findChild<QLabel*>("emptyInspector")->isVisible());
+}
 
 void BindingsTest::operatorModes()
 {
@@ -251,6 +400,8 @@ void BindingsTest::simulationStartsInIsolationAndRestarts()
     auto* isolatedOnly = window.findChild<QCheckBox*>("isolated");
     QVERIFY(isolatedOnly && !isolatedOnly->isEnabled() && isolatedOnly->isChecked());
     QTRY_VERIFY(bridge->latestSnapshot().sourceCount() > 0);
+    QCOMPARE(bridge->latestSnapshot().ambiguousNames(),
+             QSet<QString>({"rst_ctrl_press", "rk_startup_vc", "lmp_cso", "ekran_code"}));
     QCOMPARE(bridge->operatingMode(), Mode::Simulation);
     QVERIFY(!bridge->latestSnapshot().hasData());
     QCOMPARE(window.findChild<QTableWidget*>("components")->rowCount(), 64);
@@ -260,6 +411,45 @@ void BindingsTest::simulationStartsInIsolationAndRestarts()
     auto* testDisplay = view->objectById("Su30Mfd_1")->findChild<QQuickItem*>("displayKeyTest");
     QVERIFY(testDisplay && !testDisplay->property("signalsOnly").toBool());
     capture("sim");
+    QSettings appearance(QSettings::IniFormat, QSettings::UserScope, "CabinaTools", "ControlPanelConstructor");
+    appearance.setValue("uiDarkTheme", false);
+    appearance.setValue("uiAccent", "teal");
+    appearance.sync();
+    QVERIFY(QMetaObject::invokeMethod(&window, "reloadAppearance"));
+    QCOMPARE(window.palette().color(QPalette::Window), QColor("#e7ebf1"));
+    QCOMPARE(window.findChild<QFrame*>("header")->palette().color(QPalette::Window), QColor("#f7f8fb"));
+    QCOMPARE(window.palette().color(QPalette::Highlight), QColor("#116c63"));
+    QCOMPARE(bridge->simulationMs(), elapsed);
+    auto* componentSearch = window.findChild<QLineEdit*>("componentSearch");
+    auto* list = window.findChild<QTableWidget*>("components");
+    QVERIFY(componentSearch && list);
+    action("toggleSidebar")->click();
+    QVERIFY(!componentSearch->isVisible());
+    QTest::keyClick(&window, Qt::Key_F, Qt::ControlModifier);
+    QTRY_VERIFY(componentSearch->hasFocus());
+    componentSearch->setText("no match in the scene");
+    QTest::keyClick(componentSearch, Qt::Key_Return);
+    QCOMPARE(view->highlightedObjectId(), QString("Su30LandingGear_1"));
+    componentSearch->setText("tbl_trimrp");
+    QTest::keyClick(componentSearch, Qt::Key_Return);
+    QCOMPARE(view->highlightedObjectId(), QString("Su30RudderTrimToggle_1"));
+    auto* frame = view->findChild<QQuickWidget*>()->rootObject()->findChild<QQuickItem*>("selectionFrame");
+    QVERIFY(frame && frame->isVisible());
+    capture("light");
+    action("navFiles")->click();
+    capture("files-light");
+    action("startSimulation")->click();
+    QVERIFY(bridge->simulationPaused());
+    componentSearch->clear();
+    list->setCurrentCell(0, 0);
+    QCOMPARE(view->highlightedObjectId(), QString("Su30LandingGear_1"));
+    QCOMPARE(view->findChild<QQuickWidget*>()->rootObject()->findChild<QQuickItem*>("selectionFrame"), frame);
+    action("fitPanel")->click();
+    appearance.setValue("uiDarkTheme", true);
+    appearance.setValue("uiAccent", "blue");
+    appearance.sync();
+    QVERIFY(QMetaObject::invokeMethod(&window, "reloadAppearance"));
+    QCOMPARE(window.palette().color(QPalette::Highlight), QColor("#2767a8"));
     window.resize(1024, 710);
     QTest::qWait(100);
     QVERIFY(window.width() <= 1024 && window.height() <= 710);
@@ -271,7 +461,24 @@ void BindingsTest::simulationStartsInIsolationAndRestarts()
     QVERIFY(bridge->simulationMs() > elapsed);
     capture("step");
     action("navFiles")->click();
+    window.resize(1920, 805);
     capture("files");
+    QVERIFY(action("startRead")->isEnabled());
+    QVERIFY(action("startWrite")->isEnabled());
+    QVERIFY(!action("pauseSimulation")->isVisible());
+    QTest::mouseClick(action("startWrite"), Qt::LeftButton);
+    QVERIFY(action("navNetwork")->isChecked());
+    QVERIFY(action("modeWrite")->isChecked());
+    QVERIFY(button->text().contains("тестовую память"));
+    QCOMPARE(bridge->operatingMode(), Mode::Simulation);
+    QVERIFY(!bridge->latestSnapshot().hasData());
+    action("navFiles")->click();
+    auto* showPaths = window.findChild<QCheckBox*>("showPaths");
+    QVERIFY(showPaths);
+    showPaths->click();
+    capture("files-paths");
+    showPaths->click();
+    window.resize(1390, 880);
     action("navBindings")->click();
     capture("bindings");
     auto* states = window.findChild<QLineEdit*>("bindingStates");
@@ -284,12 +491,13 @@ void BindingsTest::simulationStartsInIsolationAndRestarts()
     QVERIFY(save->isEnabled());
     action("navInspector")->click();
     capture("inspector");
-    auto* filter = window.findChild<QComboBox*>("inspectFilter");
+    auto* filter = window.findChild<QButtonGroup*>("inspectFilters");
+    QVERIFY(filter);
     auto* table = window.findChild<PanelInspectorWidget*>()->findChild<QTableWidget*>();
     QCOMPARE(table->rowCount(), 147);
-    filter->setCurrentIndex(2);
+    filter->button(2)->click();
     QCOMPARE(table->rowCount(), 65);
-    filter->setCurrentIndex(3);
+    filter->button(3)->click();
     QCOMPARE(table->rowCount(), 20);
     capture("test-links");
     auto* search = window.findChild<QLineEdit*>("inspectSearch");
@@ -297,13 +505,22 @@ void BindingsTest::simulationStartsInIsolationAndRestarts()
     search->setText("139.7");
     QCOMPARE(table->rowCount(), 1);
     QCOMPARE(table->item(0, 2)->text(), QString("tbl_gears"));
+    QTest::keyClick(search, Qt::Key_Return);
+    QVERIFY(states->isVisible());
+    QCOMPARE(states->text(), QString("1, 0"));
+    action("navInspector")->click();
     search->setText("149");
     QCOMPARE(table->rowCount(), 1);
     QCOMPARE(table->item(0, 2)->text(), QString("rst_psrpowertp"));
     search->clear();
-    filter->setCurrentIndex(4);
+    filter->button(4)->click();
     QCOMPARE(table->rowCount(), 0);
-    action("modeRead")->click();
+    QVERIFY(!action("inspectEdit")->isEnabled());
+    action("navFiles")->click();
+    action("startRead")->click();
+    QVERIFY(action("navNetwork")->isChecked());
+    QCOMPARE(bridge->operatingMode(), Mode::Simulation);
+    QVERIFY(!bridge->latestSnapshot().hasData());
     auto* index = window.findChild<QSpinBox*>("modelIndex");
     QVERIFY(index);
     index->setValue(15);
@@ -333,6 +550,24 @@ void BindingsTest::simulationStartsInIsolationAndRestarts()
     action("modeWrite")->click();
     QTRY_COMPARE(bridge->operatingMode(), Mode::Write);
     capture("write");
+    auto* commands = window.findChild<QCheckBox*>("commandsOnly");
+    QVERIFY(commands && commands->isVisible());
+    commands->click();
+    int visible = 0;
+    for (int i = 0; i < list->rowCount(); ++i)
+        visible += !list->isRowHidden(i);
+    QCOMPARE(visible, 19); // The clock owns two of the twenty commands.
+    QVERIFY(view->writable("Su30LandingGear_1"));
+    QVERIFY(!view->writable("FaultAnnunciator_14"));
+    QVERIFY(view->commandHint("Su30Clock_1").contains("секундомер"));
+    QVERIFY(view->commandHint("Su30HmtdsBright_2").contains("поверните"));
+    auto* lamp = qobject_cast<QQuickItem*>(view->objectById("FaultAnnunciator_14"));
+    QVERIFY(lamp);
+    QTest::mouseClick(quick, Qt::LeftButton, {}, lamp->mapToScene(lamp->boundingRect().center()).toPoint());
+    QCOMPARE(writes.count(), 0);
+    QVERIFY(!commands->isChecked());
+    QCOMPARE(view->highlightedObjectId(), QString("FaultAnnunciator_14"));
+    QVERIFY(window.findChild<QLabel*>("componentAction")->text().contains("недоступна"));
     clickGear();
     QTRY_VERIFY(bridge->latestSnapshot().readValue("tbl_gears").toBool());
     QTRY_VERIFY(view->objectById("WingConfigurationFace_2")->property("leftGearOn").toBool());
@@ -489,6 +724,12 @@ void BindingsTest::simulationStartsInIsolationAndRestarts()
     action("openPanel")->click();
     QTRY_VERIFY(view->scenePath().isEmpty());
     QCOMPARE(bridge->cabViewsForUi().size(), 2);
+    auto* external = window.findChild<SceneWindow*>();
+    QVERIFY(external);
+    action("zoomIn")->click();
+    QVERIFY(external->cabView()->zoomPercent() > 100);
+    action("fitPanel")->click();
+    QCOMPARE(external->cabView()->zoomPercent(), 100);
     action("returnPanel")->click();
     QTRY_COMPARE(view->channels().size(), 147);
     QCOMPARE(bridge->cabViewsForUi().size(), 1);
@@ -520,6 +761,9 @@ void BindingsTest::simulationStartsInIsolationAndRestarts()
     auto* adc = window.findChild<QLineEdit*>("bindingRawCodes");
     QCOMPARE(adc->text(), QString("0, 32768, 39321, 45875, 52428, 58982, 65535"));
     capture("gain-config");
+    auto* codes = window.findChild<QLabel*>("bindingPreview");
+    QVERIFY(codes && codes->text().contains("65535"));
+    QVERIFY(codes->height() >= codes->heightForWidth(codes->width()));
     const auto correct = adc->text();
     adc->setText("0, 100, 100");
     QVERIFY(!save->isEnabled());
@@ -760,7 +1004,7 @@ void BindingsTest::editorReportsFailedSave()
         }
     });
     dismiss.start(0);
-    editor->saveRequested({ "unsaved", "lamp", "on" });
+    editor->saveRequested(manager, { "unsaved", "lamp", "on" });
     QCoreApplication::processEvents();
     dismiss.stop();
     QVERIFY2(errorText.contains(QDir::toNativeSeparators(path)), qPrintable(errorText));
@@ -841,7 +1085,7 @@ void BindingsTest::sceneAndBindingsStayConsistent_data()
         for (const QString& outcome : {QString("missing"), QString("json"),
                 QString("component"), QString("bindings"), QString("bindings-io"),
                 QString("drawing"), QString("structure"), QString("mixed-structure"),
-                QString("nested-structure"), QString("invalid-record"),
+                QString("nested-structure"), QString("duplicate-group"), QString("invalid-record"),
                 QString("bindings-record"), QString("bindings-fields"), QString("nested-success"),
                 QString("success"), QString("same-source")}) {
             const auto name = (external ? "window-" : "main-") + outcome;
@@ -878,6 +1122,8 @@ void BindingsTest::sceneAndBindingsStayConsistent()
     if (outcome == "json") QVERIFY(writeFile(b, "{broken"));
     if (outcome == "structure") QVERIFY(writeFile(b, R"({"objects":42})"));
     if (outcome == "nested-structure") QVERIFY(writeFile(b, R"({"legacy":{"objects":null}})"));
+    if (outcome == "duplicate-group")
+        QVERIFY(writeFile(b, R"({"Lamps":[],"legacy":{"Lamps":[]}})"));
     if (outcome == "invalid-record") QVERIFY(writeFile(b, R"([null])"));
     if (outcome == "bindings-record") QVERIFY(writeFile(bBindings, R"([42])"));
     if (outcome == "bindings-fields") QVERIFY(writeFile(bBindings, R"([{"source":"one","objectId":"lamp"}])"));
@@ -1029,6 +1275,10 @@ void BindingsTest::panelTransferKeepsWorkingBindings()
     QScopedPointer<SceneWindow> panelOwner(panel);
     QCOMPARE(panel->scenePath(), a);
     QVERIFY(view->scenePath().isEmpty());
+    QVERIFY(bindings->bindings().isEmpty());
+    QVERIFY(bindings->currentFilePath().isEmpty());
+    QVERIFY(panel->bindingManager() != bindings);
+    bindings = panel->bindingManager();
     QCOMPARE(bindings->currentFilePath(), customPath);
     QCOMPARE(bindings->bindingsForUi(), working);
     QVERIFY(bindings->hasUnsavedChanges());
@@ -1100,6 +1350,164 @@ void BindingsTest::su27CopyReportsRestorationResult()
             << QCryptographicHash::hash(originalBytes, QCryptographicHash::Sha256).toHex();
 }
 
+void BindingsTest::newLibraryComponentAcrossModes()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QVERIFY(QDir().mkpath(dir.filePath("common_qml")));
+    QVERIFY(QDir().mkpath(dir.filePath("elements/Controls/Probe")));
+    QVERIFY(QFile::copy(QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary/common_qml/BaseSceneComponent.qml"),
+                        dir.filePath("common_qml/BaseSceneComponent.qml")));
+    QVERIFY(writeFile(dir.filePath("common_qml/qmldir"),
+        "module common_qml\nBaseSceneComponent 1.0 BaseSceneComponent.qml\n"));
+    QVERIFY(writeFile(dir.filePath("elements/Controls/Probe/Probe.qml"), R"QML(import QtQuick
+import common_qml 1.0
+
+BaseSceneComponent {
+    id: control
+    width: 320
+    height: 140
+    my_type: "Probe"
+    my_subtype: "Probe"
+    componentInfo: ({ title: "Селектор пробы", description: "Выбор канала измерения",
+                      interaction: "Нажмите для смены канала" })
+    property int detent: 2
+    property bool lit: false
+    property real reading: -3
+    property string legend: "Канал"
+    propertySchema: ({
+        detent: { type: "enum", displayName: "Режим", bindable: true, access: "readWrite",
+                  values: [{label:"Резерв",value:2}, {label:"Основной",value:7}, {label:"Тест",value:11}] },
+        lit: { type: "bool", displayName: "Лампа", bindable: true, access: "readOnly" },
+        reading: { type: "number", displayName: "Уровень", bindable: true, access: "readOnly",
+                   min: -3, max: 3, step: 2 },
+        legend: { type: "string", displayName: "Подпись", bindable: false }
+    })
+    Rectangle {
+        anchors.fill: parent
+        color: "#20374c"
+        radius: 10
+        Text {
+            anchors.centerIn: parent
+            color: control.lit ? "#71f4c1" : "white"
+            font.pixelSize: 24
+            text: control.legend + "  " + control.detent + "    /    " + control.reading
+        }
+        MouseArea {
+            anchors.fill: parent
+            onClicked: control.commitUserProperty("detent", control.detent === 2 ? 7 : control.detent === 7 ? 11 : 2)
+        }
+    }
+}
+)QML"));
+    const auto scene = dir.filePath("probe.json");
+    const auto exported = qEnvironmentVariable("PANEL_CONTRACT_SCENE");
+    if (exported.isEmpty()) {
+        QVERIFY(writeFile(scene, R"JSON({"Probe":[{"type":"Probe","subtype":"Probe","name":"unique_54",
+          "componentPath":"elements/Controls/Probe/Probe.qml","x":80,"y":50,"width":320,"height":140,
+          "customProperties":{"detent":7}}]})JSON"));
+    } else {
+        QVERIFY(QFile::copy(exported, scene));
+    }
+    SimulatedSignals source;
+    QVERIFY(source.start(dir));
+    SimplifiedCabView view;
+    view.setOperatorView(true);
+    view.setComponentLibraryPath(dir.path());
+    BindingManager bindings;
+    QVERIFY2(view.loadJsonScene(scene, &bindings), qPrintable(view.restorationErrors().join('\n')));
+    const QString id = "unique_54";
+    auto* item = qobject_cast<QQuickItem*>(view.objectById(id));
+    QVERIFY(item);
+    QCOMPARE(item->property("detent").toInt(), 7);
+    QCOMPARE(view.componentTitle(id), "Селектор пробы");
+    QCOMPARE(view.componentCaption(id), "Выбор канала измерения");
+    QCOMPARE(view.objectsForUi().first().toMap()["properties"].toList().size(), 3);
+    QCOMPARE(view.channels().size(), 3);
+    const auto* detent = view.channel(id, "detent");
+    QVERIFY(detent);
+    QCOMPARE(detent->title, "Режим");
+    QCOMPARE(detent->label(7), "Основной");
+    QVERIFY(!view.bindingMetadata(id, "legend"));
+    const PropertyBinding control{"one", id, "detent"};
+    QVERIFY(bindings.addOrUpdateBinding(control));
+    QVERIFY(bindings.issue(control, &view, source.snapshot).isEmpty());
+    QVERIFY(!bindings.issue({"two", id, "lit"}, &view, source.snapshot).isEmpty());
+    ModelDataBridge bridge(&source.reader, &view, &bindings);
+    QSignalSpy writes(&view, &SimplifiedCabView::userPropertyChanged);
+    view.resize(640, 380);
+    view.show();
+    view.fitPanel();
+    QTest::qWait(100);
+    auto* quick = view.findChild<QQuickWidget*>();
+    QVERIFY(quick);
+    const auto center = item->mapToScene(item->boundingRect().center()).toPoint();
+    QVERIFY(quick->rect().contains(center));
+    bridge.setOperatingMode(ModelDataBridge::OperatingMode::Simulation);
+    bridge.setSimulationPaused(true);
+    QSet<int> modes, scale;
+    QSet<bool> lights;
+    for (int step = 0; step < 4; ++step) {
+        modes.insert(item->property("detent").toInt());
+        scale.insert(item->property("reading").toInt());
+        lights.insert(item->property("lit").toBool());
+        if (const auto output = qEnvironmentVariable("PANEL_TEST_OUTPUT"); !output.isEmpty() && step < 2) {
+            QTest::qWait(50);
+            QVERIFY(view.grab().save(output + "/probe-" + QString::number(step) + ".png"));
+        }
+        bridge.stepSimulation();
+    }
+    QCOMPARE(modes, QSet<int>({2, 7, 11}));
+    QCOMPARE(scale, QSet<int>({-3, -1, 1, 3}));
+    QCOMPARE(lights.size(), 2);
+    bridge.setOperatingMode(ModelDataBridge::OperatingMode::Read);
+    bridge.onNewData(source.snapshot);
+    QCOMPARE(item->property("detent").toInt(), 7);
+    QTest::mouseClick(quick, Qt::LeftButton, {}, center);
+    QCOMPARE(writes.count(), 0);
+    QCOMPARE(item->property("detent").toInt(), 7);
+    bridge.setOperatingMode(ModelDataBridge::OperatingMode::Write);
+    view.setWritableProperties({{id, {"detent"}}});
+    QCOMPARE(view.commandHint(id), "Нажмите для смены канала");
+    QTest::mouseClick(quick, Qt::LeftButton, {}, center);
+    QCOMPARE(writes.count(), 1);
+    QTRY_COMPARE(source.poll().readValue("one").toFloat(), 11.f);
+    QCOMPARE(source.snapshot.readValue("two").toFloat(), 9.f);
+}
+
+void BindingsTest::documentsIsolateIdenticalComponentIds()
+{
+    QTemporaryDir dir;
+    QVERIFY(writeFixtureComponent(dir));
+    QVERIFY(writeSceneFixture(dir, "a.json", 1));
+    QVERIFY(writeSceneFixture(dir, "b.json", 2));
+    SimulatedSignals source;
+    QVERIFY(source.start(dir));
+    SceneWindow a("a"), b("b");
+    for (auto* panel : { &a, &b }) {
+        panel->cabView()->setComponentLibraryPath(dir.path());
+        QVERIFY(panel->loadScene(dir.filePath(panel->viewName() + ".json")));
+        QVERIFY(panel->bindingManager()->addOrUpdateBinding(panel == &a ? "one" : "two", "lamp", "value"));
+        QVERIFY(panel->bindingManager()->save());
+    }
+    const auto originalA = readFile(dir.filePath("a.bindings.json"));
+    ModelDataBridge bridge(&source.reader, a.cabView(), a.bindingManager());
+    bridge.addCabView(b.cabView(), b.viewName(), b.bindingManager());
+    bridge.onNewData(source.snapshot);
+    QCOMPARE(a.cabView()->objectById("lamp")->property("value").toInt(), 7);
+    QCOMPARE(b.cabView()->objectById("lamp")->property("value").toInt(), 9);
+    QCOMPARE(bridge.inspectorRowsForView(a.cabView()).first().toMap()["source"].toString(), "one");
+    QCOMPARE(bridge.inspectorRowsForView(b.cabView()).first().toMap()["source"].toString(), "two");
+    bridge.setOperatingMode(ModelDataBridge::OperatingMode::Write);
+    b.cabView()->userPropertyChanged("lamp", "value", 42);
+    QTRY_COMPARE(source.poll().readValue("two").toFloat(), 42.f);
+    QCOMPARE(source.snapshot.readValue("one").toFloat(), 7.f);
+    QVERIFY(b.bindingManager()->removeBinding("lamp", "value"));
+    QVERIFY(b.bindingManager()->save());
+    QCOMPARE(readFile(dir.filePath("a.bindings.json")), originalA);
+    QCOMPARE(a.bindingManager()->lookup("lamp", "value").sourceName, "one");
+}
+
 void BindingsTest::constantSignalReplaysToNewRecipients()
 {
     QTemporaryDir dir;
@@ -1130,7 +1538,7 @@ void BindingsTest::constantSignalReplaysToNewRecipients()
     SceneWindow panel("constant signal panel");
     panel.cabView()->setComponentLibraryPath(dir.path());
     QVERIFY(panel.loadScene(scene));
-    bridge.addCabView(panel.cabView(), panel.viewName(), panel.scenePath());
+    bridge.addCabView(panel.cabView(), panel.viewName(), &bindings);
     auto second = panel.cabView()->objectById("lamp");
     QCOMPARE(second->property("value").toInt(), 7);
     QCOMPARE(second->property("deliveries").toInt(), 1);
@@ -1170,7 +1578,7 @@ void BindingsTest::failedDeliveryRetriesWithoutUpdatingOtherViews()
     BindingManager bindings;
     QVERIFY(bindings.addOrUpdateBinding("one", "lamp", "value"));
     ModelDataBridge bridge(&source.reader, &working, &bindings);
-    bridge.addCabView(&pending, "pending", "");
+    bridge.addCabView(&pending, "pending", &bindings);
     bridge.onNewData(source.snapshot);
     auto first = working.objectById("lamp");
     QCOMPARE(first->property("value").toInt(), 7);
@@ -1212,7 +1620,7 @@ void BindingsTest::removedViewDoesNotReceiveOrRetainDelivery()
     auto panel = std::make_unique<SceneWindow>("lifecycle panel");
     panel->cabView()->setComponentLibraryPath(dir.path());
     QVERIFY(panel->loadScene(scene));
-    bridge.addCabView(panel->cabView(), panel->viewName(), scene);
+    bridge.addCabView(panel->cabView(), panel->viewName(), &bindings);
     bridge.onNewData(source.snapshot);
     QCOMPARE(working.objectById("lamp")->property("deliveries").toInt(), 1);
     bridge.removeCabView(panel->cabView());
@@ -1222,7 +1630,7 @@ void BindingsTest::removedViewDoesNotReceiveOrRetainDelivery()
     bridge.onNewData(source.snapshot);
     QCOMPARE(lamp->property("value").toInt(), 1);
     QCOMPARE(working.objectById("lamp")->property("deliveries").toInt(), 1);
-    bridge.addCabView(panel->cabView(), panel->viewName(), scene);
+    bridge.addCabView(panel->cabView(), panel->viewName(), &bindings);
     QCOMPARE(lamp->property("value").toInt(), 7);
     QCOMPARE(lamp->property("deliveries").toInt(), 1);
     panel.reset();
