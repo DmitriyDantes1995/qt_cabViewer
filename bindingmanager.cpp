@@ -411,6 +411,9 @@ QString BindingManager::issue(
     const auto info = snapshot.sourceInfo(b.sourceName);
     if (info.isEmpty())
         return tr("Не найден сигнал %1").arg(b.sourceName);
+    const auto addressError = snapshot.addressIssue(b.sourceName, b.canWrite(true));
+    if (!addressError.isEmpty())
+        return addressError;
     const auto type = info.value("type").toString();
     const auto bits = info.value("bitLength").toInt();
     if (!(b.scale > 0) || !qIsFinite(b.scale) || (!b.states.isEmpty() && b.scale != 1))
@@ -458,7 +461,7 @@ QString BindingManager::issue(
             && ch->positions.size() != (b.states.isEmpty() ? 2 : b.states.size()))
             return tr("Задайте все положения переключателя");
         for (const auto& other : m_bindings)
-            if (other.canWrite(true) && b.sourceName == other.sourceName
+            if (other.canWrite(true) && snapshot.overlap(b.sourceName, other.sourceName)
                 && (other.objectId != b.objectId || other.propertyName != b.propertyName))
                 return tr("В ячейку уже пишет %1").arg(other.objectId);
     }

@@ -198,19 +198,23 @@ void MainWindow::setupRanet()
     connect(m_ranetThread, &QThread::finished, m_readRanet, &QObject::deleteLater);
     connect(m_readRanet, &ReadRanet::newData, this, [this](const ReadRanet::Snapshot& snapshot) {
         const auto& previous = m_bridge->latestSnapshot();
-        const bool changed
-            = previous.hasData() != snapshot.hasData() || previous.writable() != snapshot.writable();
+        const auto prior = previous.link();
+        const bool changed = prior != snapshot.link() || !snapshot.sharesCatalog(previous);
         m_bridge->onNewData(snapshot);
-        if (m_connecting && m_connected && snapshot.hasData()
+        if (m_connecting && m_connected && snapshot.link() != ReadRanet::Link::Offline
+            && m_target != Mode::Simulation
             && (!snapshot.simulated() || (snapshot.automaticTimeMs() >= 0) == (m_target == Mode::Read))) {
             m_connecting = false;
-            if (m_target == Mode::Write && snapshot.writable())
+            if (m_target == Mode::Write && snapshot.simulated() && snapshot.writable())
                 m_bridge->setOperatingMode(Mode::Write);
             updateAccess();
         } else if (changed) {
-            if (!snapshot.writable() && m_bridge->operatingMode() == Mode::Write) {
-                m_bridge->setOperatingMode(Mode::Read);
-                m_feedback->setText(tr("Запись отключена по состоянию модели"));
+            if (m_connected && !m_connecting && !snapshot.writable()) {
+                m_target = Mode::Read;
+                m_feedback->clear();
+            } else if (snapshot.writable() && prior != ReadRanet::Link::Offline
+                && prior != ReadRanet::Link::Ready && prior != ReadRanet::Link::Waiting) {
+                m_feedback->setText(tr("Обмен восстановлен · только чтение"));
             }
             updateAccess();
         }
@@ -229,6 +233,7 @@ void MainWindow::setupRanet()
         m_connected = false;
         m_connecting = false;
         m_connectionError = message;
+        m_target = Mode::Read;
         m_bridge->setOperatingMode(Mode::Read);
         updateAccess();
         showPage(Network);
@@ -240,7 +245,7 @@ void MainWindow::setupRanet()
             using Result = ReadRanet::WriteResult;
             if (result == Result::Written) {
                 m_feedback->setText(tr("Записано   ·   %1  ←  %2").arg(name, value.toString()));
-            } else if (result == Result::Rejected || result == Result::Timeout) {
+            } else if (result == Result::Rejected || result == Result::Timeout || result == Result::TargetChanged) {
                 requestMode(Mode::Read);
                 m_feedback->setText(tr("Запись отклонена   ·   %1").arg(name));
             }
@@ -276,6 +281,26 @@ void MainWindow::requestMode(Mode mode)
 {
     if (m_connecting)
         return;
+    if (mode == Mode::Write && m_connected && m_bridge->operatingMode() != mode) {
+        const auto& frame = m_bridge->latestSnapshot();
+        if (!frame.writable() || !m_writable) {
+            updateStatus();
+            return;
+        }
+        if (!frame.simulated()) {
+            const auto before = frame;
+            const auto answer = QMessageBox::question(this, tr("Включить запись в РАНЕТ?"),
+                tr("Клики будут изменять общую память «%1», модель %2. Команд на панели — %3.\n"
+                   "Убедитесь, что управление со стенда разрешено.")
+                    .arg(m_ranetMemoryNameEdit->text().trimmed()).arg(m_ranetModelIndexSpinBox->value()).arg(m_writable),
+                QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
+            if (answer != QMessageBox::Yes || !m_connected || !frame.writable()
+                || before.session() != frame.session() || !before.sharesCatalog(frame)) {
+                updateStatus();
+                return;
+            }
+        }
+    }
     m_target = mode;
     m_connectionError.clear();
     m_feedback->clear();
@@ -450,8 +475,14 @@ void MainWindow::updateStatus()
             .arg(snap.sourceCount())
             .arg(snap.sourceCount() ? QString::number(m_issues) : "—")
             .arg(commands));
+    const bool interrupted = snap.link() == ReadRanet::Link::Interrupted;
+    const bool blocked = m_connected && !m_connecting && !sim && !snap.writable();
+    const auto reason = snap.linkMessage();
+    m_interrupt->setVisible(m_connected && snap.simulated() && !sim && m_pages->currentIndex() == Panel);
+    m_interrupt->setEnabled(!m_connecting);
+    m_interrupt->setText(interrupted ? tr("Возобновить чтение") : tr("Имитировать обрыв"));
     m_ranetStatusLabel->setText(!m_connectionError.isEmpty() ? m_connectionError
-            : m_connected && !snap.writable()                ? tr("Запись недоступна по состоянию модели")
+            : blocked                                        ? reason
             : !loaded ? tr("В разделе «Проект» откройте сцену кабины.")
             : !snap.sourceCount() ? tr("Добавьте карту сигналов в разделе «Проект».")
             : !matches ? tr("Укажите один из индексов модели, найденных в карте.")
@@ -484,7 +515,8 @@ void MainWindow::updateStatus()
     if (!sim && !m_connected)
         m_feedback->clear();
     m_pause->setText(m_bridge->simulationPaused() ? tr("▷  Продолжить") : tr("Ⅱ  Пауза"));
-    m_help->setText(choosing && writeTarget ? tr("Запись в тестовую память включится после подтверждения.")
+    m_help->setText(blocked ? reason
+            : choosing && writeTarget ? tr("Запись в тестовую память включится после подтверждения.")
             : choosing && m_target == Mode::Write ? tr("Сначала подключитесь для чтения. Запись включается отдельно на панели.")
             : choosing ? tr("Чтение начнётся после подтверждения подключения.")
             : sim && m_bridge->simulationPaused() ? tr("Пауза. Нажмите «Шаг», чтобы сменить положение приборов.")
@@ -492,15 +524,20 @@ void MainWindow::updateStatus()
             : !m_connected ? tr("Начните с имитации или выберите «Чтение» для подключения.")
             : mode == Mode::Read ? tr("Приборы следуют за сигналами. Щёлкните по прибору, чтобы увидеть его ячейку.")
                                  : tr("Оранжевый контур — управление. Остальные приборы можно осмотреть. Команд — %1.").arg(m_writable));
-    const auto role = sim ? "simulation" : mode == Mode::Write ? "write" : m_connected ? "read" : "muted";
+    const auto role = blocked ? (snap.hasData() ? "warning" : "error")
+        : sim ? "simulation" : mode == Mode::Write ? "write" : m_connected ? "read" : "muted";
     const auto statusStyle = QString("color:%1; font-weight:600;").arg(m_colors.value(role).toString());
     if (m_status->styleSheet() != statusStyle)
         m_status->setStyleSheet(statusStyle);
     m_status->setText(m_connecting ? tr("Переключение…")
+            : blocked && snap.link() == ReadRanet::Link::Waiting ? tr("◌  Ожидание кадра")
+            : blocked && !snap.hasData() ? (interrupted ? tr("●  Обрыв · тест") : tr("●  Нет свежих данных"))
+            : blocked ? tr("●  Запись заблокирована")
             : sim ? (m_bridge->simulationPaused() ? tr("Ⅱ  Имитация на паузе") : tr("●  Имитация без стенда"))
             : !m_connected ? tr("○  Нет подключения")
                            : (mode == Mode::Write ? tr("●  Запись") : tr("●  Чтение"))
                 + (snap.modelPid() ? tr("  ·  SIM") : isolated ? tr("  ·  тест") : tr("  ·  РАНЕТ")));
+    m_status->setToolTip(reason);
     const auto bindingPath = activeBindings()->currentFilePath();
     const auto file = QFileInfo(bindingPath).fileName();
     const bool temporary = !m_previewScene.isEmpty() && bindingPath == SceneFile::bindingsPath(QFileInfo(m_previewScene));
@@ -682,8 +719,10 @@ void MainWindow::refreshValues()
         if (auto* object = view->objectById(m_id))
             current = object->property(m_key.toUtf8()).toString();
     }
-    m_value->setText(tr("На панели  ·  %1").arg(current.isEmpty() ? "—" : current));
     const auto& snapshot = m_bridge->latestSnapshot();
+    const bool stale = m_connected && !snapshot.hasData() && m_bridge->operatingMode() != Mode::Simulation;
+    m_value->setText((stale ? tr("Последнее значение  ·  %1") : tr("На панели  ·  %1"))
+        .arg(current.isEmpty() ? "—" : current));
     const auto b = activeBindings()->frameBinding(*view, snapshot, m_id, m_key);
     const auto meta = snapshot.sourceInfo(b.sourceName);
     const auto caption = view->componentCaption(m_id);
@@ -701,20 +740,23 @@ void MainWindow::refreshValues()
     m_action->setText(mode == Mode::Simulation
             ? (m_bridge->simulationPaused() ? tr("Пауза  ·  «Шаг» меняет показания")
                                              : tr("Автоперебор  ·  клик выбирает прибор"))
+            : stale ? tr("Нет свежих данных")
             : !command.isEmpty() ? command
             : b.sourceName.isEmpty() ? tr("Нет сигнала  ·  настройте привязку")
             : !m_connected ? tr("Нет обмена  ·  выберите режим")
             : mode == Mode::Write ? tr("Только наблюдение  ·  запись недоступна")
                                   : tr("Чтение  ·  клик не меняет ячейку"));
     m_action->setVisible(!m_id.isEmpty());
-    const auto tone = !command.isEmpty() ? "write" : mode == Mode::Simulation ? "simulation" : "read";
+    const auto tone = stale ? "error" : !command.isEmpty() ? "write" : mode == Mode::Simulation ? "simulation" : "read";
     const auto style = QString("color: %1; font-weight:600;").arg(m_colors.value(tone).toString());
     if (m_action->styleSheet() != style)
         m_action->setStyleSheet(style);
     const QString address = meta.isEmpty() ? QString() : tr("   ·   байт %1").arg(meta["address"].toString());
     QString access;
     if (!b.sourceName.isEmpty()) {
-        if (meta.isEmpty())
+        if (m_connected && !snapshot.writable())
+            access = tr("Запись отключена");
+        else if (meta.isEmpty())
             access = snapshot.sourceCount() ? tr("Нет сигнала в карте") : tr("Нужна карта RMP");
         else if (test)
             access = b.testWrite && mode == Mode::Write ? tr("Тестовая запись") : tr("Тестовое чтение");
@@ -731,7 +773,7 @@ void MainWindow::refreshValues()
         ? tr("Ячейка   %1")
               .arg(raw.metaType().id() == QMetaType::Bool ? QString::number(raw.toInt()) : raw.toString())
         : QString();
-    if (b.sourceName == "tbl_gears") {
+    if (!stale && b.sourceName == "tbl_gears") {
         QStringList lamps;
         for (const auto& binding : activeBindings()->bindings()) {
             const auto code = binding.sourceName;

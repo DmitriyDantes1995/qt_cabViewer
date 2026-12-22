@@ -33,6 +33,11 @@ QVariant PanelInspectorModel::headerData(int section, Qt::Orientation orientatio
         return QAbstractTableModel::headerData(section, orientation, role);
     if (section == Access && (m_category == Diagnostics || m_category == Errors))
         return tr("Причина");
+    if (m_audit) {
+        if (section == WireValue) return tr("Тип RMP");
+        if (section == PanelValue) return tr("Коды / масштаб");
+        if (section == Access) return tr("Доступ к РАНЕТ");
+    }
     static const QStringList captions { tr("Компонент"), tr("Свойство"), tr("Сигнал РАНЕТ"), tr("Байт.бит"),
         tr("В ячейке"), tr("На панели"), tr("Доступ по привязке") };
     return captions.value(section);
@@ -75,6 +80,15 @@ void PanelInspectorModel::setView(SimplifiedCabView* view)
         m_view = view;
         m_dirty = true;
     }
+    refresh();
+}
+
+void PanelInspectorModel::setAudit(bool enabled)
+{
+    if (m_audit == enabled)
+        return;
+    m_audit = enabled;
+    m_dirty = true;
     refresh();
 }
 
@@ -131,10 +145,21 @@ void PanelInspectorModel::rebuild()
     m_counts.fill(0);
     m_unchecked = 0;
     m_testCount = 0;
+    m_uniqueAddresses = m_testWrites = 0;
     auto* manager = m_bridge->bindingsForView(m_view);
     if (!manager)
         return;
     QSet<QPair<QString, QString>> assigned;
+    const auto bindings = m_audit ? manager->bindings() : manager->frameBindings(*m_view, m_frame);
+    QHash<QString, QStringList> addresses;
+    if (m_audit) {
+        for (const auto& b : bindings) {
+            const auto info = m_frame.sourceInfo(b.sourceName);
+            if (!info.isEmpty() && !info.value("rmpFileName").toString().isEmpty())
+                addresses[info.value("address").toString()] << b.objectId + "." + b.propertyName;
+        }
+        m_uniqueAddresses = addresses.size();
+    }
     const auto append = [&](const QString& id, const QString& key, const PropertyBinding& binding) {
         Row row;
         row.id = id;
@@ -149,7 +174,7 @@ void PanelInspectorModel::rebuild()
         const auto issue = !linked || needsMap ? QString() : manager->issue(binding, m_view, m_frame);
         const bool error = !issue.isEmpty();
         const bool writable = linked && !needsMap && !error
-            && binding.canWrite(!m_frame.hasData() || m_frame.simulated());
+            && binding.canWrite(!m_audit && (!m_frame.hasData() || m_frame.simulated()));
         const auto meta = m_frame.sourceInfo(source);
         row.hasSource = !meta.isEmpty();
         row.binding = binding;
@@ -164,7 +189,7 @@ void PanelInspectorModel::rebuild()
             : needsMap        ? tr("Нужна карта RMP")
             : source.startsWith("SIM/") && m_frame.modelPid()
                 ? (binding.testWrite ? tr("SIM · запись") : tr("SIM · чтение"))
-            : binding.testWrite ? tr("Запись только в тесте")
+            : binding.testWrite ? (m_audit ? tr("Чтение · запись в тесте") : tr("Запись только в тесте"))
             : binding.readOnly  ? tr("Чтение")
                                 : tr("Чтение / запись");
         row.tone = error ? "error" : !linked || needsMap ? "muted" : writable ? "warning" : "success";
@@ -175,14 +200,44 @@ void PanelInspectorModel::rebuild()
         else if (error)
             row.advice = issue + (field ? tr(" · Проверьте сигнал и преобразование.")
                                         : tr(" · Удалите устаревшую привязку или восстановите компонент."));
+        if (m_audit && row.hasSource) {
+            const auto type = meta.value("type").toString();
+            row.cells[WireValue] = type == "bit" ? tr("%1 бит").arg(meta.value("bitLength").toInt()) : type;
+            QStringList codes;
+            const auto& table = binding.rawCodes.isEmpty() ? binding.states : binding.rawCodes;
+            for (int code : table)
+                codes.append(QString::number(code));
+            row.cells[PanelValue] = !codes.isEmpty() ? codes.join(", ")
+                : binding.scale == 1 ? tr("Напрямую") : tr("× %1").arg(binding.scale, 0, 'g', 8);
+            const auto address = row.cells[Address];
+            const auto shared = addresses.value(address);
+            const auto model = meta.value("modelIndex").toInt();
+            const auto detail = tr("%1 · %2 · %3 · %4")
+                .arg(meta.value("rmpFileName").toString(),
+                     model < 0 ? tr("индекс не указан") : tr("модель %1").arg(model),
+                     row.cells[WireValue], !binding.states.isEmpty() ? tr("положения от кода 0 — %1").arg(row.cells[PanelValue])
+                        : !binding.rawCodes.isEmpty() ? tr("коды АЦП — %1").arg(row.cells[PanelValue])
+                        : row.cells[PanelValue]);
+            if (!error) {
+                row.advice = detail;
+                m_testWrites += binding.testWrite;
+                if (shared.size() > 1) {
+                    row.cells[Access] += tr(" · общая ячейка");
+                    row.advice += tr(" · Общая ячейка %1 — %2").arg(address, shared.join(", "));
+                    row.tone = "warning";
+                }
+            }
+        } else if (m_audit && !linked) {
+            row.cells[Access] = tr("Нет адреса РАНЕТ");
+            row.advice = tr("Уточните сигнал у разработчика модели. Временная ячейка SIM не заменяет адрес РАНЕТ.");
+        }
         row.matches = { true, linked, !linked, writable, error, !linked || needsMap || error };
         for (int category = 0; category < FilterCount; ++category)
             m_counts[category] += row.matches[category];
         row.searchText = QStringList { id, key, row.cells[Component], row.cells[Property], source,
-            row.cells[Address], row.cells[Access], row.description }.join(" ");
+            row.cells[Address], row.cells[Access], row.description, row.advice }.join(" ");
         m_rows.append(std::move(row));
     };
-    const auto bindings = manager->frameBindings(*m_view, m_frame);
     m_testCount = bindings.size() - manager->bindings().size();
     for (const auto& binding : bindings) {
         assigned.insert({ binding.objectId, binding.propertyName });
@@ -197,6 +252,8 @@ void PanelInspectorModel::rebuild()
 // Refresh the membership only when a value changes validity, not on every frame.
 bool PanelInspectorModel::readSignals()
 {
+    if (m_audit)
+        return false;
     bool changed = false;
     for (auto& row : m_rows) {
         if (!row.hasSource)
@@ -245,6 +302,8 @@ void PanelInspectorModel::filterRows()
 
 void PanelInspectorModel::updateValues(bool notify)
 {
+    if (m_audit)
+        return;
     if (!m_view)
         return;
     for (int i = 0; i < rowCount(); ++i) {

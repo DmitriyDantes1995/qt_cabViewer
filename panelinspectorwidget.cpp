@@ -78,6 +78,13 @@ PanelInspectorWidget::PanelInspectorWidget(ModelDataBridge* bridge, QWidget* par
     }
     m_filters->button(0)->setChecked(true);
     filters->addStretch();
+    auto* audit = new QPushButton(tr("Аудит РАНЕТ"));
+    audit->setObjectName("inspectAudit");
+    audit->setProperty("category", "linked");
+    audit->setCheckable(true);
+    audit->setToolTip(tr("Сверить сохранённые привязки с картой RMP. Исключить временные ячейки SIM и тестовую запись."));
+    filters->addWidget(audit);
+    connect(audit, &QPushButton::toggled, m_model, &PanelInspectorModel::setAudit);
     m_help = new QLabel;
     m_help->setObjectName("purpose");
     m_help->setWordWrap(true);
@@ -299,7 +306,13 @@ void PanelInspectorWidget::updateSummary()
     const int pending = m_model->uncheckedCount();
     const int missing = m_model->count(PanelInspectorModel::Unlinked);
     const int errors = m_model->count(PanelInspectorModel::Errors);
-    m_help->setText(tr("Ошибок %1   ·   Без карты RMP %2   ·   Без привязки %3     —     %4")
+    if (m_model->audit()) {
+        m_help->setText(tr("По карте RMP · адресов %1   ·   запись %2   ·   запись только в тесте %3   ·   "
+                           "без адреса %4   ·   без карты %5   ·   ошибок %6. Стенд не проверяется.")
+            .arg(m_model->uniqueAddresses()).arg(m_model->count(PanelInspectorModel::Writable))
+            .arg(m_model->testWriteCount()).arg(missing).arg(pending).arg(errors));
+    } else {
+        m_help->setText(tr("Ошибок %1   ·   Без карты RMP %2   ·   Без привязки %3     —     %4")
         .arg(errors).arg(pending).arg(missing)
         .arg(m_model->testCount() ? tr("Только для имитации · %1 ячеек. Введите SIM/ в поиске.").arg(m_model->testCount())
              : pending ? tr("Добавьте карту в «Проекте», чтобы проверить адреса.")
@@ -307,6 +320,7 @@ void PanelInspectorWidget::updateSummary()
              : problems || mode == PanelInspectorModel::Unlinked
                 ? tr("Двойной щелчок откроет привязку. Для имитации сигнал не требуется.")
                 : tr("Сравните ячейку с прибором. Прочерк означает отсутствие данных.")));
+    }
     m_empty->setVisible(!n);
     m_table->setVisible(n > 0);
     if (n)

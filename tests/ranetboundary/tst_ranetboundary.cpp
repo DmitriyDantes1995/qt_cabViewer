@@ -18,6 +18,12 @@ public:
     char* bytes = handle ? static_cast<char*>(MapViewOfFile(
         handle, FILE_MAP_ALL_ACCESS, 0, 0, size)) : nullptr;
     Mapping() { if (bytes) std::memset(bytes, 0, size); }
+    void produce(int slot = 0)
+    {
+        auto* h = reinterpret_cast<TModelHeader*>(bytes + slot * sizeof(TCommonModel));
+        h->ModelIndex = slot;
+        ++h->FrameCount;
+    }
     ~Mapping() { if (bytes) UnmapViewOfFile(bytes); if (handle) CloseHandle(handle); }
 };
 
@@ -75,6 +81,10 @@ private slots:
     void packedIndicatorsReachIndependentBindings();
     void simulatedDisplaysAndFeedback();
     void separateModelDisconnectAndRestart();
+    void lostFramesRevokeWritesUntilManualRearm();
+    void busyWriterDoesNotRecoverOldQueue();
+    void sameMappingDoesNotReuseWritePermission();
+    void modelKabAddressDriftAndOverlappingWriters();
     void automaticPanelReplaysThroughOrdinaryReader();
     void liveIndicatorSourcesWhenAvailable();
     void rejectsMalformedOffset();
@@ -170,6 +180,7 @@ void RanetBoundaryTest::repeatedNamesRequireAddress()
     QVERIFY(reader.hasSource("lamp"));
     reader.connectToRanet(memory.name, 0);
     QVERIFY(reader.isConnected());
+    memory.produce();
     const auto first = poll(reader);
     for (const auto& paths : {QStringList{a, b}, QStringList{b, a, b}}) {
         reader.loadSourcesFromRmpFiles(paths);
@@ -207,6 +218,7 @@ void RanetBoundaryTest::readsPackedIndicatorFields()
     QVERIFY(reader.loadSourcesFromRmp(path));
     reader.connectToRanet(memory.name, 0);
     QVERIFY(reader.isConnected());
+    memory.produce();
     for (int value = 0; value < 8; ++value) {
         // Adjacent fields straddle byte 464/465, as in ModelKab.rmp.
         const quint16 packed = (value << 4) | ((7-value) << 7) | (5 << 10) | (1 << 13);
@@ -252,7 +264,14 @@ void RanetBoundaryTest::packedIndicatorsReachIndependentBindings()
     QCOMPARE(view.objectIds().size(), 170);
     QCOMPARE(bindings.bindings().size(), 82);
     ModelDataBridge bridge(&reader, &view, &bindings);
-    auto frame = [&] { bridge.onNewData(poll(reader)); };
+    unsigned produced = 0;
+    auto frame = [&] {
+        if (reader.isConnected()) {
+            memory.produce(8);
+            ++produced;
+        }
+        bridge.onNewData(poll(reader));
+    };
     frame();
     const auto gain = bindings.lookup("TpGain_1", "value");
     const auto target = bindings.lookup("Su30TargetType_2", "value");
@@ -386,7 +405,7 @@ void RanetBoundaryTest::packedIndicatorsReachIndependentBindings()
     QCOMPARE(prop("Su30LandingGear_1","value").toInt(), 1);
     frame();
     QCOMPARE(prop("Su30LandingGear_1","value").toInt(), 0);
-    QCOMPARE(header->FrameCount, 0u);
+    QCOMPARE(header->FrameCount - produced, 0u);
     bridge.setOperatingMode(ModelDataBridge::OperatingMode::Write);
     slot[469] &= ~8;
     frame();
@@ -429,11 +448,11 @@ void RanetBoundaryTest::packedIndicatorsReachIndependentBindings()
     click("Su30YellowToggle3_1", 0.5, 0.5, 139, 0x40, 0x40);
     click("Su30Clock_1", 0.245, 0.92, 140, 2, 0);
     click("Su30Clock_1", 0.735, 0.92, 140, 4, 0);
-    QCOMPARE(header->FrameCount, 16u);
+    QCOMPARE(header->FrameCount - produced, 16u);
     header->WriteSize = 0;
     QTest::mouseClick(widget, Qt::LeftButton, {}, point("StandardTumbler2Position_1"));
     QCoreApplication::sendPostedEvents(&reader, QEvent::MetaCall);
-    QCOMPARE(header->FrameCount, 16u);
+    QCOMPARE(header->FrameCount - produced, 16u);
     QCOMPARE(header->WriteSize, 0u);
     reader.disconnectFromRanet();
     frame();
@@ -445,8 +464,122 @@ void RanetBoundaryTest::packedIndicatorsReachIndependentBindings()
     checkBindings();
     QCOMPARE(prop("Su30FuelIndicator_1","rightQuantity").toDouble(), 3.5);
     QCOMPARE(prop("Su30LandingGear_1","value").toInt(), 1);
-    QCOMPARE(header->FrameCount, 16u);
+    QCOMPARE(header->FrameCount - produced, 16u);
     QCOMPARE(memory.bytes[126], char(0));
+}
+
+void RanetBoundaryTest::lostFramesRevokeWritesUntilManualRearm()
+{
+    QTemporaryDir dir;
+    Mapping memory;
+    QVERIFY(memory.bytes);
+    auto& h = *reinterpret_cast<TModelHeader*>(memory.bytes);
+    ReadRanet reader;
+    QVERIFY(reader.loadSourcesFromRmp(writeRmp(dir, "Model index=0\nBit field;gear;gear;100;2;1\n")));
+    reader.connectToRanet(memory.name, 0);
+    // An open mapping may outlive its producer. Its initial contents are not a heartbeat.
+    QVERIFY(!poll(reader).writable());
+    QVERIFY(!reader.writeBit("gear", true));
+    ++h.FrameCount;
+    const auto first = poll(reader);
+    QVERIFY(first.writable());
+    auto enabled = std::make_shared<std::atomic_bool>(true);
+    QSignalSpy results(&reader, &ReadRanet::controlFinished);
+    QVERIFY(reader.sendControl("gear", true, enabled, 1));
+    QVERIFY(reader.sendControl("gear", false, enabled, 2));
+    // No event loop: even before its next timer tick the worker must veto a stale command.
+    QTest::qSleep(1600);
+    h.WriteSize = 0;
+    QVERIFY(!reader.sendControl("gear", false, enabled, 3));
+    const auto lost = poll(reader);
+    QVERIFY(!lost.hasData() && !lost.writable());
+    QCOMPARE(results.count(), 2);
+    QCOMPARE(results.last().last().value<ReadRanet::WriteResult>(), ReadRanet::WriteResult::Cancelled);
+    QCOMPARE(memory.bytes[100], char(4));
+    ++h.FrameCount;
+    QVERIFY(poll(reader).writable());
+    QVERIFY(!reader.matchesWriteTarget(first));
+    QCOMPARE(memory.bytes[100], char(4));
+    h.ModelIndex = 1;
+    ++h.FrameCount;
+    QVERIFY(!poll(reader).hasData());
+    QVERIFY(!reader.writeBit("gear", false));
+    h.ModelIndex = 0;
+    ++h.FrameCount;
+    const auto resumed = poll(reader);
+    QVERIFY(resumed.writable());
+    h.Pause = 1;
+    QVERIFY(!poll(reader).writable());
+    h.Pause = 0;
+    ++h.FrameCount;
+    QVERIFY(poll(reader).writable());
+    QVERIFY(!reader.matchesWriteTarget(resumed));
+}
+
+void RanetBoundaryTest::busyWriterDoesNotRecoverOldQueue()
+{
+    Mapping memory;
+    QVERIFY(memory.bytes);
+    auto& h = *reinterpret_cast<TModelHeader*>(memory.bytes);
+    QTemporaryDir dir;
+    ReadRanet reader;
+    QVERIFY(reader.loadSourcesFromRmp(writeRmp(dir, "Bit field;gear;gear;100;2;1\n")));
+    reader.connectToRanet(memory.name, 0);
+    memory.produce();
+    const auto initial = poll(reader);
+    QVERIFY(initial.writable());
+    const auto enabled = std::make_shared<std::atomic_bool>(true);
+    QVERIFY(reader.sendControl("gear", true, enabled, 1));
+    QVERIFY(reader.sendControl("gear", false, enabled, 2));
+    QTest::qSleep(1050);
+    memory.produce();
+    const auto blocked = poll(reader);
+    QCOMPARE(blocked.link(), ReadRanet::Link::WriteStalled);
+    QVERIFY(blocked.hasData() && !blocked.writable());
+    h.WriteSize = 0;
+    memory.produce();
+    QVERIFY(poll(reader).writable());
+    QVERIFY(!reader.matchesWriteTarget(initial));
+    QCOMPARE(memory.bytes[100], char(4));
+}
+
+void RanetBoundaryTest::modelKabAddressDriftAndOverlappingWriters()
+{
+    QTemporaryDir dir;
+    Mapping memory;
+    QVERIFY(memory.bytes);
+    ReadRanet reader;
+    const auto path = writeRmp(dir, "Model index=8\nBit field;tbl_gears;moved;139;6;1\n"
+        "Bit field;gear;one;150;7;2\nBit field;alias;two;151;0;1\nBit field;next;three;151;1;1\n");
+    QVERIFY(reader.loadSourcesFromRmp(path));
+    reader.connectToRanet(memory.name, 8);
+    memory.produce(8);
+    const auto frame = poll(reader);
+    QVERIFY(frame.writable());
+    QVERIFY(!reader.writeBit("tbl_gears", true));
+    QCOMPARE(reinterpret_cast<TCommonModel*>(memory.bytes)[8].ModelHeader.WriteSize, 0u);
+    QVERIFY(frame.addressIssue("tbl_gears", true).contains("139.7"));
+    QVERIFY(frame.overlap("gear", "alias"));
+    QVERIFY(!frame.overlap("gear", "next"));
+}
+
+void RanetBoundaryTest::sameMappingDoesNotReuseWritePermission()
+{
+    Mapping memory;
+    QVERIFY(memory.bytes);
+    QTemporaryDir dir;
+    ReadRanet reader;
+    QVERIFY(reader.loadSourcesFromRmp(writeRmp(dir, "Bit field;gear;gear;100;2;1\n")));
+    auto& h = *reinterpret_cast<TModelHeader*>(memory.bytes);
+    reader.connectToRanet(memory.name, 0);
+    ++h.FrameCount;
+    const auto previous = poll(reader);
+    QVERIFY(reader.matchesWriteTarget(previous));
+    reader.disconnectFromRanet();
+    reader.connectToRanet(memory.name, 0);
+    ++h.FrameCount;
+    QVERIFY(poll(reader).writable());
+    QVERIFY(!reader.matchesWriteTarget(previous));
 }
 
 void RanetBoundaryTest::separateModelDisconnectAndRestart()
@@ -642,6 +775,9 @@ void RanetBoundaryTest::automaticPanelReplaysThroughOrdinaryReader()
         elapsed = snapshot.automaticTimeMs();
         QVERIFY(elapsed >= 0);
         std::memcpy(replay.bytes + offset, source, sizeof(TCommonModel));
+        auto* incoming = reinterpret_cast<TModelHeader*>(replay.bytes + offset);
+        incoming->ModelIndex = MODEL_INDEX_KAB;
+        incoming->FrameCount = frames + 1;
         const auto frame = poll(playback);
         QVERIFY(!frame.simulated());
         QCOMPARE(frame.automaticTimeMs(), -1);
@@ -697,6 +833,7 @@ void RanetBoundaryTest::automaticPanelReplaysThroughOrdinaryReader()
     demo.setSignalsOnly(true);
     const auto singleFrame = poll(generator);
     std::memcpy(replay.bytes + offset, source, sizeof(TCommonModel));
+    replay.produce(MODEL_INDEX_KAB);
     bridge.onNewData(singleFrame);
     receiver.onNewData(poll(playback));
     for (auto i = observed.cbegin(); i != observed.cend(); ++i) {
@@ -739,6 +876,7 @@ void RanetBoundaryTest::liveIndicatorSourcesWhenAvailable()
     CloseHandle(handle);
     reader.connectToRanet(name, qEnvironmentVariableIntValue("RANET_LIVE_MODEL"));
     QVERIFY(reader.isConnected());
+    QTRY_VERIFY(poll(reader).hasData());
     const auto snapshot = poll(reader);
     QVERIFY(snapshot.hasData());
     for (const auto source : {"blk_pi_mode", "blk_pi_reserve1", "blk_pi_reserve2", "blk_pi_vpu", "blk_pi_bloks_empty"})
@@ -789,6 +927,8 @@ void RanetBoundaryTest::oversizedLayoutDoesNotPublish()
     ReadRanet reader;
     QVERIFY(reader.loadSourcesFromRmp(file.fileName()));
     reader.connectToRanet(memory.name, 0);
+    memory.produce();
+    QVERIFY(poll(reader).hasData());
     QVERIFY(reader.isConnected());
     QVERIFY(!reader.writeFloat("safe", 7.0f));
     QCOMPARE(reinterpret_cast<TModelHeader*>(memory.bytes)->WriteSize, 0u);
@@ -839,6 +979,7 @@ void RanetBoundaryTest::scalarBounds()
     ReadRanet reader;
     QCOMPARE(reader.loadSourcesFromRmp(path), valid);
     reader.connectToRanet(memory.name, 0);
+    memory.produce();
     QVERIFY(reader.isConnected());
     const auto snapshot = poll(reader);
     const QVariant value = snapshot.readValue("value");
@@ -876,6 +1017,8 @@ void RanetBoundaryTest::bitWritePreservesOtherBitsAndBusy()
     ReadRanet reader;
     QVERIFY(reader.loadSourcesFromRmp(path));
     reader.connectToRanet(memory.name, 0);
+    memory.produce();
+    QVERIFY(poll(reader).writable());
     QVERIFY(reader.writeBit("bit", true));
     QCOMPARE(static_cast<unsigned char>(memory.bytes[100]), 0xa5);
     QVERIFY(!reader.writeBit("bit", false));
@@ -883,7 +1026,7 @@ void RanetBoundaryTest::bitWritePreservesOtherBitsAndBusy()
     reinterpret_cast<TModelHeader*>(memory.bytes)->WriteSize = 0;
     QVERIFY(reader.writeBit("bit", false));
     QCOMPARE(static_cast<unsigned char>(memory.bytes[100]), 0xa1);
-    QCOMPARE(reinterpret_cast<TModelHeader*>(memory.bytes)->FrameCount, 2u);
+    QCOMPARE(reinterpret_cast<TModelHeader*>(memory.bytes)->FrameCount, 3u);
 }
 
 void RanetBoundaryTest::flagsStillBlockWrites_data()
@@ -911,10 +1054,12 @@ void RanetBoundaryTest::flagsStillBlockWrites()
     ReadRanet reader;
     QVERIFY(reader.loadSourcesFromRmp(path));
     reader.connectToRanet(memory.name, 0);
+    memory.produce();
+    QVERIFY(!poll(reader).writable());
     QVERIFY(!reader.writeFloat("f", 1));
     QVERIFY(!reader.writeBit("b", true));
     QCOMPARE(header->WriteSize, 0u);
-    QCOMPARE(header->FrameCount, 0u);
+    QCOMPARE(header->FrameCount, 1u);
     QCOMPARE(QByteArray(memory.bytes + 100, 5), QByteArray(5, '\0'));
 }
 
@@ -961,6 +1106,7 @@ void RanetBoundaryTest::queuedSnapshotSurvivesDisconnectAndUpdatesBinding()
     worker.run([&]() {
         worker.reader->loadSourcesFromRmp(path);
         worker.reader->connectToRanet(memory.name, 0);
+        memory.produce();
         QMetaObject::invokeMethod(worker.reader, "readNextFrame", Qt::DirectConnection);
         worker.reader->disconnectFromRanet();
     });
@@ -997,6 +1143,7 @@ void RanetBoundaryTest::reloadKeepsEachSnapshotsCatalog()
     worker.run([&]() {
         worker.reader->loadSourcesFromRmp(oldPath);
         worker.reader->connectToRanet(memory.name, 0);
+        memory.produce();
         QMetaObject::invokeMethod(worker.reader, "readNextFrame", Qt::DirectConnection);
         worker.reader->loadSourcesFromRmpFiles({newPath, extraPath});
         worker.reader->disconnectFromRanet();
@@ -1024,11 +1171,13 @@ void RanetBoundaryTest::repeatedConnectUsesSelectedModel()
     ReadRanet reader;
     QVERIFY(reader.loadSourcesFromRmp(path));
     reader.connectToRanet(memory.name, 0);
+    memory.produce();
     QCOMPARE(poll(reader).readValue("f").toFloat(), 4.0f);
     reader.disconnectFromRanet();
     QVERIFY(!reader.isConnected());
     QVERIFY(!reader.writeFloat("f", 10));
     reader.connectToRanet(memory.name, 1);
+    memory.produce(1);
     QCOMPARE(poll(reader).readValue("f").toFloat(), 8.0f);
     QVERIFY(reader.writeFloat("f", 16));
     float untouched = 0;

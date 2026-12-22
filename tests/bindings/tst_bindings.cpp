@@ -139,15 +139,16 @@ Item {
 class SceneFrame
 {
 public:
+    static constexpr DWORD size = (MODEL_INDEX_KAB + 1) * sizeof(TCommonModel);
     QString name = "QtCabSceneTest_" + QUuid::createUuid().toString(QUuid::Id128);
     HANDLE handle = CreateFileMappingA(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE,
-                                      0, 131072, name.toLatin1().constData());
+                                      0, size, name.toLatin1().constData());
     char* bytes = handle ? static_cast<char*>(MapViewOfFile(
-        handle, FILE_MAP_ALL_ACCESS, 0, 0, 131072)) : nullptr;
+        handle, FILE_MAP_ALL_ACCESS, 0, 0, size)) : nullptr;
     SceneFrame()
     {
         if (bytes) {
-            std::memset(bytes, 0, 131072);
+            std::memset(bytes, 0, size);
             const float one = 7, two = 9;
             std::memcpy(bytes + 100, &one, sizeof(one));
             std::memcpy(bytes + 104, &two, sizeof(two));
@@ -170,6 +171,7 @@ public:
         QObject::connect(&reader, &ReadRanet::newData, &reader,
                          [this](const ReadRanet::Snapshot& data) { snapshot = data; });
         reader.connectToRanet(frame.name, 0);
+        ++reinterpret_cast<TModelHeader*>(frame.bytes)->FrameCount;
         poll();
         return snapshot.hasData();
     }
@@ -232,6 +234,7 @@ private slots:
     void selfCheckHandlesMissingSignals();
     void selfCheckRejectsWrongFeedback();
     void separateModelCoversUnmappedChannels();
+    void operatorMustRearmAfterLostHeartbeat();
     void operatorPicksFrontInstrumentWhenGaugesOverlap();
     void simulationUsesGaugeCalibrationWhenSchemaHasNoLimits();
     void constructorPreviewUsesItsOwnSceneAndLibrary();
@@ -827,7 +830,45 @@ void BindingsTest::separateModelCoversUnmappedChannels()
     QCOMPARE(inspector->count(PanelInspectorModel::Unlinked), 0);
     QCOMPARE(inspector->count(PanelInspectorModel::Errors), 0);
     capture("inspector");
+    auto* audit = button("inspectAudit");
+    QVERIFY(audit);
+    audit->click();
+    QCOMPARE(inspector->rowCount(), 147);
+    QCOMPARE(inspector->count(PanelInspectorModel::Linked), 82);
+    QCOMPARE(inspector->uniqueAddresses(), 79);
+    QCOMPARE(inspector->testWriteCount(), 13);
+    QCOMPARE(inspector->count(PanelInspectorModel::Writable), 7);
+    QCOMPARE(inspector->count(PanelInspectorModel::Unlinked), 65);
+    QCOMPARE(inspector->count(PanelInspectorModel::Errors), 0);
+    const int key = inspector->rowFor("Su30Mfd_1", "top1");
+    QVERIFY(key >= 0);
+    QVERIFY(!inspector->index(key, PanelInspectorModel::Signal).data().toString().contains("SIM/"));
+    const int gear = inspector->rowFor("Su30LandingGear_1", "value");
+    QCOMPARE(inspector->index(gear, PanelInspectorModel::Address).data().toString(), "139.7");
+    QVERIFY(inspector->index(gear, 0).data(PanelInspectorModel::AdviceRole).toString().contains("ModelKab"));
+    QVERIFY(inspector->index(gear, PanelInspectorModel::Signal).data(Qt::ToolTipRole).toString().contains("Шасси"));
+    const int chute = inspector->rowFor("FaultAnnunciator_22", "m_value");
+    QVERIFY(inspector->index(chute, 0).data(PanelInspectorModel::AdviceRole).toString().contains("FaultAnnunciator_23"));
+    capture("audit");
+    audit->click();
+    QCOMPARE(inspector->count(PanelInspectorModel::Writable), 81);
     button("navPanel")->click();
+    button("modeWrite")->click();
+    QTRY_COMPARE(bridge->operatingMode(), ModelDataBridge::OperatingMode::Write);
+    auto* interrupt = button("interruptTestFrames");
+    QVERIFY(interrupt && interrupt->isVisible());
+    interrupt->click();
+    QTRY_VERIFY(!frame.writable() && !frame.hasData());
+    QCOMPARE(bridge->operatingMode(), ModelDataBridge::OperatingMode::Read);
+    QVERIFY(!button("modeWrite")->isEnabled());
+    QVERIFY(interrupt->isEnabled());
+    QTRY_VERIFY(window.findChild<QLabel*>("connectionHint")->text().contains("прерван"));
+    capture("lost");
+    interrupt->click();
+    QTRY_VERIFY(frame.hasData() && frame.writable() && frame.automaticTimeMs() >= 0);
+    QCOMPARE(bridge->operatingMode(), ModelDataBridge::OperatingMode::Read);
+    QVERIFY(button("modeWrite")->isEnabled());
+    capture("resumed");
     button("modeSimulation")->click();
     QTRY_VERIFY(!frame.hasData());
     QCOMPARE(frame.sourceCount(), count);
@@ -841,6 +882,77 @@ void BindingsTest::separateModelCoversUnmappedChannels()
     QTRY_VERIFY(frame.simulated());
     QCOMPARE(frame.sourceCount(), count);
     QVERIFY(!frame.hasSource("SIM/Su30Mfd_1/top1"));
+}
+
+void BindingsTest::operatorMustRearmAfterLostHeartbeat()
+{
+    IsolatedSettings isolated;
+    QVERIFY(isolated.valid());
+    SceneFrame memory;
+    QVERIFY(memory.bytes);
+    auto& h = reinterpret_cast<TCommonModel*>(memory.bytes)[MODEL_INDEX_KAB].ModelHeader;
+    h.ModelIndex = MODEL_INDEX_KAB;
+    QSettings("CabinaTools","Shared").setValue("componentLibraryPath", QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary"));
+    QSettings settings("qt_cab", "CabinaViewer");
+    settings.setValue("session/rmpPaths", QStringList{":/debug/import/ModelKab.rmp"});
+    settings.setValue("ranet/commonMemoryName", memory.name);
+    MainWindow window;
+    window.show();
+    QVERIFY(window.loadScene(QStringLiteral(TEST_WORKSPACE_ROOT "/confJson/Su27.json")));
+    auto* bridge = window.findChild<ModelDataBridge*>();
+    auto* view = window.findChild<SimplifiedCabView*>();
+    const auto button = [&](const char* id) { return window.findChild<QPushButton*>(id); };
+    const auto& frame = bridge->latestSnapshot();
+    QTRY_VERIFY(frame.hasSource("tbl_gears"));
+    button("navNetwork")->click();
+    auto* isolatedBox = window.findChild<QCheckBox*>("isolated");
+    isolatedBox->setChecked(false);
+    // This exercises the ordinary consumer, but only on a fresh, test-owned mapping.
+    auto* name = window.findChild<QLineEdit*>("ranetMemoryName");
+    QVERIFY(name && name->isEnabled());
+    QCOMPARE(name->text(), memory.name);
+    QVERIFY(button("ranetConnection")->isEnabled());
+    button("ranetConnection")->click();
+    QTRY_COMPARE(frame.link(), ReadRanet::Link::Waiting);
+    QVERIFY(!button("modeWrite")->isEnabled());
+    QVERIFY(!button("interruptTestFrames")->isVisible());
+    ++h.FrameCount;
+    QTRY_VERIFY(frame.writable());
+    using Mode = ModelDataBridge::OperatingMode;
+    const auto confirm = [&](QMessageBox::StandardButton answer) {
+        bool seen = false;
+        QTimer timer;
+        connect(&timer, &QTimer::timeout, &window, [&] {
+            if (auto* message = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+                seen = message->text().contains(memory.name) && message->defaultButton() == message->button(QMessageBox::Cancel);
+                message->button(answer)->click();
+            }
+        });
+        timer.start(10);
+        button("modeWrite")->click();
+        return seen;
+    };
+    QVERIFY(confirm(QMessageBox::Cancel));
+    QCOMPARE(bridge->operatingMode(), Mode::Read);
+    QVERIFY(confirm(QMessageBox::Yes));
+    QCOMPARE(bridge->operatingMode(), Mode::Write);
+    ++h.FrameCount;
+    QTRY_COMPARE_WITH_TIMEOUT(frame.link(), ReadRanet::Link::Stale, 3500);
+    QVERIFY(!button("modeWrite")->isEnabled());
+    QCOMPARE(bridge->operatingMode(), Mode::Read);
+    ++h.FrameCount;
+    QTRY_VERIFY(frame.writable());
+    QCOMPARE(bridge->operatingMode(), Mode::Read);
+    emit view->userPropertyChanged("Su30LandingGear_1", "value", 1);
+    QTest::qWait(100);
+    QCOMPARE(h.WriteSize, 0u);
+    QVERIFY(confirm(QMessageBox::Yes));
+    emit view->userPropertyChanged("Su30LandingGear_1", "value", 1);
+    QTRY_VERIFY(h.WriteSize > 0);
+    h.ReadOnly = 1;
+    ++h.FrameCount;
+    QTRY_COMPARE(frame.link(), ReadRanet::Link::ReadOnly);
+    QCOMPARE(bridge->operatingMode(), Mode::Read);
 }
 
 void BindingsTest::operatorModes()
@@ -1774,6 +1886,7 @@ void BindingsTest::sceneAndBindingsStayConsistent()
     connect(&reader, &ReadRanet::newData, &reader,
             [&](const ReadRanet::Snapshot& data) { snapshot = data; });
     reader.connectToRanet(frame.name, 0);
+    ++reinterpret_cast<TModelHeader*>(frame.bytes)->FrameCount;
     QVERIFY(QMetaObject::invokeMethod(&reader, "readNextFrame", Qt::DirectConnection));
     QVERIFY(snapshot.hasData());
     std::unique_ptr<ModelDataBridge> panelBridge;

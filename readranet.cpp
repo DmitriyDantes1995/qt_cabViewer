@@ -14,6 +14,9 @@
 
 namespace
 {
+constexpr qint64 FrameTimeoutMs = 1500;
+constexpr qint64 WriteTimeoutMs = 1000;
+
 void setFieldBits(unsigned char* raw, int offset, int width, quint32 value)
 {
     for (int i = 0; i < width; ++i) {
@@ -182,6 +185,12 @@ void ReadRanet::connectToRanet(
     m_commonMemoryName = trimmedMemoryName;
     m_modelIndex = modelIndex;
     m_connected = true;
+    ++m_session;
+    m_link = Link::Waiting;
+    m_lastFrame = m_modelBuffer->ModelHeader.FrameCount;
+    m_seenFrame = false;
+    m_heartbeat.start();
+    m_busy.invalidate();
 
     if (!m_readTimer) {
         m_readTimer = new QTimer(this);
@@ -219,6 +228,7 @@ void ReadRanet::disconnectFromRanet()
     releaseMappedMemory();
 
     if (wasConnected) {
+        m_link = Link::Offline;
         publishSnapshot(); // Metadata remains available; live values are invalid.
         emit disconnected();
     }
@@ -232,9 +242,81 @@ void ReadRanet::cancelPending()
     }
 }
 
+QString ReadRanet::Snapshot::linkMessage() const
+{
+    switch (m_link) {
+    case Link::Waiting: return tr("Ожидание нового кадра модели. Запись заблокирована.");
+    case Link::Stale: return tr("Нет новых кадров 1,5 с. Показания устарели. Проверьте модель или переподключитесь.");
+    case Link::WrongModel: return tr("Индекс в заголовке не совпадает с выбранной моделью. Проверьте подключение.");
+    case Link::Stopped: return tr("Модель остановлена. Показания устарели.");
+    case Link::Paused: return tr("Модель на паузе. Запись отключена.");
+    case Link::ReadOnly: return tr("Модель разрешает только чтение.");
+    case Link::Playing: return tr("Модель воспроизводит запись. Управление отключено.");
+    case Link::WriteStalled: return tr("Модель не освобождает ячейку записи. Отложенные команды отменены.");
+    case Link::Interrupted: return tr("Тестовый обмен прерван. Показания устарели. Возобновите чтение.");
+    default: return {};
+    }
+}
+
+void ReadRanet::checkLink()
+{
+    const auto& h = m_modelBuffer->ModelHeader;
+    const bool simulated = m_simulationTime.isValid();
+    // The mapping can remain open after the producer exits. A timer tick is
+    // evidence of life only for our own generator or an acknowledged IPC step.
+    const bool wrongModel = !simulated && h.ModelIndex != m_modelIndex;
+    if (wrongModel || h.StopModel) {
+        m_seenFrame = false;
+    } else if (simulated || h.FrameCount != m_lastFrame) {
+        m_seenFrame = true;
+        m_heartbeat.restart();
+    }
+    m_lastFrame = h.FrameCount;
+    if (!h.WriteSize)
+        m_busy.invalidate();
+    else if (!m_busy.isValid())
+        m_busy.start();
+    const Link next = wrongModel ? Link::WrongModel : h.StopModel ? Link::Stopped
+        : m_heartbeat.elapsed() >= FrameTimeoutMs ? Link::Stale
+        : !m_seenFrame ? Link::Waiting : h.Pause ? Link::Paused
+        : h.ReadOnly ? Link::ReadOnly : h.Playing ? Link::Playing
+        : m_busy.isValid() && m_busy.elapsed() >= WriteTimeoutMs ? Link::WriteStalled : Link::Ready;
+    if (next != Link::Ready && m_link == Link::Ready) {
+        ++m_session;
+        cancelPending();
+    }
+    m_link = next;
+}
+
+bool ReadRanet::canWriteNow() const
+{
+    if (!m_connected || m_link != Link::Ready || m_heartbeat.elapsed() >= FrameTimeoutMs
+        || (m_busy.isValid() && m_busy.elapsed() >= WriteTimeoutMs))
+        return false;
+    const auto& h = m_modelBuffer->ModelHeader;
+    return (m_simulationTime.isValid() || h.ModelIndex == m_modelIndex)
+        && !(h.StopModel || h.ReadOnly || h.Playing || h.Pause);
+}
+
+void ReadRanet::setTestInterrupted(bool interrupted)
+{
+    if (!inWorkerThread() || !m_connected || !m_simulationTime.isValid()
+        || interrupted == (m_link == Link::Interrupted))
+        return;
+    if (interrupted) {
+        ++m_session;
+        m_link = Link::Interrupted;
+        cancelPending();
+        publishSnapshot();
+    } else {
+        m_link = Link::Waiting;
+        setSimulationAutomatic(true);
+    }
+}
+
 void ReadRanet::readNextFrame()
 {
-    if (!inWorkerThread() || !m_connected) {
+    if (!inWorkerThread() || !m_connected || m_link == Link::Interrupted) {
         return;
     }
 
@@ -244,10 +326,9 @@ void ReadRanet::readNextFrame()
     } else if (m_simulationTime.isValid()) {
         updateSimulatedFrame();
     }
+    checkLink();
     const auto& header = m_modelBuffer->ModelHeader;
-    if (header.StopModel || header.ReadOnly || header.Playing || header.Pause) {
-        cancelPending();
-    } else {
+    if (m_link == Link::Ready) {
         while (!m_pending.isEmpty()) {
             const auto next = m_pending.head();
             const auto enabled = next.enabled.lock();
@@ -309,17 +390,20 @@ void ReadRanet::connectIsolated(int modelIndex, bool automatic)
 
 void ReadRanet::setSimulationAutomatic(bool automatic)
 {
-    if (!inWorkerThread() || !m_simulationTime.isValid() || !m_connected)
+    if (!inWorkerThread() || !m_simulationTime.isValid() || !m_connected || m_link == Link::Interrupted)
         return;
     // The timer is valid only for the private mapping. Clear held inputs on mode changes.
     cancelPending();
+    ++m_session;
     m_flightClock = {};
     m_stopwatch = {};
     m_automatic = automatic;
     m_simulationTime.restart();
     if (m_partner) {
-        if (advancePartner(automatic ? 'R' : 'W'))
+        if (advancePartner(automatic ? 'R' : 'W')) {
+            checkLink();
             publishSnapshot();
+        }
     } else {
         std::memset(m_modelBuffer, 0, sizeof(TCommonModel));
         readNextFrame();
@@ -442,10 +526,8 @@ void ReadRanet::publishSnapshot()
     snapshot.m_indices = m_rmpIndices;
     snapshot.m_sizes = m_rmpModelSizes;
     snapshot.m_layouts = m_rmpLayoutsComplete;
-    if (m_connected && m_modelBuffer) {
-        const auto& h = m_modelBuffer->ModelHeader;
-        snapshot.m_writable = !(h.StopModel || h.ReadOnly || h.Playing || h.Pause);
-    }
+    snapshot.m_link = m_link;
+    snapshot.m_session = m_session;
     snapshot.m_simulated = m_simulationTime.isValid();
     if (m_partner) {
         snapshot.m_modelPid = m_partner->processId();
@@ -453,7 +535,8 @@ void ReadRanet::publishSnapshot()
     }
     if (snapshot.m_simulated && m_automatic)
         snapshot.m_automaticTimeMs = m_frameTimeMs;
-    if (m_connected && m_modelBuffer && m_mappedSize > 0)
+    if (m_connected && (m_link == Link::Ready || m_link == Link::Paused || m_link == Link::ReadOnly
+                        || m_link == Link::Playing || m_link == Link::WriteStalled))
         snapshot.m_bytes = QByteArray(reinterpret_cast<const char*>(m_modelBuffer),
                                      m_mappedSize);
     emit newData(snapshot);
@@ -462,7 +545,8 @@ void ReadRanet::publishSnapshot()
 bool ReadRanet::matchesWriteTarget(const Snapshot& requested) const
 {
     // A name can resolve to a different address between the GUI event and worker dispatch.
-    return inWorkerThread() && m_connected && requested.simulated() == m_simulationTime.isValid()
+    return inWorkerThread() && canWriteNow() && requested.writable() && requested.session() == m_session
+        && requested.simulated() == m_simulationTime.isValid()
         && requested.modelPid() == (m_partner ? m_partner->processId() : 0)
         && requested.m_sources.isSharedWith(m_sources);
 }
@@ -599,11 +683,9 @@ bool ReadRanet::writeBit(const QString& sourceName, bool value)
 bool ReadRanet::sendControl(const QString& source, const QVariant& value,
                             const std::shared_ptr<std::atomic_bool>& enabled, quint64 id)
 {
-    if (!inWorkerThread() || !m_connected || !enabled->load())
+    if (!inWorkerThread() || !canWriteNow() || !enabled->load())
         return false;
     const auto& header = m_modelBuffer->ModelHeader;
-    if (header.StopModel || header.ReadOnly || header.Playing || header.Pause)
-        return false;
     const auto type = sourceType(source);
     const bool word = type == "uint16";
     const bool analog = type == "float";
@@ -636,18 +718,20 @@ bool ReadRanet::sendControl(const QString& source, const QVariant& value,
     // Keep press/release order while the service owns the preceding frame.
     if (m_pending.size() >= 32)
         return false;
-    m_pending.enqueue({source, value, enabled, QDeadlineTimer(1000), id});
+    m_pending.enqueue({source, value, enabled, QDeadlineTimer(WriteTimeoutMs), id});
     return true;
 }
 
 bool ReadRanet::writeValue(const QString& source, const QVariant& value, bool integer, quint64 id)
 {
-    if (!inWorkerThread() || !m_connected || !m_modelBuffer)
+    if (!inWorkerThread() || !canWriteNow())
         return false;
     const auto it = m_sources.constFind(source);
     if (it == m_sources.cend())
         return false;
     const auto& info = it.value();
+    if (!info.issue(source, m_rmpIndices.value(info.rmpPath, -1), true).isEmpty())
+        return false;
     const bool word = info.type == "uint16";
     const bool packed = info.type == "bit";
     if (integer ? !(packed || word) : info.type != "float")
@@ -655,7 +739,7 @@ bool ReadRanet::writeValue(const QString& source, const QVariant& value, bool in
     if (word && (!m_simulationTime.isValid() || m_automatic || value.toUInt() > 65535))
         return false;
     auto& header = m_modelBuffer->ModelHeader;
-    if (header.StopModel || header.ReadOnly || header.Playing || header.Pause || header.WriteSize)
+    if (header.WriteSize)
         return false;
     if (packed && (info.bitOffset < 0 || info.bitOffset > 7 ||
                    info.bitLength < 1 || info.bitLength > 32 ||
@@ -681,8 +765,11 @@ bool ReadRanet::writeValue(const QString& source, const QVariant& value, bool in
         const float number = value.toFloat();
         std::memcpy(raw, &number, sizeof(number));
     }
-    ++header.FrameCount;
+    // Publishing a command increments FrameCount too. Never renew the producer
+    // heartbeat from our own increment, even during a burst of button edges.
+    m_lastFrame = ++header.FrameCount;
     header.WriteSize = size;
+    m_busy.start();
     emit controlFinished(id, source, value, WriteResult::Written);
     return true;
 }
@@ -951,19 +1038,65 @@ bool ReadRanet::Snapshot::matchesModel(int index) const
     return index >= 0 && index < MaxModelCount;
 }
 
+QString ReadRanet::SourceInfo::address() const
+{
+    const auto byte = QString::number(offset);
+    return type == "bit" ? byte + '.' + QString::number(bitOffset) : byte;
+}
+
+QString ReadRanet::SourceInfo::issue(const QString& name, int model, bool writing) const
+{
+    if (writing && offset < int(sizeof(TModelHeader)))
+        return tr("Запись в служебный заголовок запрещена");
+    if (model != MODEL_INDEX_KAB || rmpFileName.isEmpty())
+        return {};
+    // Keep a single immutable reference parsed by the same RMP reader. Never
+    // replace the operator's catalog with these addresses.
+    static const auto reference = [] {
+        ReadRanet reader;
+        reader.loadRmpFile(":/debug/import/ModelKab.rmp", false);
+        return reader.m_sources;
+    }();
+    if (reference.isEmpty())
+        return tr("Нет встроенной карты ModelKab для сверки");
+    auto expected = reference.constFind(name);
+    if (expected == reference.cend() && name.contains(';'))
+        expected = reference.constFind(name.section(';', 0, 0));
+    if (expected != reference.cend() && expected->qualifiedName(name) != qualifiedName(name))
+        return tr("Расхождение с ModelKab · ожидается %1, %2 (%3 бит)")
+            .arg(expected->address(), expected->type).arg(expected->width());
+    return {};
+}
+
+QString ReadRanet::Snapshot::addressIssue(const QString& name, bool writing) const
+{
+    const auto it = m_sources.constFind(name);
+    if (it == m_sources.cend())
+        return tr("Сигнал отсутствует в карте");
+    if (!m_layouts.value(it->rmpPath))
+        return tr("Карта содержит некорректные адреса");
+    return it->issue(name, m_indices.value(it->rmpPath, -1), writing);
+}
+
+bool ReadRanet::Snapshot::overlap(const QString& first, const QString& second) const
+{
+    const auto a = m_sources.constFind(first), b = m_sources.constFind(second);
+    return a != m_sources.cend() && b != m_sources.cend()
+        && a->firstBit() < b->firstBit() + b->width() && b->firstBit() < a->firstBit() + a->width();
+}
+
 QVariantMap ReadRanet::Snapshot::sourceInfo(const QString& name) const
 {
     const auto it = m_sources.constFind(name);
     if (it == m_sources.cend())
         return {};
-    QString address = QString::number(it->offset);
-    if (it->type == "bit")
-        address += '.' + QString::number(it->bitOffset);
+    QString address = it->address();
     if (it->rmpFileName.isEmpty())
         address.prepend("SIM ");
     return { { "name", name }, { "type", it->type }, { "offset", it->offset }, { "address", address },
         { "description", it->description }, { "bitOffset", it->bitOffset }, { "bitLength", it->bitLength },
-        { "rmpPath", it->rmpPath }, { "rmpFileName", it->rmpFileName } };
+        { "rmpPath", it->rmpPath }, { "rmpFileName", it->rmpFileName },
+        { "modelIndex", m_indices.value(it->rmpPath, -1) }, { "width", it->width() } };
 }
 
 QVariantList ReadRanet::Snapshot::sourcesForUi() const

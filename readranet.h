@@ -29,6 +29,10 @@ class ReadRanet : public QObject
         QString rmpPath;
         QString rmpFileName;
         QString qualifiedName(const QString& name) const;
+        QString address() const;
+        int firstBit() const { return offset * 8 + (type == "bit" ? bitOffset : 0); }
+        int width() const { return type == "bit" ? bitLength : type == "uint16" ? 16 : 32; }
+        QString issue(const QString& name, int model, bool writing) const;
         int offset = 0;
         int bitOffset = 0;
         int bitLength = 0;
@@ -37,6 +41,7 @@ class ReadRanet : public QObject
 public:
     enum class WriteResult { Pending, Written, Rejected, Cancelled, TargetChanged, Superseded, Timeout };
     Q_ENUM(WriteResult)
+    enum class Link { Offline, Waiting, Ready, Stale, WrongModel, Stopped, Paused, ReadOnly, Playing, WriteStalled, Interrupted };
 
     // Exists only for the lifetime of an explicitly requested private model.
     struct TestChannel {
@@ -61,12 +66,17 @@ public:
         bool hasSource(const QString& sourceName) const;
         QVariantList sourcesForUi() const;
         QVariantMap sourceInfo(const QString& name) const;
+        QString addressIssue(const QString& name, bool writing) const;
+        bool overlap(const QString& first, const QString& second) const;
         bool ambiguous(const QString& name) const { return m_ambiguous.contains(name); }
         QSet<QString> ambiguousNames() const { return m_ambiguous; }
         int sourceCount() const { return m_sources.size(); }
         // Every frame from one catalog shares its immutable map. A reload can keep the same size.
         bool sharesCatalog(const Snapshot& other) const { return m_sources.isSharedWith(other.m_sources); }
-        bool writable() const { return m_writable; }
+        bool writable() const { return m_link == Link::Ready; }
+        Link link() const { return m_link; }
+        quint64 session() const { return m_session; }
+        QString linkMessage() const;
         bool matchesModel(int index) const;
         QList<int> modelIndices() const { return m_indices.values(); }
         QStringList loadedRmpFileNames() const;
@@ -76,7 +86,8 @@ public:
         bool m_simulated = false;
         qint64 m_modelPid = 0;
         QList<TestChannel> m_tests;
-        bool m_writable = false;
+        Link m_link = Link::Offline;
+        quint64 m_session = 0;
         QMap<QString, int> m_indices, m_sizes;
         QMap<QString, bool> m_layouts;
         qint64 m_automaticTimeMs = -1;
@@ -114,6 +125,7 @@ public slots:
     void disconnectFromRanet();
     void simulateSu27(const QString& rmp, bool automatic = false);
     void setSimulationAutomatic(bool automatic);
+    void setTestInterrupted(bool interrupted);
     void connectIsolated(int modelIndex, bool automatic);
 
 signals:
@@ -145,6 +157,13 @@ private:
     bool inWorkerThread() const;
     bool loadRmpFile(const QString& filePath, bool append);
     void publishSnapshot();
+    void checkLink();
+    bool canWriteNow() const;
+    Link m_link = Link::Offline;
+    quint64 m_session = 0;
+    DWORD m_lastFrame = 0;
+    QElapsedTimer m_heartbeat, m_busy;
+    bool m_seenFrame = false;
     void releaseMappedMemory();
     QElapsedTimer m_simulationTime;
     bool m_automatic = false;

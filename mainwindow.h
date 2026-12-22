@@ -77,7 +77,7 @@ private:
     QCheckBox* m_isolated;
     QCheckBox* m_separateModel;
     QComboBox *m_cockpitLanguage, *m_speed, *m_property, *m_views;
-    QPushButton *m_pause, *m_step, *m_ranetConnectionButton, *m_panelButton, *m_return, *m_bind,
+    QPushButton *m_pause, *m_step, *m_interrupt, *m_ranetConnectionButton, *m_panelButton, *m_return, *m_bind,
         *m_mark;
     QWidget *m_cycle, *m_side;
     QLabel *m_noResults, *m_action, *m_purpose;

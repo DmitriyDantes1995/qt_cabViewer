@@ -236,6 +236,21 @@ void MainWindow::setupUi()
     modes->addWidget(m_help = label({}, "hint"), 1);
     m_help->setWordWrap(true);
     m_help->setMinimumWidth(110);
+    m_interrupt = button(tr("Имитировать обрыв"), "interruptTestFrames");
+    m_interrupt->setToolTip(tr("Приостановить тестовые кадры и сбросить запись. После восстановления доступно только чтение."));
+    modes->addWidget(m_interrupt);
+    connect(m_interrupt, &QPushButton::clicked, this, [this] {
+        const auto& frame = m_bridge->latestSnapshot();
+        if (!frame.simulated() || m_connecting)
+            return;
+        const bool interrupt = frame.link() != ReadRanet::Link::Interrupted;
+        m_target = Mode::Read;
+        m_bridge->setOperatingMode(Mode::Read);
+        updateAccess();
+        m_interrupt->setEnabled(false);
+        QMetaObject::invokeMethod(m_readRanet,
+            [reader = m_readRanet, interrupt] { reader->setTestInterrupted(interrupt); });
+    });
     m_cycle = new QWidget;
     auto* controls = new QHBoxLayout(m_cycle);
     controls->setContentsMargins(0, 0, 0, 0);
@@ -795,6 +810,7 @@ QWidget* MainWindow::networkPage()
     auto* memoryName = label(tr("Имя общей памяти стенда"), "purpose");
     inputs->addWidget(memoryName);
     m_ranetMemoryNameEdit = new QLineEdit;
+    m_ranetMemoryNameEdit->setObjectName("ranetMemoryName");
     inputs->addWidget(m_ranetMemoryNameEdit);
     memoryName->hide();
     m_ranetMemoryNameEdit->hide();

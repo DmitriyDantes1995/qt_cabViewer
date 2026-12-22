@@ -82,6 +82,8 @@ void ModelDataBridge::onNewData(const ReadRanet::Snapshot& snapshot)
         return;
     }
     const bool leavingCycle = m_snapshot.automaticTimeMs() >= 0 && snapshot.automaticTimeMs() < 0;
+    const bool revoke = m_operatingMode == OperatingMode::Write
+        && (!snapshot.writable() || m_snapshot.session() != snapshot.session());
     if (leavingCycle) {
         // Release simulated momentary buttons before the operator can take over.
         for (auto& entry : m_cabViews) {
@@ -99,7 +101,10 @@ void ModelDataBridge::onNewData(const ReadRanet::Snapshot& snapshot)
             entry.delivered.clear();
         return;
     }
-    deliverSnapshot();
+    if (revoke)
+        setOperatingMode(OperatingMode::Read); // Also delivers the new read-only frame.
+    else
+        deliverSnapshot();
 }
 
 void ModelDataBridge::onUserPropertyChanged(const QString& objectId,
