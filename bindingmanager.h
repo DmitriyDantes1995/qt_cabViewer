@@ -8,23 +8,7 @@
 #include "simplifielcabview.h"
 #include "readranet.h"
 
-struct PropertyBinding
-{
-    QString sourceName;
-    QString objectId;
-    QString propertyName;
-    bool readOnly = false;
-    double scale = 1.0;
-    QList<int> states = {};  // Wire code -> component position.
-
-    // Keep readOnly set for these links so older versions also deny live writes.
-    bool testWrite = false;
-    QList<int> rawCodes = {}; // Component detent index -> 16-bit ADC code.
-
-    bool canWrite(bool isolated) const { return testWrite ? isolated : !readOnly; }
-    QVariant toComponent(const QVariant& raw) const;
-    QVariant toSource(const QVariant& value, bool isolated = false) const;
-};
+#include "scenebindings.h"
 
 class BindingManager : public QObject
 {
@@ -36,6 +20,7 @@ public:
     bool loadFromJson(const QString& filePath);
     bool loadForScene(const QString& scenePath);
     bool saveToJson(const QString& filePath);
+    bool exportCopy(const QString& filePath) { return writeBindingsToFile(filePath, m_bindings); }
     bool createEmptyFile(const QString& filePath);
 
     QList<PropertyBinding> bindings() const;

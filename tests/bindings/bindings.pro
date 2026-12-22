@@ -1,4 +1,4 @@
-QT += core testlib widgets quickwidgets quick qml multimedia svg
+QT += network core testlib widgets quickwidgets quick qml multimedia svg
 CONFIG += console c++17 testcase
 TEMPLATE = app
 TARGET = tst_bindings

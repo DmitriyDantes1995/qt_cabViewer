@@ -8,6 +8,9 @@
 #include <QDebug>
 #include "viewersettings.h"
 #include <QFileInfo>
+#include <QLocalSocket>
+#include <QCryptographicHash>
+#include <QJsonDocument>
 #include <QTimer>
 #include <QCloseEvent>
 #include <QCoreApplication>
@@ -101,6 +104,7 @@ MainWindow::MainWindow(QWidget* parent, const Simulation& simulation)
     : QMainWindow(parent)
     , m_isolatedLaunch(!simulation.scene.isEmpty() || !simulation.map.isEmpty())
     , m_previewScene(simulation.scene)
+    , m_constructorSession(simulation.session)
     , m_library(nullptr, simulation.library)
 {
     resize(1390, 880);
@@ -124,7 +128,10 @@ MainWindow::MainWindow(QWidget* parent, const Simulation& simulation)
             if (m_pages->currentIndex() == Bindings)
                 m_bindingEditor->edit(m_viewName, m_id, m_key);
         }, Qt::QueuedConnection);
-    connect(m_bridge, &ModelDataBridge::bindingsChanged, this, &MainWindow::updateAccess);
+    connect(m_bridge, &ModelDataBridge::bindingsChanged, this, [this] {
+        m_applyMessage.clear();
+        updateAccess();
+    });
     connect(m_bindingEditor, &BindingEditorWidget::saveRequested, this, [this](BindingManager* document, const PropertyBinding& b) {
         if (!document || document != activeBindings())
             return;
@@ -181,6 +188,8 @@ MainWindow::MainWindow(QWidget* parent, const Simulation& simulation)
             ? QDir::cleanPath(QDir(m_library.libraryPath()).absoluteFilePath("../confJson/Su27.json"))
             : simulation.scene;
         const bool ok = loadScene(scene);
+        if (ok && !m_constructorSession.isEmpty())
+            m_appliedBindings = SceneFile::encodeBindings(activeBindings()->bindings());
         if (ok && !simulation.map.isEmpty())
             loadMaps({ simulation.map });
         requestMode(Mode::Simulation);
@@ -412,11 +421,12 @@ void MainWindow::updateAccess()
         const auto bindings = manager->frameBindings(*view, snapshot);
         QHash<QString, QStringList> commands;
         for (const auto& b : bindings) {
-            const bool valid = manager->issue(b, view, snapshot).isEmpty();
+            const bool valid = snapshot.sourceCount() ? manager->issue(b, view, snapshot).isEmpty()
+                                                      : b.targetIssue(view->channels()).isEmpty();
             if (view == activeView()) {
                 if (!valid)
                     ++m_issues;
-                else if (b.canWrite(m_connected ? snapshot.simulated() : m_isolated->isChecked()))
+                else if (snapshot.sourceCount() && b.canWrite(m_connected ? snapshot.simulated() : m_isolated->isChecked()))
                     ++m_writable;
             }
             if (write && valid && b.canWrite(snapshot.simulated()))
@@ -428,7 +438,80 @@ void MainWindow::updateAccess()
     if (!write)
         m_commandsOnly->setChecked(false);
     filterComponents();
+    updateConstructorBar();
     updateStatus();
+}
+
+bool MainWindow::previewPending() const
+{
+    return !m_appliedBindings.isEmpty() && activeView()->scenePath() == m_previewScene
+        && activeBindings()->currentFilePath() == SceneFile::bindingsPath(QFileInfo(m_previewScene))
+        && SceneFile::encodeBindings(activeBindings()->bindings()) != m_appliedBindings;
+}
+
+bool MainWindow::mayLeavePreview()
+{
+    if (m_applying) return false;
+    if (!previewPending()) return true;
+    return QMessageBox::question(this, tr("Правки в копии"),
+        tr("Привязки ещё не применены в Constructor. Отбросить изменения в копии?"),
+        QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Discard;
+}
+
+void MainWindow::updateConstructorBar()
+{
+    if (m_constructorSession.isEmpty()) return;
+    const bool pending = previewPending();
+    const auto* links = activeBindings();
+    const auto& frame = m_bridge->latestSnapshot();
+    const bool preview = activeView()->scenePath() == m_previewScene
+        && links->currentFilePath() == SceneFile::bindingsPath(QFileInfo(m_previewScene));
+    const auto problems = preview && frame.sourceCount()
+        ? links->validate(activeView(), frame) : QStringList{};
+    const bool ready = pending && !m_applying && !links->hasUnsavedChanges()
+        && !m_loading && frame.sourceCount() && m_catalogError.isEmpty() && problems.isEmpty();
+    m_applyToConstructor->setEnabled(ready);
+    m_constructorStatus->setText(m_applying ? tr("Проверяем исходную сцену…")
+        : !preview ? tr("Применение доступно только для исходной копии F6.")
+        : links->hasUnsavedChanges() ? tr("Сначала сохраните привязку в копии.")
+        : !m_applyMessage.isEmpty() ? m_applyMessage
+        : !problems.isEmpty() ? tr("Ошибок %1 · %2. Откройте «Инспектор».").arg(problems.size()).arg(problems.first())
+        : !frame.sourceCount() || !m_catalogError.isEmpty() ? tr("Для проверки привязок нужна карта RMP.")
+        : pending ? tr("Правки есть только в копии. Примените их к исходному проекту.")
+                  : tr("Работаете с копией. Сохраните изменения во вкладке «Привязки»."));
+    m_constructorStatus->setToolTip(problems.join('\n'));
+}
+
+void MainWindow::applyToConstructor()
+{
+    updateConstructorBar();
+    if (m_constructorSession.isEmpty() || !m_applyToConstructor->isEnabled()) return;
+    const auto data = SceneFile::encodeBindings(activeBindings()->bindings());
+    const auto request = QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex() + '\n';
+    m_applying = true;
+    updateConstructorBar();
+    auto* socket = new QLocalSocket(this);
+    const auto finish = [this, socket, data](const QString& error) {
+        socket->disconnect(this);
+        socket->deleteLater();
+        m_applying = false;
+        if (error.isEmpty()) m_appliedBindings = data;
+        m_applyMessage = !error.isEmpty() ? error : previewPending() ? QString()
+            : tr("Применено в Constructor · %1").arg(QFileInfo(m_previewScene).fileName());
+        updateConstructorBar();
+    };
+    connect(socket, &QLocalSocket::connected, this, [socket, request] { socket->write(request); });
+    connect(socket, &QLocalSocket::readyRead, this, [socket, finish] {
+        if (!socket->canReadLine()) return;
+        const auto reply = QJsonDocument::fromJson(socket->readLine());
+        finish(reply.object().value("error").isString() ? reply.object().value("error").toString()
+                                : tr("Неверный ответ Constructor. Проверьте проект."));
+    });
+    connect(socket, &QLocalSocket::errorOccurred, this, [finish] {
+        finish(tr("Нет ответа Constructor. Проверьте проект или сохраните копию через «Проект»."));
+    });
+    QTimer::singleShot(5000, socket, [finish] { finish(tr("Нет подтверждения. Проверьте привязки в Constructor.")); });
+    socket->connectToServer(m_constructorSession);
 }
 
 void MainWindow::updateStatus()
@@ -541,7 +624,8 @@ void MainWindow::updateStatus()
     const auto bindingPath = activeBindings()->currentFilePath();
     const auto file = QFileInfo(bindingPath).fileName();
     const bool temporary = !m_previewScene.isEmpty() && bindingPath == SceneFile::bindingsPath(QFileInfo(m_previewScene));
-    const auto warning = temporary ? tr("Временная копия  ·  Сохранить привязки можно в «Проекте»     ") : QString();
+    const auto warning = temporary && m_constructorSession.isEmpty()
+        ? tr("Только копия  ·  для возврата сохраните сцену до F6  ·  экспорт в «Проекте»     ") : QString();
     m_filename->setText(warning + tr("%1   ·   %2%3")
             .arg(file.isEmpty() ? tr("Привязки") : file)
             .arg(activeBindings()->bindings().size())
@@ -805,7 +889,17 @@ void MainWindow::loadBindingsManually()
     if (fileName.isEmpty())
         return;
 
-    if (!activeBindings()->loadFromJson(fileName)) {
+    if (!mayLeavePreview()) return;
+    if (!m_constructorSession.isEmpty() && activeView()->scenePath() == m_previewScene) {
+        // Import a working copy. Subsequent edits must never autosave to the imported file.
+        BindingManager imported;
+        if (!imported.loadFromJson(fileName) ||
+            !imported.saveToJson(SceneFile::bindingsPath(QFileInfo(m_previewScene)))) {
+            QMessageBox::critical(this, tr("Ошибка импорта привязок"), imported.lastError());
+            return;
+        }
+        activeBindings()->swapDocument(imported);
+    } else if (!activeBindings()->loadFromJson(fileName)) {
         showBindingsError(tr("Не удалось открыть привязки."), fileName);
         return;
     }
@@ -827,7 +921,8 @@ void MainWindow::exportBindingsAs()
         fileName += ".json";
     }
 
-    bool ok = activeBindings()->saveToJson(fileName);
+    const bool copy = !m_constructorSession.isEmpty() && activeView()->scenePath() == m_previewScene;
+    const bool ok = copy ? activeBindings()->exportCopy(fileName) : activeBindings()->saveToJson(fileName);
 
     if (ok) {
         settings.setValue("lastBindingsDir", QFileInfo(fileName).absolutePath());
@@ -894,6 +989,8 @@ SceneWindow* MainWindow::createPanelWindow(const QString& scenePath, bool transf
             activateWindow();
         });
     m_external = window;
+    if (!m_constructorSession.isEmpty() && scenePath == m_previewScene)
+        window->installEventFilter(this);
     window->show();
 
     return window;
@@ -929,7 +1026,7 @@ void MainWindow::onLoadJson()
     if (fileName.isEmpty())
         return;
 
-    if (loadScene(fileName)) {
+    if (mayLeavePreview() && loadScene(fileName)) {
         settings.setValue("lastSceneDir", QFileInfo(fileName).absolutePath());
         showPage(Files);
     }
@@ -992,8 +1089,22 @@ void MainWindow::saveSession()
     qDebug() << "Session saved";
 }
 
+bool MainWindow::eventFilter(QObject* watched, QEvent* event)
+{
+    if (event->type() == QEvent::Close && watched == m_external && m_cabView->scenePath().isEmpty()
+        && !mayLeavePreview()) {
+        event->ignore();
+        return true;
+    }
+    return QMainWindow::eventFilter(watched, event);
+}
+
 void MainWindow::closeEvent(QCloseEvent* event)
 {
+    if (!mayLeavePreview()) {
+        event->ignore();
+        return;
+    }
     m_selfCheck->stop();
     saveSession();
     QMainWindow::closeEvent(event);

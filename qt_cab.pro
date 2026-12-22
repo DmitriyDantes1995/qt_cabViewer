@@ -1,4 +1,4 @@
-QT += svg core gui qml quick quickwidgets widgets multimedia
+QT += network svg core gui qml quick quickwidgets widgets multimedia
 CONFIG += c++17
 DEFINES += QT_DEPRECATED_WARNINGS
 

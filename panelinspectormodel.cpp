@@ -169,9 +169,11 @@ void PanelInspectorModel::rebuild()
         const auto* field = m_view->channels().field(id, key);
         const auto& source = binding.sourceName;
         const bool linked = !source.isEmpty();
-        const bool needsMap = linked && !m_frame.sourceCount() && field;
+        const auto targetError = linked && !m_frame.sourceCount()
+            ? binding.targetIssue(m_view->channels()) : QString();
+        const bool needsMap = linked && !m_frame.sourceCount() && targetError.isEmpty();
         m_unchecked += needsMap;
-        const auto issue = !linked || needsMap ? QString() : manager->issue(binding, m_view, m_frame);
+        const auto issue = !linked || !m_frame.sourceCount() ? targetError : manager->issue(binding, m_view, m_frame);
         const bool error = !issue.isEmpty();
         const bool writable = linked && !needsMap && !error
             && binding.canWrite(!m_audit && (!m_frame.hasData() || m_frame.simulated()));

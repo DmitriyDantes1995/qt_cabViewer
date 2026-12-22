@@ -4,65 +4,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QSaveFile>
-#include <QJsonDocument>
-#include <QJsonArray>
-#include <QJsonObject>
+#include <QLockFile>
 #include <QDebug>
-
-QVariant PropertyBinding::toComponent(const QVariant& raw) const
-{
-    if (!raw.isValid() || !qIsFinite(raw.toDouble()))
-        return {};
-    if (!rawCodes.isEmpty()) {
-        bool ok = false;
-        const int code = raw.toInt(&ok);
-        if (!ok || code < 0 || code > 65535 || raw.toDouble() != code)
-            return {};
-        int nearest = 0;
-        for (int i = 1; i < rawCodes.size(); ++i)
-            if (qAbs(rawCodes[i] - code) < qAbs(rawCodes[nearest] - code))
-                nearest = i;
-        return nearest;
-    }
-    if (!states.isEmpty()) {
-        bool ok = false;
-        const int index = raw.toInt(&ok);
-        if (!ok || index < 0 || index >= states.size() || index != raw.toDouble())
-            return {};
-        return states.at(index);
-    }
-    if (scale == 1.0)
-        return raw;
-    bool ok = false;
-    const double value = raw.toDouble(&ok) * scale;
-    return ok && qIsFinite(value) ? QVariant(value) : QVariant();
-}
-
-QVariant PropertyBinding::toSource(const QVariant& value, bool isolated) const
-{
-    if (!canWrite(isolated) || !value.isValid())
-        return {};
-    if (!rawCodes.isEmpty()) {
-        bool ok = false;
-        const int position = value.toInt(&ok);
-        if (!ok || position < 0 || position >= rawCodes.size() || value.toDouble() != position)
-            return {};
-        return rawCodes[position];
-    }
-    if (!states.isEmpty()) {
-        bool ok = false;
-        const int position = value.toInt(&ok);
-        const int index = states.indexOf(position);
-        if (!ok || index < 0 || position != value.toDouble())
-            return {};
-        return index;
-    }
-    if (scale == 1.0)
-        return value;
-    bool ok = false;
-    const double raw = value.toDouble(&ok) / scale;
-    return ok && qIsFinite(raw) ? QVariant(raw) : QVariant();
-}
 
 BindingManager::BindingManager(QObject* parent)
     : QObject(parent)
@@ -209,86 +152,12 @@ bool BindingManager::readBindingsFromFile(const QString& filePath,
         return false;
     }
 
-    QJsonParseError parseError;
     const QByteArray data = file.readAll();
     if (file.error() != QFileDevice::NoError) {
         m_lastError = tr("Не удалось прочитать файл: %1").arg(file.errorString());
         return false;
     }
-    QJsonDocument doc = QJsonDocument::fromJson(data, &parseError);
-
-    if (parseError.error != QJsonParseError::NoError || !doc.isArray()) {
-        m_lastError = parseError.error != QJsonParseError::NoError
-                            ? tr("Некорректный JSON: %1").arg(parseError.errorString())
-                            : tr("Файл bindings должен содержать массив JSON.");
-        return false;
-    }
-
-    bindings.clear();
-
-    QSet<QPair<QString, QString>> destinations;
-    for (const QJsonValue& value : doc.array()) {
-        if (!value.isObject()) {
-            m_lastError = tr("Запись bindings должна быть объектом JSON.");
-            return false;
-        }
-
-        QJsonObject obj = value.toObject();
-
-        PropertyBinding binding;
-        binding.sourceName = obj["source"].toString();
-        binding.objectId = obj["objectId"].toString();
-        binding.propertyName = obj["property"].toString();
-
-        if (binding.sourceName.isEmpty() ||
-            binding.objectId.isEmpty() ||
-            binding.propertyName.isEmpty()) {
-            m_lastError = tr("Запись bindings должна содержать непустые строки source, objectId и property.");
-            return false;
-        }
-
-        const auto key = qMakePair(binding.objectId, binding.propertyName);
-        if (destinations.contains(key)) {
-            m_lastError = tr("Повторная привязка %1.%2 в записи %3. Оставьте один сигнал для свойства.")
-                .arg(binding.objectId, binding.propertyName).arg(bindings.size() + 1);
-            return false;
-        }
-        destinations.insert(key);
-
-        if ((obj.contains("readOnly") && !obj["readOnly"].isBool())
-            || (obj.contains("testWrite")
-                && (!obj["testWrite"].isBool() || (obj["testWrite"].toBool() && !obj["readOnly"].toBool())))
-            || (obj.contains("rawCodes")
-                && (obj["rawCodes"].toArray().size() < 2 || obj.contains("scale") || obj.contains("states")))
-            || (obj.contains("scale") && !(obj["scale"].toDouble() > 0))
-            || (obj.contains("states") && (obj["states"].toArray().isEmpty() || obj.contains("scale")))) {
-            m_lastError = tr("Invalid binding options for %1").arg(binding.sourceName);
-            return false;
-        }
-        binding.readOnly = obj["readOnly"].toBool();
-        binding.testWrite = obj["testWrite"].toBool();
-        for (const auto& raw : obj["rawCodes"].toArray()) {
-            const int code = raw.toInt(-1);
-            if (code < 0 || code > 65535 || binding.rawCodes.contains(code)) {
-                m_lastError = tr("Некорректные коды регулятора %1").arg(binding.sourceName);
-                return false;
-            }
-            binding.rawCodes.append(code);
-        }
-        binding.scale = obj["scale"].toDouble(1.0);
-        for (const auto& state : obj["states"].toArray()) {
-            const int position = state.toInt(-1);
-            if (position < 0 || binding.states.contains(position)) {
-                m_lastError = tr("Invalid state mapping for %1").arg(binding.sourceName);
-                return false;
-            }
-            binding.states.append(position);
-        }
-        bindings.append(binding);
-    }
-
-    qDebug() << "BindingManager: loaded bindings:" << bindings.size();
-    return true;
+    return SceneFile::parseBindings(data, bindings, m_lastError);
 }
 
 bool BindingManager::writeBindingsToFile(const QString& filePath,
@@ -299,34 +168,11 @@ bool BindingManager::writeBindingsToFile(const QString& filePath,
         m_lastError = tr("Файл не выбран. Используйте «Save Bindings As...».");
         return false;
     }
-    QJsonArray arr;
-
-    for (const PropertyBinding& binding : bindings) {
-        QJsonObject obj;
-        obj["source"] = binding.sourceName;
-        obj["objectId"] = binding.objectId;
-        obj["property"] = binding.propertyName;
-        if (binding.readOnly)
-            obj["readOnly"] = true;
-        if (binding.testWrite)
-            obj["testWrite"] = true;
-        if (!binding.rawCodes.isEmpty()) {
-            QJsonArray codes;
-            for (int code : binding.rawCodes)
-                codes.append(code);
-            obj["rawCodes"] = codes;
-        }
-        if (binding.scale != 1.0)
-            obj["scale"] = binding.scale;
-        if (!binding.states.isEmpty()) {
-            QJsonArray states;
-            for (int position : binding.states)
-                states.append(position);
-            obj["states"] = states;
-        }
-        arr.append(obj);
+    QLockFile lock(filePath + ".lock");
+    if (!lock.tryLock(0)) {
+        m_lastError = tr("Не удалось получить доступ к файлу привязок.");
+        return false;
     }
-
     QSaveFile file(filePath);
     // A direct-write fallback could truncate the original on failure.
     file.setDirectWriteFallback(false);
@@ -336,7 +182,7 @@ bool BindingManager::writeBindingsToFile(const QString& filePath,
         return false;
     }
 
-    const QByteArray data = QJsonDocument(arr).toJson(QJsonDocument::Indented);
+    const QByteArray data = SceneFile::encodeBindings(bindings);
     if (file.write(data) != data.size()) {
         m_lastError = tr("Файл записан не полностью: %1").arg(file.errorString());
         file.cancelWriting();
@@ -400,12 +246,11 @@ PropertyBinding BindingManager::lookup(const QString& id, const QString& prop) c
 QString BindingManager::issue(
     const PropertyBinding& b, SimplifiedCabView* view, const ReadRanet::Snapshot& snapshot) const
 {
-    auto* obj = view ? view->objectById(b.objectId) : nullptr;
-    if (!obj)
+    if (!view)
         return tr("Компонент не найден");
-    const auto* meta = view->channels().field(b.objectId, b.propertyName);
-    if (!meta)
-        return tr("Недоступное свойство");
+    const auto targetError = b.targetIssue(view->channels());
+    if (!targetError.isEmpty())
+        return targetError;
     if (snapshot.ambiguous(b.sourceName))
         return tr("У сигнала %1 несколько адресов. Выберите адрес в привязках.").arg(b.sourceName);
     const auto info = snapshot.sourceInfo(b.sourceName);
@@ -432,22 +277,9 @@ QString BindingManager::issue(
                 return tr("Проверьте соответствие положений и кодов 0…65535.");
         }
     }
-    if (ch && !ch->positions.isEmpty()) {
-        for (int position : b.states) {
-            bool found = false;
-            for (const auto& p : ch->positions)
-                if (p.value.toInt() == position)
-                    found = true;
-            if (!found)
-                return tr("Нет положения %1").arg(position);
-        }
-    }
     if (b.testWrite && !b.readOnly)
         return tr("Тестовая запись требует запрета записи в реальную память.");
     if (b.canWrite(true)) {
-        const auto access = meta->access;
-        if (!access.isEmpty() && access != "write" && access != "readwrite")
-            return tr("Компонент допускает только чтение");
         if (type == "uint16" && b.testWrite && b.readOnly) {
             if (b.rawCodes.isEmpty()
                 && (!ch || !ch->positions.isEmpty() || ch->minimum < 0

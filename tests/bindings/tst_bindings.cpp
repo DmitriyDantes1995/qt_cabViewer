@@ -17,6 +17,8 @@
 #include <QCheckBox>
 #include <QtTest>
 #include <QTemporaryDir>
+#include <QLocalServer>
+#include <QLocalSocket>
 #include <QMessageBox>
 #include <QTimer>
 #include <QJsonArray>
@@ -239,6 +241,7 @@ private slots:
     void operatorPicksFrontInstrumentWhenGaugesOverlap();
     void simulationUsesGaugeCalibrationWhenSchemaHasNoLimits();
     void constructorPreviewUsesItsOwnSceneAndLibrary();
+    void constructorAppliesOnlySavedValidPreview();
     void simulationStartsInIsolationAndRestarts();
 };
 
@@ -342,6 +345,80 @@ void BindingsTest::constructorPreviewUsesItsOwnSceneAndLibrary()
     }
     QCOMPARE(shared.value("componentLibraryPath").toString(), "keep-existing-library");
     QCOMPARE(profile.value("session/mainScenePath").toString(), "keep-existing-scene");
+}
+
+void BindingsTest::constructorAppliesOnlySavedValidPreview()
+{
+    IsolatedSettings isolated;
+    QTemporaryDir dir;
+    QVERIFY(isolated.valid() && dir.isValid());
+    const auto scene = dir.filePath("Панель.2.json");
+    const auto companion = dir.filePath("Панель.2.bindings.json");
+    QVERIFY(writeSceneFixture(dir, QFileInfo(scene).fileName(), 1,
+                              "elements/Controls/Su30/Su30LandingGear/Su30LandingGear.qml"));
+    QVERIFY(writeFile(companion, "[]"));
+    QLocalServer server;
+    QVERIFY(server.listen(QUuid::createUuid().toString(QUuid::Id128)));
+    MainWindow window(nullptr, {scene, QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary"),
+                                ":/debug/import/ModelKab.rmp", server.serverName()});
+    window.resize(1360, 850);
+    window.show();
+    auto* bridge = window.findChild<ModelDataBridge*>();
+    auto* links = bridge->bindingsForView(window.findChild<SimplifiedCabView*>());
+    auto* apply = window.findChild<QPushButton*>("applyToConstructor");
+    auto* state = window.findChild<QLabel*>("constructorStatus");
+    QVERIFY(apply && state);
+    QTRY_VERIFY(bridge->latestSnapshot().hasSource("tbl_gears"));
+    QVERIFY(!apply->isEnabled());
+    QVERIFY(links->addOrUpdateBinding("tbl_gears", "gone", "value"));
+    QVERIFY(links->save());
+    QVERIFY(!apply->isEnabled());
+    QVERIFY(links->removeBinding("gone", "value"));
+    QVERIFY(links->addOrUpdateBinding("tbl_gears", "lamp", "value"));
+    QVERIFY(!apply->isEnabled());
+    QVERIFY(links->save());
+    QTRY_VERIFY(apply->isEnabled());
+    const auto capture = [&](const QString& name) {
+        const auto out = qEnvironmentVariable("PANEL_TEST_OUTPUT");
+        if (!out.isEmpty()) QVERIFY(window.grab().save(out + "/" + name + ".png"));
+    };
+    window.findChild<QPushButton*>("navBindings")->click();
+    QTest::qWait(150);
+    capture("preview-pending");
+    const auto send = [&](const QByteArray& response) {
+        apply->click();
+        QVERIFY(!apply->isEnabled());
+        QTRY_VERIFY(server.hasPendingConnections());
+        auto* socket = server.nextPendingConnection();
+        QTRY_VERIFY(socket->canReadLine());
+        QCOMPARE(socket->readLine().trimmed(), QCryptographicHash::hash(readFile(companion), QCryptographicHash::Sha256).toHex());
+        socket->write(response + '\n');
+        socket->disconnectFromServer();
+    };
+    send(R"({"error":"Conflict"})");
+    QTRY_VERIFY(state->text().contains("Conflict"));
+    QVERIFY(apply->isEnabled());
+    const auto exported = dir.filePath("export.bindings.json");
+    QVERIFY(links->exportCopy(exported));
+    QCOMPARE(readFile(exported), readFile(companion));
+    QCOMPARE(links->currentFilePath(), companion);
+    QTimer::singleShot(0, [] {
+        if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))
+            box->reject();
+    });
+    QVERIFY(!window.close());
+    send(R"({"error":""})");
+    QTRY_VERIFY(state->text().contains("Применено"));
+    QVERIFY(!apply->isEnabled());
+    capture("preview-applied");
+    QVERIFY(links->removeBinding("lamp","value"));
+    QVERIFY(links->save());
+    QTRY_VERIFY(apply->isEnabled());
+    send(R"({"error":""})");
+    QTRY_VERIFY(state->text().contains("Применено"));
+    QVERIFY(!apply->isEnabled());
+    QCOMPARE(links->currentFilePath(), companion);
+    QVERIFY(!bridge->latestSnapshot().hasData());
 }
 
 void BindingsTest::componentNavigation()

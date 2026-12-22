@@ -319,6 +319,20 @@ void MainWindow::setupUi()
         field->selectAll();
     });
     addForm(networkPage());
+    auto* previewBar = row("constructorBar");
+    previewBar->parentWidget()->setVisible(!m_constructorSession.isEmpty());
+    auto* origin = label(tr("F6   ·   Constructor"), "fileTitle");
+    previewBar->addWidget(origin);
+    m_constructorStatus = label({}, "constructorStatus");
+    m_constructorStatus->setWordWrap(true);
+    m_constructorStatus->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    previewBar->addSpacing(10);
+    previewBar->addWidget(m_constructorStatus, 1);
+    m_applyToConstructor = button(tr("Применить в Constructor"), "applyToConstructor");
+    m_applyToConstructor->setProperty("primary", true);
+    m_applyToConstructor->setToolTip(tr("Заменить привязки исходной сцены сохранёнными правками из копии. Сама сцена не изменится."));
+    previewBar->addWidget(m_applyToConstructor);
+    connect(m_applyToConstructor, &QPushButton::clicked, this, &MainWindow::applyToConstructor);
     auto* footer = row("footer");
     m_footer = footer->parentWidget();
     footer->addWidget(m_count = label({}));
@@ -731,7 +745,9 @@ void MainWindow::updateProject()
     m_libraryFile.display({ library }, paths, !library.isEmpty(), tr("Выберите папку ComponentLibrary"));
     m_sceneFile.display({ scene }, paths, loaded, tr("Откройте JSON из Конструктора"));
     m_mapFile.display(m_loadedRmpPaths, paths, mapped, tr("Выберите файл .rmp"));
-    m_bindingFile.display({ activeBindings()->currentFilePath() }, paths, hasBindings && (!mapped || !m_issues),
+    m_nav[Inspector]->setText(m_issues ? tr("Инспектор · %1").arg(m_issues) : tr("Инспектор"));
+    styleFlag(m_nav[Inspector], "invalid", m_issues > 0);
+    m_bindingFile.display({ activeBindings()->currentFilePath() }, paths, hasBindings && !m_issues,
                           tr("Загрузятся вместе со сценой"));
     const bool unsaved = activeBindings()->hasUnsavedChanges();
     m_exportBindings->setEnabled(!activeBindings()->currentFilePath().isEmpty() || unsaved);
@@ -744,9 +760,9 @@ void MainWindow::updateProject()
     const bool active = m_bridge->operatingMode() == Mode::Simulation;
     m_projectHint->setText(library.isEmpty() ? tr("Сначала укажите папку с приборами из Конструктора.")
         : !loaded ? tr("Откройте сцену кабины. Для имитации больше ничего не потребуется.")
+        : m_issues ? tr("Проверьте ошибки в «Инспекторе». Имитация доступна без подключения.")
         : !mapped ? tr("Можно запустить имитацию. Для обмена с РАНЕТ добавьте карту сигналов.")
         : !hasBindings ? tr("Для обмена с РАНЕТ откройте файл привязок или создайте связи в разделе «Привязки».")
-        : m_issues ? tr("Проверьте ошибки в «Инспекторе». Имитация доступна без подключения.")
         : tr("Файлы загружены. Запустите имитацию без стенда или выберите режим обмена с РАНЕТ."));
     const auto summary = tr("Сигналов %1   ·   Привязок %2").arg(snapshot.sourceCount()).arg(activeBindings()->bindings().size());
     QStringList names = snapshot.ambiguousNames().values();

@@ -8,6 +8,8 @@ QFrame#header, QFrame#rail, QFrame#footer, QToolBar {
     background: @surface@; border: 0; border-bottom: 1px solid @outline@;
 }
 QFrame#footer { border-bottom: 0; border-top: 1px solid @outline@; }
+QFrame#constructorBar { background: @surface@; border-top: 1px solid @outline@; }
+QFrame#constructorBar #fileTitle { color: @links@; }
 QFrame#divider { background: @outline@; }
 QFrame#surface, QFrame#side, QFrame#board {
     background: @surface@; border: 1px solid @outline@; border-radius: 8px;
@@ -83,6 +85,7 @@ QFrame#header QPushButton#navFiles, QFrame#segments QPushButton#modeRead { color
 QFrame#header QPushButton#navSelfCheck, QFrame#header QPushButton#navPanel, QFrame#segments QPushButton#modeSimulation { color: @simulation@; background: rgba(26,186,141,0.10); }
 QFrame#header QPushButton#navBindings { color: @links@; background: rgba(161,117,242,0.11); }
 QFrame#header QPushButton#navInspector, QFrame#segments QPushButton#modeWrite { color: @write@; background: rgba(241,164,45,0.10); }
+QFrame#header QPushButton#navInspector[invalid="true"]:!checked { color: @error@; border: 1px solid @error@; }
 QFrame#header QPushButton#navNetwork { color: @network@; background: rgba(35,181,223,0.11); border: 1px solid rgba(35,181,223,0.4); }
 QFrame#header QPushButton#navFiles:checked, QFrame#segments QPushButton#modeRead:checked { background: @readFill@; border-color: @readFill@; color: white; }
 QFrame#header QPushButton#navSelfCheck:checked, QFrame#header QPushButton#navPanel:checked, QFrame#segments QPushButton#modeSimulation:checked { background: @simulationFill@; border-color: @simulationFill@; color: white; }

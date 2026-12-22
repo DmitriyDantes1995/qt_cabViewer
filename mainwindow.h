@@ -23,13 +23,16 @@ public:
         QString scene;
         QString library;
         QString map;
+        QString session = {};
     };
-    explicit MainWindow(QWidget* parent = nullptr, const Simulation& simulation = {});
+    explicit MainWindow(QWidget* parent = nullptr) : MainWindow(parent, Simulation{}) {}
+    MainWindow(QWidget* parent, const Simulation& simulation);
     ~MainWindow();
     bool loadScene(const QString& filePath);
 
 protected:
     void closeEvent(QCloseEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
 private slots:
     void openBindingEditor();
     void reloadAppearance();
@@ -39,6 +42,16 @@ private:
     enum Page { Files, Panel, Bindings, Inspector, SelfCheck, Network };
     const bool m_isolatedLaunch;
     const QString m_previewScene;
+    const QString m_constructorSession;
+    QByteArray m_appliedBindings;
+    QString m_applyMessage;
+    bool m_applying = false;
+    QLabel* m_constructorStatus;
+    QPushButton* m_applyToConstructor;
+    bool previewPending() const;
+    bool mayLeavePreview();
+    void updateConstructorBar();
+    void applyToConstructor();
     QVariantMap m_colors;
     ComponentLibrarySettings m_library;
     ReadRanet* m_readRanet;

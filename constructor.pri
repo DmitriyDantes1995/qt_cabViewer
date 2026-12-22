@@ -21,8 +21,8 @@ editorDir = $$CONSTRUCTOR_ROOT/ControlPanelConstructor
 }
 
 INCLUDEPATH += $$sharedDir
-HEADERS += $$PWD/scenechannels.h $$PWD/readranet.h
-SOURCES += $$PWD/scenechannels.cpp $$PWD/readranet.cpp $$PWD/testmodel.cpp $$PWD/common/ModelCommonHeader.cpp
+HEADERS += $$sharedDir/scenebindings.h $$sharedDir/scenechannels.h $$PWD/readranet.h
+SOURCES += $$sharedDir/scenebindings.cpp $$sharedDir/scenechannels.cpp $$PWD/readranet.cpp $$PWD/testmodel.cpp $$PWD/common/ModelCommonHeader.cpp
 HEADERS += $$sharedDir/panelshapegeometry.h $$sharedDir/interfaceappearance.h $$sharedDir/scenefile.h
 SOURCES += $$sharedDir/panelshapegeometry.cpp $$sharedDir/scenefile.cpp
 include($$sharedDir/third_party/clipper2/clipper2.pri)

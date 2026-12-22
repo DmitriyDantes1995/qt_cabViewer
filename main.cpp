@@ -19,10 +19,13 @@ int main(int argc, char *argv[])
     parser.addHelpOption();
     parser.addOption({"simulate-su27", "Open Su27.json on a private simulated ModelKab.", "rmp"});
     parser.addOption({"simulate-scene", "Open a Constructor preview in isolated simulation.", "scene.json"});
+    parser.addOption({"constructor-session", "Return saved bindings to the launching Constructor.", "local-name"});
     parser.addOption({"library", "Use this ComponentLibrary for this simulation only.", "directory"});
     parser.process(app);
 
     MainWindow::Simulation simulation;
+    if (parser.isSet("constructor-session") && !parser.isSet("simulate-scene"))
+        parser.showHelp(1);
     if (parser.isSet("library")) {
         const auto library = parser.value("library");
         if ((!parser.isSet("simulate-scene") && !parser.isSet("simulate-su27"))
@@ -35,6 +38,7 @@ int main(int argc, char *argv[])
         if (parser.isSet("simulate-su27") || !scene.isFile() || simulation.library.isEmpty())
             parser.showHelp(1);
         simulation.scene = scene.absoluteFilePath();
+        simulation.session = parser.value("constructor-session");
         simulation.map = ":/debug/import/ModelKab.rmp";
     } else if (parser.isSet("simulate-su27")) {
         const QFileInfo map(parser.value("simulate-su27"));
