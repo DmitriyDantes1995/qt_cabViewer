@@ -339,7 +339,7 @@ QString BindingManager::issue(
     auto* obj = view ? view->objectById(b.objectId) : nullptr;
     if (!obj)
         return tr("Компонент не найден");
-    const auto* meta = view->bindingMetadata(b.objectId, b.propertyName);
+    const auto* meta = view->channels().field(b.objectId, b.propertyName);
     if (!meta)
         return tr("Недоступное свойство");
     if (snapshot.ambiguous(b.sourceName))
@@ -353,7 +353,7 @@ QString BindingManager::issue(
         return tr("Проверьте множитель и таблицу положений");
     if (type == "bit" && (bits < 1 || bits > 32 || (bits < 31 && b.states.size() > (1 << bits))))
         return tr("Недостаточно битов для кодов положений");
-    const auto* ch = view->channel(b.objectId, b.propertyName);
+    const auto* ch = view->channels().find(b.objectId, b.propertyName);
     if (!b.rawCodes.isEmpty()) {
         if (type != "uint16" || b.scale != 1 || !b.states.isEmpty() || !ch
             || ch->positions.size() != b.rawCodes.size() || b.rawCodes.size() < 2)
@@ -361,7 +361,7 @@ QString BindingManager::issue(
         for (int i = 0; i < b.rawCodes.size(); ++i) {
             const int code = b.rawCodes.at(i);
             if (code < 0 || code > 65535 || b.rawCodes.indexOf(code) != i
-                || ch->positions.at(i).toMap()["value"].toInt() != i)
+                || ch->positions.at(i).value.toInt() != i)
                 return tr("Проверьте соответствие положений и кодов 0…65535.");
         }
     }
@@ -369,7 +369,7 @@ QString BindingManager::issue(
         for (int position : b.states) {
             bool found = false;
             for (const auto& p : ch->positions)
-                if (p.toMap()["value"].toInt() == position)
+                if (p.value.toInt() == position)
                     found = true;
             if (!found)
                 return tr("Нет положения %1").arg(position);
@@ -378,7 +378,7 @@ QString BindingManager::issue(
     if (b.testWrite && !b.readOnly)
         return tr("Тестовая запись требует запрета записи в реальную память.");
     if (b.canWrite(true)) {
-        const auto access = meta->value("access").toString().toLower();
+        const auto access = meta->access;
         if (!access.isEmpty() && access != "write" && access != "readwrite")
             return tr("Компонент допускает только чтение");
         if (type == "uint16" && b.testWrite && b.readOnly) {

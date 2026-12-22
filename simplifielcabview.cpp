@@ -9,10 +9,6 @@
 #include "panelshapegeometry.h"
 #include "qscrollbar.h"
 #include <QQmlComponent>
-#include <QTimer>
-#include <QJSValue>
-#include <QTime>
-#include <cmath>
 #include <QMouseEvent>
 #include <QWheelEvent>
 #include <QFileInfo>
@@ -289,7 +285,7 @@ bool SimplifiedCabView::loadJsonScene(const QString& path, BindingManager* bindi
             activateObject(item);
         }
         m_restorationErrors.clear();
-        collectChannels();
+        m_channels = SceneChannels(m_objectsById);
         resetView();
     }
     emit sceneChanged(m_sceneFilePath);
@@ -613,7 +609,7 @@ bool SimplifiedCabView::eventFilter(QObject* watched, QEvent* event)
             QQuickItem* hit = nullptr;
             // Channels are grouped by component. Hit-test a multi-channel instrument only once.
             QString last;
-            for (const auto& ch : std::as_const(m_channels)) {
+            for (const auto& ch : m_channels.dynamic()) {
                 if (last == ch.id)
                     continue;
                 last = ch.id;
@@ -640,7 +636,7 @@ bool SimplifiedCabView::eventFilter(QObject* watched, QEvent* event)
             const auto caption = componentCaption(id);
             if (!caption.isEmpty())
                 lines << caption;
-            for (const auto& ch : std::as_const(m_channels)) {
+            for (const auto& ch : m_channels.dynamic()) {
                 if (ch.id != id)
                     continue;
                 if (lines.size() >= 5) {
@@ -887,59 +883,7 @@ QStringList SimplifiedCabView::objectIds() const
 {
     return m_objectsById.keys();
 }
-QStringList SimplifiedCabView::customPropertiesForObject(const QString& objectId) const
-{
-    QObject* obj = objectById(objectId);
 
-    if (!obj)
-        return {};
-
-    QVariantMap customProps = obj->property("customProperties").toMap();
-
-    return customProps.keys();
-}
-namespace {
-QString propertyTitle(const QString& key, const QVariantMap& metadata)
-{
-    const auto title = metadata.value("displayName", metadata.value("label")).toString();
-    if (title.isEmpty())
-        return key;
-    if (title == "Value" && metadata.value("type") == "enum")
-        return "Положение";
-    return QCoreApplication::translate("ComponentProperties", title.toUtf8());
-}
-}
-
-QVariantList SimplifiedCabView::objectsForUi() const
-{
-    QVariantList result;
-
-    for (auto it = m_objectsById.constBegin(); it != m_objectsById.constEnd(); ++it) {
-        QObject* obj = it.value();
-
-        if (!obj)
-            continue;
-
-        QVariantMap item;
-        item["id"] = it.key();
-        item["type"] = obj->property("my_type").toString();
-        item["subtype"] = obj->property("my_subtype").toString();
-
-        QVariantList properties;
-        const auto fields = m_bindingSchema.value(it.key());
-        for (auto field = fields.cbegin(); field != fields.cend(); ++field) {
-            properties.append(QVariantMap { { "name", field.key() },
-                { "displayName", propertyTitle(field.key(), field.value()) },
-                { "value", obj->property(field.key().toUtf8()) } });
-        }
-
-        item["properties"] = properties;
-
-        result.append(item);
-    }
-
-    return result;
-}
 void SimplifiedCabView::clearScene()
 {
     clearHighlight();
@@ -956,8 +900,7 @@ void SimplifiedCabView::clearScene()
 
     m_objectPaths.clear();
     m_objectsById.clear();
-    m_channels.clear();
-    m_bindingSchema.clear();
+    m_channels = {};
     m_writable.clear();
     m_rootItem->setProperty("markers", QVariantList());
     m_sceneFilePath.clear();
@@ -1154,9 +1097,9 @@ QString SimplifiedCabView::commandHint(const QString& id) const
     const auto hint = object->property("componentInfo").toMap().value("interaction").toString();
     QStringList actions;
     for (const auto& key : commands) {
-        const auto* field = bindingMetadata(id, key);
-        if (field && !field->value("action").toString().isEmpty())
-            actions << field->value("action").toString();
+        const auto* field = m_channels.field(id, key);
+        if (field && !field->action.isEmpty())
+            actions << field->action;
     }
     if (!actions.isEmpty())
         return (hint.isEmpty() ? QString() : hint + " · ") + actions.join(" / ");
@@ -1224,7 +1167,7 @@ void SimplifiedCabView::setMarkers(bool showAll)
         return;
     QVariantList marks;
     QSet<QString> drawn;
-    for (const auto& channel : std::as_const(m_channels)) {
+    for (const auto& channel : m_channels.dynamic()) {
         const auto& id = channel.id;
         if (drawn.contains(id) || (!showAll && !m_writable.contains(id)))
             continue;
@@ -1273,126 +1216,4 @@ QString SimplifiedCabView::componentTitle(const QString& id) const
         return object->property("x").toReal() < m_baseWidth / 2 ? tr("Левый МФИ") : tr("Правый МФИ");
     const auto fallback = !subtype.isEmpty() ? subtype : !type.isEmpty() ? type : id;
     return titles.value(id, titles.value(id.section('_', 0, 0), titles.value(subtype, titles.value(type, fallback))));
-}
-
-const SimplifiedCabView::Channel* SimplifiedCabView::channel(const QString& id, const QString& key) const
-{
-    for (const auto& ch : m_channels)
-        if (ch.id == id && ch.key == key)
-            return &ch;
-    return nullptr;
-}
-
-const QVariantMap* SimplifiedCabView::bindingMetadata(const QString& id, const QString& key) const
-{
-    const auto fields = m_bindingSchema.constFind(id);
-    if (fields == m_bindingSchema.cend())
-        return nullptr;
-    const auto field = fields->constFind(key);
-    return field == fields->cend() ? nullptr : &field.value();
-}
-
-void SimplifiedCabView::collectChannels()
-{
-    m_channels.clear();
-    m_bindingSchema.clear();
-    for (auto it = m_objectsById.cbegin(); it != m_objectsById.cend(); ++it) {
-        auto* obj = it.value();
-        const auto schema = obj->property("propertySchema").toMap();
-        const auto custom = obj->property("customProperties").toMap();
-        const auto pulses = obj->property("componentInfo").toMap().value("pulseSequence").toStringList();
-        auto& fields = m_bindingSchema[it.key()];
-        auto keys = custom.keys();
-        const auto order = [&schema](const QString& key) {
-            return schema.value(key).toMap().value("order", 1000).toInt();
-        };
-        std::stable_sort(keys.begin(), keys.end(), [&](const QString& a, const QString& b) {
-            return order(a) < order(b);
-        });
-        for (const auto& key : keys) {
-            const auto meta = schema.value(key).toMap();
-            // Old scenes without a schema still expose their serialized fields for manual binding.
-            if (!schema.isEmpty() && !meta.value("bindable").toBool())
-                continue;
-            fields.insert(key, meta);
-            Channel ch;
-            ch.id = it.key();
-            ch.key = key;
-            ch.title = propertyTitle(key, meta);
-            ch.unit = meta.value("unit").toString();
-            ch.format = meta.value("format").toString();
-            ch.intervalMs = qMax(1, meta.value("intervalMs", 1000).toInt());
-            ch.reverse = meta.value("reverse").toBool();
-            const auto type = meta.value("type").toString().toLower();
-            if (type == "bool" || type == "boolean") {
-                ch.positions = { QVariantMap { { "value", false }, { "label", "Выкл." } },
-                    QVariantMap { { "value", true }, { "label", "Вкл." } } };
-            } else if (type == "enum") {
-                ch.positions = meta.value("values", meta.value("options")).toList();
-                if (ch.positions.isEmpty())
-                    continue;
-            } else if (type == "number") {
-                bool lo = false, hi = false;
-                ch.minimum = meta.value("min").toDouble(&lo);
-                ch.maximum = meta.value("max").toDouble(&hi);
-                if (!lo || !hi || !qIsFinite(ch.minimum) || !qIsFinite(ch.maximum) || ch.maximum <= ch.minimum)
-                    continue;
-                ch.step = meta.value("step").toDouble();
-                if (!qIsFinite(ch.step) || ch.step < 0)
-                    ch.step = 0;
-                // Enumerate small stepped controls, sweep larger instrument scales.
-                if (ch.step > 0 && (ch.maximum - ch.minimum) / ch.step <= 31) {
-                    const int last = qCeil((ch.maximum - ch.minimum) / ch.step - 1e-9);
-                    for (int i = 0; i <= last; ++i) {
-                        const double value = i == last ? ch.maximum : ch.minimum + i * ch.step;
-                        ch.positions.append(QVariantMap { { "label", QString::number(value) }, { "value", value } });
-                    }
-                }
-            } else {
-                continue;
-            }
-            if (ch.positions.size() == 2) {
-                ch.pulse = pulses.indexOf(key);
-                ch.pulseCount = pulses.size();
-            }
-            m_channels.append(ch);
-        }
-    }
-}
-
-QVariant SimplifiedCabView::Channel::sample(qint64 elapsed, bool stepping) const
-{
-    if (pulse >= 0) {
-        const int interval = stepping ? 1000 : pulseCount > 3 ? 400 : 1200;
-        const bool pressed = (elapsed / interval) % pulseCount == pulse
-            && (stepping || elapsed % interval < interval * 2 / 3);
-        return positions.at(int(pressed)).toMap().value("value");
-    }
-    if (!positions.isEmpty()) {
-        const auto index = (elapsed / intervalMs) % positions.size();
-        return positions.at(reverse ? positions.size() - 1 - index : index).toMap().value("value");
-    }
-    const double ratio = (1.0 - std::cos((elapsed % 10000) * M_PI / 5000.0)) * .5;
-    const double value = minimum + (maximum - minimum) * ratio;
-    if (step <= 0 || value == maximum)
-        return value;
-    return qMin(maximum, minimum + std::round((value - minimum) / step) * step);
-}
-
-QString SimplifiedCabView::Channel::label(const QVariant& value) const
-{
-    if (!value.isValid())
-        return QStringLiteral("—");
-    if (format == "time")
-        return QTime(0, 0).addSecs(value.toInt()).toString("HH:mm:ss");
-    for (const auto& pos : positions) {
-        const auto p = pos.toMap();
-        if (p.value("value") == value) {
-            const auto s = p.value("label").toString();
-            return s.isEmpty() ? value.toString() : QCoreApplication::translate("ComponentProperties", s.toUtf8());
-        }
-    }
-    const auto number = value.metaType().id() == QMetaType::Double
-        ? QString::number(value.toDouble(), 'g', 5) : value.toString();
-    return unit.isEmpty() ? number : number + " " + unit;
 }

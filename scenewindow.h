@@ -21,7 +21,8 @@ public:
     QString scenePath() const;
     BindingManager* bindingManager() const { return m_bindings; }
 
-    void setBridge(ModelDataBridge *bridge);
+    void setBridge(ModelDataBridge* bridge);
+    void setAppearance(const QVariantMap& colors);
 
 signals:
     void returnRequested();
@@ -37,5 +38,4 @@ private:
     BindingManager* m_bindings = nullptr;
 
     void openInspector();
-    void refreshInspector();
 };

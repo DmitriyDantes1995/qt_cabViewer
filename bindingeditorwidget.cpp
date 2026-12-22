@@ -240,14 +240,12 @@ void BindingEditorWidget::loadObjects(const QString& id, const QString& property
 {
     m_id->clear();
     if (auto* view = currentView()) {
-        for (const auto& item : view->objectsForUi()) {
-            const auto o = item.toMap();
-            if (o["properties"].toList().isEmpty())
+        const auto ids = view->objectIds();
+        for (const auto& key : ids) {
+            if (view->channels().fields(key).isEmpty())
                 continue;
-            const auto key = o["id"].toString();
             const auto title = view->componentTitle(key);
             m_id->addItem(title == key ? key : title + " · " + key, key);
-            m_id->setItemData(m_id->count() - 1, o["properties"], Qt::UserRole + 1);
         }
         for (const auto& b : manager()->bindings())
             if (m_id->findData(b.objectId) < 0)
@@ -265,15 +263,14 @@ void BindingEditorWidget::loadProperties(const QString& property)
     m_property->clear();
     auto* view = currentView();
     if (view) {
-        const auto properties = m_id->currentData(Qt::UserRole + 1).toList();
+        const auto fields = view->channels().fields(id);
         // Keep configuration fields accessible, but lead with the actual operating channels.
         for (bool dynamic : { true, false }) {
-            for (const auto& value : properties) {
-                const auto p = value.toMap();
-                const auto key = p["name"].toString();
-                if (bool(view->channel(id, key)) != dynamic)
+            for (auto it = fields.cbegin(); it != fields.cend(); ++it) {
+                if ((it->channelIndex >= 0) != dynamic)
                     continue;
-                m_property->addItem(p["displayName"].toString(), key);
+                const auto& key = it.key();
+                m_property->addItem(it->title, key);
                 m_property->setItemData(m_property->count() - 1, key, Qt::ToolTipRole);
             }
         }
@@ -401,7 +398,7 @@ void BindingEditorWidget::refreshValue()
         m_conversion->setRowVisible(m_states, showStates);
     m_description->setText(s["description"].toString().simplified());
     const auto raw = s.isEmpty() ? QVariant() : frame.readValue(b.sourceName);
-    const auto* ch = currentView() ? currentView()->channel(b.objectId, b.propertyName) : nullptr;
+    const auto* ch = currentView() ? currentView()->channels().find(b.objectId, b.propertyName) : nullptr;
     const auto actual = b.toComponent(raw);
     const auto label = [&](const QVariant& x) {
         return ch ? ch->label(x) : x.toString();

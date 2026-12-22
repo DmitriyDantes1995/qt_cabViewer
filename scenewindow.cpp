@@ -77,16 +77,25 @@ void SceneWindow::setBridge(ModelDataBridge* bridge)
     m_bridge = bridge;
 }
 
+void SceneWindow::setAppearance(const QVariantMap& colors)
+{
+    m_cabView->setAppearance(colors);
+    if (m_inspector)
+        m_inspector->setAppearance(colors);
+}
+
 void SceneWindow::openInspector()
 {
     if (m_inspector) {
         m_inspector->raise();
         m_inspector->activateWindow();
-        refreshInspector();
+        m_inspector->setView(m_cabView);
         return;
     }
 
-    m_inspector = new PanelInspectorWidget(this);
+    if (!m_bridge)
+        return;
+    m_inspector = new PanelInspectorWidget(m_bridge, this);
     m_inspector->setWindowFlag(Qt::Window);
     connect(m_inspector, &PanelInspectorWidget::editRequested, this, &SceneWindow::editRequested);
     connect(m_inspector, &PanelInspectorWidget::panelRequested, this, [this](const QString& id, const QString&) {
@@ -104,19 +113,6 @@ void SceneWindow::openInspector()
                 m_inspector = nullptr;
             });
 
-    connect(m_inspector, &PanelInspectorWidget::refreshRequested,
-            this, &SceneWindow::refreshInspector);
-
-    refreshInspector();
+    m_inspector->setView(m_cabView);
     m_inspector->show();
-}
-
-void SceneWindow::refreshInspector()
-{
-    if (!m_inspector || !m_bridge)
-        return;
-
-    m_inspector->setRows(
-        m_bridge->inspectorRowsForView(m_cabView)
-        );
 }

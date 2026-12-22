@@ -49,6 +49,8 @@ public:
         bool ambiguous(const QString& name) const { return m_ambiguous.contains(name); }
         QSet<QString> ambiguousNames() const { return m_ambiguous; }
         int sourceCount() const { return m_sources.size(); }
+        // Every frame from one catalog shares its immutable map. A reload can keep the same size.
+        bool sharesCatalog(const Snapshot& other) const { return m_sources.isSharedWith(other.m_sources); }
         bool writable() const { return m_writable; }
         bool matchesModel(int index) const;
         QList<int> modelIndices() const { return m_indices; }

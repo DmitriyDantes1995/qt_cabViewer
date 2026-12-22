@@ -56,7 +56,7 @@ QPushButton[primary="true"]:enabled {
 QPushButton[primary="true"]:hover, QPushButton:checked:hover { border-color: @link@; }
 QPushButton:disabled, QFrame#board QPushButton:disabled, QComboBox:disabled, QLineEdit:disabled,
 QSpinBox:disabled { color: @muted@; background: @surface@; border-color: @card@; }
-QComboBox QAbstractItemView, QTableWidget, QListWidget, QMenu {
+QComboBox QAbstractItemView, QTableView, QListWidget, QMenu {
     background: @surface@; alternate-background-color: @card@;
     outline: 0; border: 1px solid @outline@; border-radius: 5px;
 }

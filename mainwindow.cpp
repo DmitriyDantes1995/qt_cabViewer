@@ -117,8 +117,6 @@ MainWindow::MainWindow(QWidget* parent, const QString& simulationRmp)
             rebuildComponents();
             if (m_pages->currentIndex() == Bindings)
                 m_bindingEditor->edit(m_viewName, m_id, m_key);
-            if (m_pages->currentIndex() == Inspector)
-                refreshInspector();
         }, Qt::QueuedConnection);
     connect(m_bridge, &ModelDataBridge::bindingsChanged, this, &MainWindow::updateAccess);
     connect(m_bindingEditor, &BindingEditorWidget::saveRequested, this, [this](BindingManager* document, const PropertyBinding& b) {
@@ -149,7 +147,6 @@ MainWindow::MainWindow(QWidget* parent, const QString& simulationRmp)
         activeView()->focusObject(m_id);
     });
     connect(m_bindingEditor, &BindingEditorWidget::inspectRequested, this, [this] { showPage(Inspector); });
-    connect(m_inspector, &PanelInspectorWidget::refreshRequested, this, &MainWindow::refreshInspector);
     connect(m_inspector, &PanelInspectorWidget::panelRequested, this,
         [this](const QString& id, const QString& key) {
             m_search->clear();
@@ -327,15 +324,15 @@ void MainWindow::showPage(Page page)
     }
     if (page == Files)
         updatePreview();
+    if (page == Inspector)
+        m_inspector->setView(activeView());
     m_pages->setCurrentIndex(page);
     for (int i = 0; i < m_nav.size(); ++i)
         m_nav[i]->setChecked(i == page);
     if (page == Bindings)
         m_bindingEditor->edit(m_viewName, m_id, m_key);
-    if (page == Inspector) {
-        refreshInspector();
+    if (page == Inspector)
         m_inspector->selectProperty(m_id, m_key);
-    }
     updateStatus();
     if (page == Panel)
         refreshValues();
@@ -344,10 +341,6 @@ void MainWindow::showPage(Page page)
 void MainWindow::openBindingEditor()
 {
     showPage(Bindings);
-}
-void MainWindow::refreshInspector()
-{
-    m_inspector->setRows(m_bridge->inspectorRowsForView(activeView()));
 }
 
 SimplifiedCabView* MainWindow::activeView() const
@@ -497,6 +490,8 @@ void MainWindow::rebuildComponents()
     m_views->setVisible(m_views->count() > 1);
     m_viewName = m_views->count() ? m_views->currentData().toString() : "Main View";
     auto* view = activeView();
+    if (m_pages->currentIndex() == Inspector)
+        m_inspector->setView(view);
     if (view != m_cabView)
         m_external = qobject_cast<SceneWindow*>(view->window());
     const bool empty = m_cabView->scenePath().isEmpty();
@@ -516,7 +511,7 @@ void MainWindow::rebuildComponents()
         signalsById[binding.objectId] << binding.sourceName;
     QStringList ids;
     QSet<QString> seen;
-    for (const auto& ch : view->channels()) {
+    for (const auto& ch : view->channels().dynamic()) {
         if (!seen.contains(ch.id)) {
             seen.insert(ch.id);
             ids << ch.id;
@@ -542,7 +537,7 @@ void MainWindow::rebuildComponents()
         m_components->setItem(row, 1, value);
     }
     filterComponents();
-    m_count->setText(tr("Компонентов %1   ·   Свойств %2").arg(ids.size()).arg(view->channels().size()));
+    m_count->setText(tr("Компонентов %1   ·   Свойств %2").arg(ids.size()).arg(view->channels().dynamic().size()));
     selectComponent(ids.contains(m_id) ? m_id : ids.value(0), ids.contains(m_id) ? m_key : QString());
     view->setMarkers(m_mark->isChecked());
     updateAccess();
@@ -583,7 +578,7 @@ void MainWindow::selectComponent(const QString& id, const QString& property)
     if (!id.isEmpty())
         view->highlightObject(id);
     m_property->clear();
-    for (const auto& ch : view->channels())
+    for (const auto& ch : view->channels().dynamic())
         if (ch.id == id)
             m_property->addItem(ch.title, ch.key);
     if (!property.isEmpty() && m_property->findData(property) < 0)
@@ -621,7 +616,7 @@ void MainWindow::refreshValues()
         return;
     QHash<QString, QString> values;
     values.reserve(m_components->rowCount());
-    for (const auto& ch : view->channels()) {
+    for (const auto& ch : view->channels().dynamic()) {
         if (ch.id == m_id && ch.key != m_key)
             continue;
         if (values.contains(ch.id))

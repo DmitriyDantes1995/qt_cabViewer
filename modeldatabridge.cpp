@@ -242,7 +242,7 @@ void ModelDataBridge::deliverSnapshot(SimplifiedCabView* onlyView)
         QSet<QPair<QString, QString>> assigned;
         const auto bindings = entry.bindings->bindings();
         for (const auto& binding : bindings) {
-            if (!entry.view->bindingMetadata(binding.objectId, binding.propertyName))
+            if (!entry.view->channels().field(binding.objectId, binding.propertyName))
                 continue;
             if (elapsed >= 0)
                 assigned.insert({ binding.objectId, binding.propertyName });
@@ -265,7 +265,7 @@ void ModelDataBridge::deliverSnapshot(SimplifiedCabView* onlyView)
             continue;
         }
         entry.previewActive = true;
-        for (const auto& ch : entry.view->channels())
+        for (const auto& ch : entry.view->channels().dynamic())
             if (!assigned.contains({ ch.id, ch.key }))
                 deliverValue(entry, ch.id, ch.key, {}, ch.sample(elapsed));
     }
@@ -279,7 +279,7 @@ void ModelDataBridge::presentCycle()
         entry.view->setAutomaticPlayback(true);
         entry.view->setDisplayTestEnabled(true);
         entry.previewActive = true;
-        for (const auto& ch : entry.view->channels())
+        for (const auto& ch : entry.view->channels().dynamic())
             deliverValue(entry, ch.id, ch.key, {}, ch.sample(m_elapsed, !m_timer.isActive()));
     }
 }
@@ -389,7 +389,7 @@ void ModelDataBridge::addCabView(SimplifiedCabView* cabView,
                     record.delivered.clear();
             deliverSnapshot(cabView);
         }
-        emit bindingsChanged();
+        emit bindingsChanged(cabView);
     });
     entry.scenePath = cabView->scenePath();
 
@@ -402,7 +402,7 @@ void ModelDataBridge::addCabView(SimplifiedCabView* cabView,
             }
         // sceneChanged is emitted only on commit/clear, never on a failed load.
         deliverSnapshot(cabView);
-        emit viewsChanged();
+        emit viewsChanged(cabView);
     });
 
     entry.userConnection = connect(
@@ -416,7 +416,7 @@ void ModelDataBridge::addCabView(SimplifiedCabView* cabView,
                                        [this, cabView]() { removeCabView(cabView); });
     m_cabViews.append(entry);
     deliverSnapshot(cabView);
-    emit viewsChanged();
+    emit viewsChanged(cabView);
 
     qDebug() << "ModelDataBridge: added cab view:"
              << name << entry.scenePath
@@ -435,7 +435,7 @@ void ModelDataBridge::removeCabView(SimplifiedCabView* cabView)
             disconnect(m_cabViews[i].userConnection);
             disconnect(m_cabViews[i].destroyedConnection);
             m_cabViews.removeAt(i);
-            emit viewsChanged();
+            emit viewsChanged(cabView);
         }
     }
 }
@@ -477,45 +477,4 @@ QVariantList ModelDataBridge::cabViewsForUi() const
     }
 
     return result;
-}
-QVariantList ModelDataBridge::inspectorRowsForView(SimplifiedCabView* view) const
-{
-    QVariantList rows;
-    auto* manager = bindingsForView(view);
-    if (!manager)
-        return rows;
-    QSet<QPair<QString, QString>> assigned;
-    const auto append = [&](const QString& id, const QString& prop, const PropertyBinding& b) {
-        const auto* ch = view->channel(id, prop);
-        auto* object = view->objectById(id);
-        const auto actual = object ? object->property(prop.toUtf8()) : QVariant();
-        const bool needsMap = !b.sourceName.isEmpty() && !m_snapshot.sourceCount() && object;
-        const auto issue = b.sourceName.isEmpty() || needsMap ? QString() : manager->issue(b, view, m_snapshot);
-        const auto meta = m_snapshot.sourceInfo(b.sourceName);
-        const auto raw = meta.isEmpty() ? QVariant() : m_snapshot.readValue(b.sourceName);
-        rows.append(QVariantMap { { "objectId", id }, { "name", view->componentTitle(id) },
-            { "property", prop }, { "propertyTitle", ch ? ch->title : prop }, { "onPanel", object != nullptr },
-            { "source", b.sourceName }, { "address", meta["address"] }, { "description", meta["description"] },
-            { "value", raw }, { "panel", ch ? ch->label(actual) : actual.toString() },
-            { "needsMap", needsMap },
-            { "status",
-                !issue.isEmpty()             ? issue
-                    : b.sourceName.isEmpty() ? tr("Без привязки")
-                    : needsMap               ? tr("Нужна карта RMP")
-                    : b.testWrite            ? tr("Запись только в тесте")
-                    : b.readOnly             ? tr("Чтение")
-                                             : tr("Чтение / запись") },
-            { "error", !issue.isEmpty() },
-            { "write",
-                !needsMap && issue.isEmpty() && !b.sourceName.isEmpty()
-                    && b.canWrite(!m_snapshot.hasData() || m_snapshot.simulated()) } });
-    };
-    for (const auto& b : manager->bindings()) {
-        assigned.insert({ b.objectId, b.propertyName });
-        append(b.objectId, b.propertyName, b);
-    }
-    for (const auto& ch : view->channels())
-        if (!assigned.contains({ ch.id, ch.key }))
-            append(ch.id, ch.key, {});
-    return rows;
 }

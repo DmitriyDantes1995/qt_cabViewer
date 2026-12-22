@@ -110,12 +110,13 @@ void Su30KnobsTest::loadsIndependentWingLamps()
                 QCOMPARE(lamp->property("color").value<QColor>(), QColor(on ? (k == 3 ? "#ff3030" : k == 6 ? "#ffd43b" : "#00d060") : "#202522"));
             }
         }
-        const auto ui = view.objectsForUi(); QCOMPARE(ui.size(),10);
-        for (const auto &object : ui) {
-            const auto properties = object.toMap()["properties"].toList();
-            QCOMPARE(properties.size(),9);
-            for (const auto &property : properties)
-                QVERIFY(property.toMap()["displayName"].toString().contains(QRegularExpression("[А-Яа-яЁё]")));
+        const auto ids = view.objectIds();
+        QCOMPARE(ids.size(), 10);
+        for (const auto& id : ids) {
+            const auto fields = view.channels().fields(id);
+            QCOMPARE(fields.size(), 9);
+            for (const auto& field : fields)
+                QVERIFY(field.title.contains(QRegularExpression("[А-Яа-яЁё]")));
         }
         auto *item = view.getSceneItems().first();
         for (int k = 0; k < keys.size(); ++k) {

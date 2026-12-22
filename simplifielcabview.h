@@ -1,6 +1,7 @@
 #ifndef SIMPLIFIED_CAB_VIEW_H
 #define SIMPLIFIED_CAB_VIEW_H
 
+#include "scenechannels.h"
 #include <QWidget>
 #include <QQuickWidget>
 #include <QVBoxLayout>
@@ -43,19 +44,8 @@ public:
 
     bool loadJsonScene(const QString& path, BindingManager* bindings = nullptr);
     QString scenePath() const { return m_sceneFilePath; }
-    struct Channel {
-        QString id, key, title, unit, format;
-        int intervalMs = 1000;
-        bool reverse = false;
-        QVariantList positions;
-        double minimum = 0, maximum = 1, step = 0;
-        int pulse = -1, pulseCount = 0;
-        QVariant sample(qint64 elapsed, bool stepping = false) const;
-        QString label(const QVariant& value) const;
-    };
-    const QList<Channel>& channels() const { return m_channels; }
+    const SceneChannels& channels() const { return m_channels; }
     QString componentTitle(const QString& id) const;
-    const Channel* channel(const QString& id, const QString& key) const;
     void setAppearance(const QVariantMap& colors);
     void setOperatorView(bool enabled);
     void setWritableProperties(const QHash<QString, QStringList>& properties);
@@ -73,9 +63,6 @@ public:
     QList<QObject*> getSceneItems() const { return m_objectPaths.keys(); }
     QStringList objectIds() const;
     QStringList restorationErrors() const { return m_restorationErrors; }
-    QStringList customPropertiesForObject(const QString& objectId) const;
-    QVariantList objectsForUi() const;
-    const QVariantMap* bindingMetadata(const QString& id, const QString& key) const;
 
     bool signalsOnly() const { return m_signalsOnly; }
     void setSignalsOnly(bool enabled);
@@ -116,9 +103,7 @@ protected:
     void resizeEvent(QResizeEvent* event) override;
 
 private:
-    void collectChannels();
-    QList<Channel> m_channels;
-    QHash<QString, QMap<QString, QVariantMap>> m_bindingSchema;
+    SceneChannels m_channels;
     QHash<QString, QStringList> m_writable;
     bool m_operator = false, m_fit = false, m_markers = false, m_panning = false;
     QPoint m_panOrigin;

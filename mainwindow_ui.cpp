@@ -112,7 +112,7 @@ void MainWindow::reloadAppearance()
     for (auto* window : findChildren<SceneWindow*>(QString(), Qt::FindDirectChildrenOnly)) {
         window->setPalette(theme);
         window->setStyleSheet(sheet);
-        window->cabView()->setAppearance(colors);
+        window->setAppearance(colors);
     }
 
     const auto icon = [&colors](const QString& path, const QString& tone) {
@@ -281,7 +281,7 @@ void MainWindow::setupUi()
     addForm(filesPage());
     m_pages->addWidget(panelPage());
     addForm(m_bindingEditor = new BindingEditorWidget(m_bridge, this));
-    m_pages->addWidget(m_inspector = new PanelInspectorWidget);
+    m_pages->addWidget(m_inspector = new PanelInspectorWidget(m_bridge));
     auto* find = new QShortcut(QKeySequence::Find, this);
     connect(find, &QShortcut::activated, this, [this] {
         QLineEdit* field = nullptr;

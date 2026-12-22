@@ -1,0 +1,55 @@
+#pragma once
+
+#include "readranet.h"
+#include <QAbstractTableModel>
+#include <QPointer>
+#include <array>
+
+class ModelDataBridge;
+class SimplifiedCabView;
+
+class PanelInspectorModel final : public QAbstractTableModel {
+    Q_OBJECT
+public:
+    enum Column { Component, Property, Signal, Address, WireValue, PanelValue, Access, ColumnCount };
+    enum Filter { All, Linked, Unlinked, Writable, Errors, FilterCount };
+    enum Role { IdentityRole = Qt::UserRole, OnPanelRole };
+
+    explicit PanelInspectorModel(ModelDataBridge* bridge, QObject* parent = nullptr);
+    int rowCount(const QModelIndex& parent = {}) const override;
+    int columnCount(const QModelIndex& parent = {}) const override;
+    QVariant data(const QModelIndex& index, int role = Qt::DisplayRole) const override;
+    QVariant headerData(int section, Qt::Orientation orientation, int role) const override;
+
+    void setView(SimplifiedCabView* view);
+    void setFilter(int category, const QString& query);
+    void setAppearance(const QVariantMap& colors);
+    void refresh();
+    int count(int category) const { return m_counts.at(category); }
+    int rowFor(const QString& id, const QString& key) const;
+
+private:
+    struct Row {
+        QString id, key, description, tone, searchText;
+        QByteArray propertyName;
+        std::array<QString, ColumnCount> cells;
+        std::array<bool, FilterCount> matches;
+        bool onPanel = false;
+        bool hasSource = false;
+        QVariant raw, actual;
+    };
+    void rebuild();
+    void filterRows();
+    void updateValues(bool notify);
+
+    QPointer<ModelDataBridge> m_bridge;
+    QPointer<SimplifiedCabView> m_view;
+    ReadRanet::Snapshot m_frame;
+    QList<Row> m_rows;
+    QList<int> m_visible;
+    std::array<int, FilterCount> m_counts {};
+    QVariantMap m_colors;
+    QString m_query;
+    int m_category = All;
+    bool m_dirty = true;
+};

@@ -4,6 +4,8 @@ TEMPLATE = app
 TARGET = tst_bindings
 INCLUDEPATH += ../..
 include(../../constructor.pri)
+SOURCES += ../../panelinspectormodel.cpp
+HEADERS += ../../panelinspectormodel.h
 
 SOURCES += tst_bindings.cpp \
     ../../bindingmanager.cpp ../../bindingeditorwidget.cpp ../../mainwindow.cpp ../../mainwindow_ui.cpp \

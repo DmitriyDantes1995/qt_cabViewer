@@ -5,6 +5,7 @@
 #include <cstring>
 #include "readranet.h"
 #include "modeldatabridge.h"
+#include "panelinspectormodel.h"
 
 class Mapping
 {
@@ -102,7 +103,7 @@ void RanetBoundaryTest::offlineSimulationCoversScene()
     QSet<QString> active;
     QMap<QPair<QString, QString>, QSet<double>> seen;
     for (int step = 0; step < 40; ++step) {
-        for (const auto& ch : view.channels()) {
+        for (const auto& ch : view.channels().dynamic()) {
             active.insert(ch.id);
             auto* item = view.objectById(ch.id);
             seen[{ ch.id, ch.key }].insert(item->property(ch.key.toUtf8()).toDouble());
@@ -110,15 +111,15 @@ void RanetBoundaryTest::offlineSimulationCoversScene()
         bridge.stepSimulation();
     }
     QStringList missed;
-    for (const auto& ch : view.channels()) {
+    for (const auto& ch : view.channels().dynamic()) {
         auto values = seen.value({ ch.id, ch.key });
         if (values.size() < 2)
             missed << ch.id + "." + ch.key;
         if (ch.positions.isEmpty() && (!values.contains(ch.minimum) || !values.contains(ch.maximum)))
             missed << ch.id + "." + ch.key + " endpoints";
         for (const auto& choice : ch.positions)
-            if (!values.contains(choice.toMap()["value"].toDouble()))
-                missed << ch.id + "." + ch.key + " " + choice.toMap()["label"].toString();
+            if (!values.contains(choice.value.toDouble()))
+                missed << ch.id + "." + ch.key + " " + choice.label;
     }
     qInfo() << "Offline cycle" << active.size() << seen.size() << "missing" << missed;
     QCOMPARE(active.size(), 64);
@@ -578,7 +579,7 @@ void RanetBoundaryTest::automaticPanelReplaysThroughOrdinaryReader()
     for (const auto& b : links)
         observed.insert({b.objectId, b.propertyName}, {});
     QCOMPARE(observed.size(), 82);
-    for (const auto& ch : demo.channels())
+    for (const auto& ch : demo.channels().dynamic())
         observed.insert({ ch.id, ch.key }, {});
     QCOMPARE(observed.size(), 147);
     const auto dir = qEnvironmentVariable("PANEL_TEST_OUTPUT");
@@ -889,6 +890,8 @@ void RanetBoundaryTest::queuedSnapshotSurvivesDisconnectAndUpdatesBinding()
     memory.bytes[100] = 1;
     Worker worker;
     ModelDataBridge bridge(worker.reader, &view, &bindings);
+    PanelInspectorModel inspector(&bridge);
+    inspector.setView(&view);
     QObject receiver;
     int applied = 0;
     bool valueAfterDisconnect = false;
@@ -898,7 +901,9 @@ void RanetBoundaryTest::queuedSnapshotSurvivesDisconnectAndUpdatesBinding()
             if (snapshot.hasData()) {
                 ++applied;
                 valueAfterDisconnect = view.objectById("lamp_1")->property("m_value").toBool();
-                QCOMPARE(bridge.inspectorRowsForView(&view).first().toMap()["value"].toBool(), true);
+                inspector.refresh();
+                QCOMPARE(inspector.rowCount(), 1);
+                QCOMPARE(inspector.index(0, PanelInspectorModel::WireValue).data().toString(), "true");
                 QVERIFY(bindings.validate(&view, snapshot).isEmpty());
             }
         }, Qt::QueuedConnection);
@@ -916,6 +921,8 @@ void RanetBoundaryTest::queuedSnapshotSurvivesDisconnectAndUpdatesBinding()
     QVERIFY(valueAfterDisconnect);
     QVERIFY(!bridge.latestSnapshot().hasData());
     QVERIFY(!bridge.latestSnapshot().readValue("lamp").isValid());
+    inspector.refresh();
+    QCOMPARE(inspector.index(0, PanelInspectorModel::WireValue).data().toString(), "—");
 }
 
 void RanetBoundaryTest::reloadKeepsEachSnapshotsCatalog()

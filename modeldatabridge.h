@@ -34,7 +34,6 @@ public:
 
     void removeCabView(SimplifiedCabView* cabView);
     QVariantList cabViewsForUi() const;
-    QVariantList inspectorRowsForView(SimplifiedCabView* view) const;
     SimplifiedCabView* cabViewByName(const QString& viewName) const;
     void clearHighlights();
     void setSimulationPaused(bool paused);
@@ -52,8 +51,8 @@ public slots:
 
 signals:
     void operatingModeChanged(OperatingMode mode);
-    void viewsChanged();
-    void bindingsChanged();
+    void viewsChanged(SimplifiedCabView* view);
+    void bindingsChanged(SimplifiedCabView* view);
 
 private:
     struct DeliveredValue

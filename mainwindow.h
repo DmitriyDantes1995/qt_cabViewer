@@ -95,7 +95,6 @@ private:
     void selectComponent(const QString& id, const QString& property = {});
     SimplifiedCabView* activeView() const;
     void refreshValues();
-    void refreshInspector();
     void bindViewSettings(SimplifiedCabView* view);
     SceneWindow* createPanelWindow(const QString& scenePath, bool transfer = false);
     void openCurrentSceneAsPanelWindow();

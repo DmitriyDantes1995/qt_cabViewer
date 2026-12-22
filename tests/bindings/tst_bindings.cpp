@@ -5,6 +5,10 @@
 #include <QtMath>
 #include <QLineEdit>
 #include "panelinspectorwidget.h"
+#include "panelinspectormodel.h"
+#include <QTableView>
+#include <QToolBar>
+#include <QAbstractItemModelTester>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QTableWidget>
@@ -209,6 +213,7 @@ private slots:
     void panelTransferKeepsWorkingBindings();
     void su27CopyReportsRestorationResult();
     void newLibraryComponentAcrossModes();
+    void inspectorUpdatesOnlyChangedCells();
     void documentsIsolateIdenticalComponentIds();
     void constantSignalReplaysToNewRecipients();
     void failedDeliveryRetriesWithoutUpdatingOtherViews();
@@ -273,11 +278,13 @@ void BindingsTest::componentNavigation()
     QVERIFY(!button("removeBinding")->isEnabled());
     capture("label");
     button("navInspector")->click();
-    auto* table = window.findChild<PanelInspectorWidget*>()->findChild<QTableWidget*>();
+    auto* inspectorTable = window.findChild<QTableView*>("signalTable");
+    QVERIFY(inspectorTable);
+    auto* table = inspectorTable->model();
     auto* search = window.findChild<QLineEdit*>("inspectSearch");
     search->setText("FaultAnnunciator_14");
     QCOMPARE(table->rowCount(), 1);
-    QCOMPARE(table->item(0, 1)->data(Qt::UserRole).toString(), QString("m_value"));
+    QCOMPARE(table->index(0, 1).data(Qt::UserRole).toString(), QString("m_value"));
     QVERIFY(button("inspectPanel"));
     button("inspectPanel")->click();
     QCOMPARE(view->highlightedObjectId(), QString("FaultAnnunciator_14"));
@@ -493,25 +500,58 @@ void BindingsTest::simulationStartsInIsolationAndRestarts()
     capture("inspector");
     auto* filter = window.findChild<QButtonGroup*>("inspectFilters");
     QVERIFY(filter);
-    auto* table = window.findChild<PanelInspectorWidget*>()->findChild<QTableWidget*>();
+    auto* inspectorTable = window.findChild<QTableView*>("signalTable");
+    QVERIFY(inspectorTable);
+    auto* table = inspectorTable->model();
     QCOMPARE(table->rowCount(), 147);
+    auto* inspector = qobject_cast<PanelInspectorModel*>(table);
+    QVERIFY(inspector);
+    QVERIFY(bridge->simulationPaused());
+    inspectorTable->selectRow(42);
+    const QPersistentModelIndex selected = inspectorTable->currentIndex();
+    QCOMPARE(selected.row(), 42);
+    QSignalSpy resets(inspector, &QAbstractItemModel::modelReset);
+    QSignalSpy changes(inspector, &QAbstractItemModel::dataChanged);
+    for (int i = 0; i < 10; ++i)
+        inspector->refresh();
+    QCOMPARE(changes.size(), 0);
+    bridge->stepSimulation();
+    inspector->refresh();
+    QVERIFY(!changes.isEmpty());
+    for (const auto& range : std::as_const(changes)) {
+        const auto first = range.at(0).toModelIndex();
+        QCOMPARE(first.column(), int(PanelInspectorModel::PanelValue));
+        QCOMPARE(first, range.at(1).toModelIndex());
+    }
+    QCOMPARE(resets.size(), 0);
+    QVERIFY(selected.isValid());
+    QCOMPARE(inspectorTable->currentIndex(), QModelIndex(selected));
+    qInfo() << "Changed panel cells on a single simulation step" << changes.size() << "of" << inspector->rowCount();
     filter->button(2)->click();
     QCOMPARE(table->rowCount(), 65);
     filter->button(3)->click();
     QCOMPARE(table->rowCount(), 20);
     capture("test-links");
+    auto* inspectorPage = window.findChild<PanelInspectorWidget*>();
+    QVERIFY(inspectorPage);
+    inspectorPage->selectProperty("Su30LandingGear_1", "value");
+    filter->button(PanelInspectorModel::All)->click();
+    QCOMPARE(inspectorTable->currentIndex().data(Qt::UserRole).toString(), "Su30LandingGear_1");
+    QVERIFY(inspectorTable->viewport()->rect().contains(
+        inspectorTable->visualRect(inspectorTable->currentIndex()).center()));
+    filter->button(PanelInspectorModel::Writable)->click();
     auto* search = window.findChild<QLineEdit*>("inspectSearch");
     QVERIFY(search);
     search->setText("139.7");
     QCOMPARE(table->rowCount(), 1);
-    QCOMPARE(table->item(0, 2)->text(), QString("tbl_gears"));
+    QCOMPARE(table->index(0, 2).data().toString(), QString("tbl_gears"));
     QTest::keyClick(search, Qt::Key_Return);
     QVERIFY(states->isVisible());
     QCOMPARE(states->text(), QString("1, 0"));
     action("navInspector")->click();
     search->setText("149");
     QCOMPARE(table->rowCount(), 1);
-    QCOMPARE(table->item(0, 2)->text(), QString("rst_psrpowertp"));
+    QCOMPARE(table->index(0, 2).data().toString(), QString("rst_psrpowertp"));
     search->clear();
     filter->button(4)->click();
     QCOMPARE(table->rowCount(), 0);
@@ -726,12 +766,36 @@ void BindingsTest::simulationStartsInIsolationAndRestarts()
     QCOMPARE(bridge->cabViewsForUi().size(), 2);
     auto* external = window.findChild<SceneWindow*>();
     QVERIFY(external);
+    auto* toolbar = external->findChild<QToolBar*>();
+    QVERIFY(toolbar);
+    QAction* showInspector = nullptr;
+    for (auto* item : toolbar->actions())
+        if (item->text() == "Инспектор")
+            showInspector = item;
+    QVERIFY(showInspector);
+    showInspector->trigger();
+    QPointer<PanelInspectorWidget> detached = external->findChild<PanelInspectorWidget*>();
+    QVERIFY(detached && detached->isVisible());
+    auto* detachedTable = detached->findChild<QTableView*>("signalTable");
+    QVERIFY(detachedTable);
+    QCOMPARE(detachedTable->model()->rowCount(), 147);
+    detached->searchField()->setText("tbl_gears");
+    QCOMPARE(detachedTable->model()->rowCount(), 1);
+    QCOMPARE(detachedTable->currentIndex().data(Qt::UserRole).toString(), "Su30LandingGear_1");
+    QCOMPARE(table->rowCount(), 0); // Main inspector still has its own Errors filter.
+    detached->close();
+    QTRY_VERIFY(!detached);
+    showInspector->trigger();
+    detached = external->findChild<PanelInspectorWidget*>();
+    QVERIFY(detached && detached->isVisible());
+    QCOMPARE(detached->findChild<QTableView*>("signalTable")->model()->rowCount(), 147);
     action("zoomIn")->click();
     QVERIFY(external->cabView()->zoomPercent() > 100);
     action("fitPanel")->click();
     QCOMPARE(external->cabView()->zoomPercent(), 100);
     action("returnPanel")->click();
-    QTRY_COMPARE(view->channels().size(), 147);
+    QTRY_COMPARE(view->channels().dynamic().size(), 147);
+    QTRY_VERIFY(!detached);
     QCOMPARE(bridge->cabViewsForUi().size(), 1);
     auto* manager = window.findChild<BindingManager*>();
     const auto originalPath = manager->currentFilePath();
@@ -1422,13 +1486,13 @@ BaseSceneComponent {
     QCOMPARE(item->property("detent").toInt(), 7);
     QCOMPARE(view.componentTitle(id), "Селектор пробы");
     QCOMPARE(view.componentCaption(id), "Выбор канала измерения");
-    QCOMPARE(view.objectsForUi().first().toMap()["properties"].toList().size(), 3);
-    QCOMPARE(view.channels().size(), 3);
-    const auto* detent = view.channel(id, "detent");
+    QCOMPARE(view.channels().fields(id).size(), 3);
+    QCOMPARE(view.channels().dynamic().size(), 3);
+    const auto* detent = view.channels().find(id, "detent");
     QVERIFY(detent);
     QCOMPARE(detent->title, "Режим");
     QCOMPARE(detent->label(7), "Основной");
-    QVERIFY(!view.bindingMetadata(id, "legend"));
+    QVERIFY(!view.channels().field(id, "legend"));
     const PropertyBinding control{"one", id, "detent"};
     QVERIFY(bindings.addOrUpdateBinding(control));
     QVERIFY(bindings.issue(control, &view, source.snapshot).isEmpty());
@@ -1475,6 +1539,92 @@ BaseSceneComponent {
     QCOMPARE(source.snapshot.readValue("two").toFloat(), 9.f);
 }
 
+void BindingsTest::inspectorUpdatesOnlyChangedCells()
+{
+    QTemporaryDir dir;
+    QVERIFY(writeFixtureComponent(dir));
+    QVERIFY(writeSceneFixture(dir, "a.json", 1));
+    SimulatedSignals source;
+    QVERIFY(source.start(dir));
+    SimplifiedCabView view;
+    view.setComponentLibraryPath(dir.path());
+    BindingManager bindings;
+    const auto scene = dir.filePath("a.json");
+    QVERIFY(view.loadJsonScene(scene, &bindings));
+    QVERIFY(view.channels().field("lamp", "value"));
+    QVERIFY(!view.channels().find("lamp", "value"));
+    QVERIFY(bindings.addOrUpdateBinding("one", "lamp", "value"));
+    ModelDataBridge bridge(&source.reader, &view, &bindings);
+    bridge.onNewData(source.snapshot);
+
+    using Model = PanelInspectorModel;
+    Model model(&bridge);
+    QAbstractItemModelTester tester(&model, QAbstractItemModelTester::FailureReportingMode::QtTest);
+    model.setView(&view);
+    QCOMPARE(model.rowCount(), 1);
+    const auto cell = [&](int column) { return model.index(0, column).data().toString(); };
+    QCOMPARE(cell(Model::Address), "100");
+    QCOMPARE(cell(Model::WireValue), "7");
+    QCOMPARE(cell(Model::PanelValue), "7");
+    QPersistentModelIndex saved = model.index(0, Model::Component);
+    QSignalSpy resets(&model, &QAbstractItemModel::modelReset);
+    QSignalSpy changes(&model, &QAbstractItemModel::dataChanged);
+    for (int i = 0; i < 10; ++i) {
+        bridge.onNewData(source.poll());
+        model.refresh();
+    }
+    QCOMPARE(changes.size(), 0);
+    QCOMPARE(resets.size(), 0);
+
+    bridge.onNewData(source.setValue(11));
+    model.refresh();
+    QCOMPARE(cell(Model::WireValue), "11");
+    QCOMPARE(cell(Model::PanelValue), "11");
+    QCOMPARE(changes.size(), 1);
+    const auto both = changes.takeFirst();
+    QCOMPARE(both.at(0).toModelIndex(), model.index(0, Model::WireValue));
+    QCOMPARE(both.at(1).toModelIndex(), model.index(0, Model::PanelValue));
+    QVERIFY(view.setObjectCustomProperty("lamp", "value", 13));
+    model.refresh();
+    QCOMPARE(changes.size(), 1);
+    const auto panel = changes.takeFirst();
+    QCOMPARE(panel.at(0).toModelIndex(), model.index(0, Model::PanelValue));
+    QCOMPARE(panel.at(1).toModelIndex(), model.index(0, Model::PanelValue));
+    QCOMPARE(cell(Model::WireValue), "11");
+    QCOMPARE(cell(Model::PanelValue), "13");
+    QCOMPARE(resets.size(), 0);
+    QVERIFY(saved.isValid());
+
+    // Same names and count, different addresses. Cached metadata must be replaced.
+    const auto moved = dir.filePath("moved.rmp");
+    QVERIFY(writeFile(moved, "Float;one;moved;104;0;32\nFloat;two;sample;100;0;32\n"));
+    QVERIFY(source.reader.loadSourcesFromRmp(moved));
+    bridge.onNewData(source.poll());
+    model.refresh();
+    QCOMPARE(resets.size(), 1);
+    QCOMPARE(cell(Model::Address), "104");
+    QCOMPARE(cell(Model::WireValue), "9");
+    QCOMPARE(cell(Model::PanelValue), "9");
+    QVERIFY(bindings.addOrUpdateBinding("two", "lamp", "value"));
+    model.refresh();
+    QCOMPARE(cell(Model::Signal), "two");
+    QCOMPARE(cell(Model::Address), "100");
+    QCOMPARE(cell(Model::PanelValue), "11");
+    view.clearScene();
+    model.refresh();
+    QCOMPARE(model.count(Model::Errors), 1);
+    QCOMPARE(cell(Model::PanelValue), "—");
+    QVERIFY(!model.index(0, 0).data(Model::OnPanelRole).toBool());
+    QVERIFY(view.loadJsonScene(scene));
+    model.refresh();
+    QCOMPARE(model.count(Model::Errors), 0);
+    QCOMPARE(cell(Model::PanelValue), "11");
+    QVERIFY(model.index(0, 0).data(Model::OnPanelRole).toBool());
+    bridge.removeCabView(&view);
+    model.refresh();
+    QCOMPARE(model.rowCount(), 0);
+}
+
 void BindingsTest::documentsIsolateIdenticalComponentIds()
 {
     QTemporaryDir dir;
@@ -1496,8 +1646,15 @@ void BindingsTest::documentsIsolateIdenticalComponentIds()
     bridge.onNewData(source.snapshot);
     QCOMPARE(a.cabView()->objectById("lamp")->property("value").toInt(), 7);
     QCOMPARE(b.cabView()->objectById("lamp")->property("value").toInt(), 9);
-    QCOMPARE(bridge.inspectorRowsForView(a.cabView()).first().toMap()["source"].toString(), "one");
-    QCOMPARE(bridge.inspectorRowsForView(b.cabView()).first().toMap()["source"].toString(), "two");
+    PanelInspectorModel inspector(&bridge);
+    inspector.setView(a.cabView());
+    QCOMPARE(inspector.index(0, PanelInspectorModel::Signal).data().toString(), "one");
+    inspector.setView(b.cabView());
+    QCOMPARE(inspector.index(0, PanelInspectorModel::Signal).data().toString(), "two");
+    QSignalSpy resets(&inspector, &QAbstractItemModel::modelReset);
+    QVERIFY(a.loadScene(dir.filePath("a.json")));
+    inspector.refresh();
+    QCOMPARE(resets.size(), 0);
     bridge.setOperatingMode(ModelDataBridge::OperatingMode::Write);
     b.cabView()->userPropertyChanged("lamp", "value", 42);
     QTRY_COMPARE(source.poll().readValue("two").toFloat(), 42.f);
