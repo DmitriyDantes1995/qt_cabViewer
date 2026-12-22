@@ -33,6 +33,9 @@ class ReadRanet : public QObject
     };
 
 public:
+    enum class WriteResult { Pending, Written, Rejected, Cancelled, TargetChanged, Superseded, Timeout };
+    Q_ENUM(WriteResult)
+
     // A value copy: no mapped pointers, no access to the worker's mutable state.
     // The byte copy and catalog belong to the same worker event. This does not
     // establish an atomic frame protocol with an external RaNET producer.
@@ -76,12 +79,13 @@ public:
     QString sourceType(const QString& sourceName) const;
     int sourceBitLength(const QString& sourceName) const;
     bool isConnected() const;
+    bool matchesWriteTarget(const Snapshot& requested) const;
     bool sendControl(const QString& sourceName, quint32 value,
-                     const std::shared_ptr<std::atomic_bool>& enabled);
+                     const std::shared_ptr<std::atomic_bool>& enabled, quint64 id = 0);
 
 public slots:
     void loadSourcesFromRmpFiles(const QStringList& filePaths);
-    bool writeFloat(const QString& sourceName, float value);
+    bool writeFloat(const QString& sourceName, float value, quint64 id = 0);
     bool writeBit(const QString& sourceName, bool value);
 
     void connectToRanet(
@@ -98,8 +102,7 @@ signals:
     void newData(const ReadRanet::Snapshot& snapshot);
     void sourcesChanged();
     void catalogResult(const QStringList& paths, const QString& error, int duplicates);
-    void controlWritten(const QString& name, const QVariant& value);
-    void controlRejected(const QString& name);
+    void controlFinished(quint64 id, const QString& source, const QVariant& value, WriteResult result);
 
     void connected(
         const QString& commonMemoryName,
@@ -131,12 +134,14 @@ private:
     DemoClock m_stopwatch;
     void updateSimulatedFrame();
     bool matchesModel(int index) const;
-    bool writeValue(const QString& source, const QVariant& value, bool integer);
+    bool writeValue(const QString& source, const QVariant& value, bool integer, quint64 id = 0);
+    void cancelPending();
     struct PendingControl {
         QString source;
         quint32 value;
         std::weak_ptr<std::atomic_bool> enabled;
         QDeadlineTimer deadline;
+        quint64 id;
     };
     QQueue<PendingControl> m_pending;
     QMap<QString, int> m_rmpIndices;

@@ -15,6 +15,7 @@ SOURCES += \
     mainwindow.cpp \
     mainwindow_ui.cpp \
     modeldatabridge.cpp \
+    commandlogmodel.cpp \
     panelinspectormodel.cpp \
     panelinspectorwidget.cpp \
     readranet.cpp \
@@ -28,6 +29,7 @@ HEADERS += \
     bindingmanager.h \
     mainwindow.h \
     modeldatabridge.h \
+    commandlogmodel.h \
     panelinspectormodel.h \
     panelinspectorwidget.h \
     ranetintegerreader.h \

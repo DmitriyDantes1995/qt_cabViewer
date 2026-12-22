@@ -1,6 +1,7 @@
 #include "modeldatabridge.h"
 #include "simplifielcabview.h"
 #include <QFile>
+#include <QFileInfo>
 #include <QJSValue>
 #include <cmath>
 #include <QJsonDocument>
@@ -21,6 +22,12 @@ ModelDataBridge::ModelDataBridge(ReadRanet* readRanet,
         m_elapsed += qRound(m_rate * m_timer.interval());
         presentCycle();
     });
+    if (readRanet) {
+        connect(readRanet, &ReadRanet::controlFinished, this,
+            [this](quint64 id, const QString&, const QVariant& actual, ReadRanet::WriteResult result) {
+                m_commandLog.finish(id, result, actual);
+            });
+    }
     addCabView(cabView, "Main View", bindingManager);
 }
 
@@ -123,62 +130,49 @@ void ModelDataBridge::onUserPropertyChanged(const QString& objectId,
 
     const auto binding = manager->lookup(objectId, propertyName);
     const auto wireValue = binding.toSource(value, m_snapshot.simulated());
-    // A component may expose both an input and read-only indicators.
-    // Validate the actual property again, even if its parent accepts clicks.
-    if (!m_snapshot.writable() || !wireValue.isValid() || binding.sourceName.isEmpty()
-        || !manager->issue(binding, view, m_snapshot).isEmpty()) {
+    const auto source = binding.sourceName;
+    const auto id = m_commandLog.start(QFileInfo(view->scenePath()).fileName(), view->componentTitle(objectId),
+        objectId + "." + propertyName, source, m_snapshot, value, wireValue);
+
+    // Check the property even when another control on this instrument is writable.
+    QString problem;
+    if (!m_snapshot.writable())
+        problem = tr("Память недоступна для записи");
+    else if (source.isEmpty())
+        problem = tr("Нет привязки");
+    else if (!binding.canWrite(m_snapshot.simulated()))
+        problem = tr("Только чтение");
+    else if (!wireValue.isValid())
+        problem = tr("Нет кода для выбранного положения");
+    else
+        problem = manager->issue(binding, view, m_snapshot);
+    if (!problem.isEmpty()) {
         for (auto& entry : m_cabViews)
             if (entry.view == view)
                 entry.delivered.remove({ objectId, propertyName });
+        m_commandLog.finish(id, ReadRanet::WriteResult::Rejected, {}, problem);
         return;
     }
-    const auto sourceName = binding.sourceName;
-    const bool mappedStates = !binding.states.isEmpty();
 
-    {
-        QPointer<ReadRanet> readRanet = m_readRanet;
-        const std::shared_ptr<std::atomic_bool> writeEnabled = m_writeEnabled;
-
-        const bool queued = QMetaObject::invokeMethod(
-            m_readRanet,
-            [readRanet, writeEnabled, sourceName, objectId, propertyName, mappedStates, value = wireValue]() {
-                if (!readRanet)
-                    return;
-
-                if (!writeEnabled->load()) {
-                    qInfo() << "ModelDataBridge: queued write cancelled by global READ mode"
-                            << objectId << propertyName << sourceName;
-                    return;
-                }
-
-                const QString sourceType = readRanet->sourceType(sourceName);
-                const bool success = dispatchRanetWrite(
-                    readRanet, sourceName, value, mappedStates, writeEnabled);
-
-                if (!success)
-                    emit readRanet->controlRejected(sourceName);
-                qInfo() << "ModelDataBridge: outbound binding write"
-                        << "objectId:" << objectId
-                        << "property:" << propertyName
-                        << "source:" << sourceName
-                        << "sourceType:" << sourceType
-                        << "value:" << value
-                        << "success:" << success;
-            },
-            Qt::QueuedConnection
-            );
-
-        if (!queued) {
-            qWarning() << "ModelDataBridge: failed to queue outbound property write"
-                       << objectId << propertyName << sourceName;
-        }
-    }
+    const bool queued = QMetaObject::invokeMethod(m_readRanet,
+        [reader = m_readRanet, enabled = m_writeEnabled, target = m_snapshot,
+         id, source, wireValue, mapped = !binding.states.isEmpty()] {
+            if (!enabled->load()) {
+                emit reader->controlFinished(id, source, wireValue, ReadRanet::WriteResult::Cancelled);
+            } else if (!reader->matchesWriteTarget(target)) {
+                emit reader->controlFinished(id, source, wireValue, ReadRanet::WriteResult::TargetChanged);
+            } else if (!dispatchRanetWrite(reader, source, wireValue, mapped, enabled, id)) {
+                emit reader->controlFinished(id, source, wireValue, ReadRanet::WriteResult::Rejected);
+            }
+        }, Qt::QueuedConnection);
+    if (!queued)
+        m_commandLog.finish(id, ReadRanet::WriteResult::Rejected, {}, tr("Не удалось передать команду"));
 }
 
 bool ModelDataBridge::dispatchRanetWrite(ReadRanet* readRanet,
                                          const QString& sourceName,
                                          const QVariant& value, bool mappedStates,
-                                         const std::shared_ptr<std::atomic_bool>& enabled)
+                                         const std::shared_ptr<std::atomic_bool>& enabled, quint64 id)
 {
     if (!readRanet || !readRanet->hasSource(sourceName)) {
         qWarning() << "WRITE rejected: Ranet source does not exist"
@@ -196,7 +190,7 @@ bool ModelDataBridge::dispatchRanetWrite(ReadRanet* readRanet,
                        << "value:" << value;
             return false;
         }
-        return readRanet->writeFloat(sourceName, floatValue);
+        return readRanet->writeFloat(sourceName, floatValue, id);
     }
 
     if (sourceType == "uint16") {
@@ -204,7 +198,7 @@ bool ModelDataBridge::dispatchRanetWrite(ReadRanet* readRanet,
         const double code = value.toDouble(&ok);
         if (!ok || !qIsFinite(code) || code < 0 || code > 65535.000001)
             return false;
-        return readRanet->sendControl(sourceName, quint32(qRound(code)), enabled);
+        return readRanet->sendControl(sourceName, quint32(qRound(code)), enabled, id);
     }
     if (sourceType == QStringLiteral("bit")) {
         const int bitLength = readRanet->sourceBitLength(sourceName);
@@ -215,7 +209,7 @@ bool ModelDataBridge::dispatchRanetWrite(ReadRanet* readRanet,
             (bitLength != 1 && !mappedStates) ||
             (bitLength < 32 && (quint32(number) >> bitLength) != 0))
             return false;
-        return readRanet->sendControl(sourceName, quint32(number), enabled);
+        return readRanet->sendControl(sourceName, quint32(number), enabled, id);
     }
 
     qWarning().noquote()

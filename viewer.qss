@@ -153,10 +153,12 @@ QCheckBox#commandsOnly { color: @write@; font-weight: 600; spacing: 8px; }
 QPushButton[category] { border-radius: 7px; padding: 5px 14px; font-size: 10pt; font-weight: 600; }
 QPushButton[category="linked"] { color: @simulation@; }
 QPushButton[category="missing"] { color: @muted@; }
+QPushButton[category="diagnostics"] { color: @write@; border-color: @writeFill@; }
 QPushButton[category="write"] { color: @write@; }
 QPushButton[category="errors"] { color: @error@; }
 QPushButton[category]:checked { background: @readFill@; border-color: @readFill@; color: white; }
 QPushButton[category="linked"]:checked { background: @simulationFill@; border-color: @simulationFill@; }
+QPushButton[category="diagnostics"]:checked { background: @writeFill@; border-color: @writeFill@; color: white; }
 QPushButton[category="write"]:checked { background: @writeFill@; border-color: @writeFill@; }
 QPushButton[category="errors"]:checked { background: #ad3644; border-color: #ad3644; }
 QLabel#emptyInspector { color: @muted@; font-size: 13pt; }

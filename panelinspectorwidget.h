@@ -3,6 +3,7 @@
 #include <QVariantMap>
 
 class ModelDataBridge;
+class CommandLogModel;
 class PanelInspectorModel;
 class SimplifiedCabView;
 class QTableView;
@@ -11,6 +12,7 @@ class QButtonGroup;
 class QLabel;
 class QPushButton;
 class QTimer;
+class QVBoxLayout;
 
 class PanelInspectorWidget final : public QWidget {
     Q_OBJECT
@@ -19,7 +21,7 @@ public:
     void setView(SimplifiedCabView* view);
     void selectProperty(const QString& id, const QString& key);
     void setAppearance(const QVariantMap& colors);
-    QLineEdit* searchField() const { return m_search; }
+    QLineEdit* searchField() const;
 
 protected:
     void showEvent(QShowEvent* event) override;
@@ -35,9 +37,12 @@ private:
     void selectRow(int row);
     void updateSummary();
     QButtonGroup* m_filters;
-    QLineEdit* m_search;
+    QLineEdit *m_search, *m_commandSearch;
+    QPushButton* m_journal;
+    CommandLogModel* m_log;
+    void setupJournal(QVBoxLayout* page);
     void updateSelection();
-    QLabel *m_summary, *m_selection, *m_empty;
+    QLabel *m_summary, *m_selection, *m_empty, *m_help;
     QPushButton *m_edit, *m_panel;
     QTimer* m_timer;
 };

@@ -11,7 +11,7 @@
 
 QVariant PropertyBinding::toComponent(const QVariant& raw) const
 {
-    if (!raw.isValid())
+    if (!raw.isValid() || !qIsFinite(raw.toDouble()))
         return {};
     if (!rawCodes.isEmpty()) {
         bool ok = false;
@@ -171,6 +171,7 @@ bool BindingManager::readBindingsFromFile(const QString& filePath,
 
     bindings.clear();
 
+    QSet<QPair<QString, QString>> destinations;
     for (const QJsonValue& value : doc.array()) {
         if (!value.isObject()) {
             m_lastError = tr("Запись bindings должна быть объектом JSON.");
@@ -190,6 +191,14 @@ bool BindingManager::readBindingsFromFile(const QString& filePath,
             m_lastError = tr("Запись bindings должна содержать непустые строки source, objectId и property.");
             return false;
         }
+
+        const auto key = qMakePair(binding.objectId, binding.propertyName);
+        if (destinations.contains(key)) {
+            m_lastError = tr("Повторная привязка %1.%2 в записи %3. Оставьте один сигнал для свойства.")
+                .arg(binding.objectId, binding.propertyName).arg(bindings.size() + 1);
+            return false;
+        }
+        destinations.insert(key);
 
         if ((obj.contains("readOnly") && !obj["readOnly"].isBool())
             || (obj.contains("testWrite")

@@ -1,5 +1,7 @@
 #include "panelinspectorwidget.h"
 #include "panelinspectormodel.h"
+#include "modeldatabridge.h"
+#include <QSortFilterProxyModel>
 #include <QVBoxLayout>
 #include <QButtonGroup>
 #include <QHeaderView>
@@ -12,12 +14,14 @@
 PanelInspectorWidget::PanelInspectorWidget(ModelDataBridge* bridge, QWidget* parent)
     : QWidget(parent)
     , m_model(new PanelInspectorModel(bridge, this))
+    , m_log(bridge->commandLog())
 {
-    auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(22, 16, 22, 18);
+    auto* root = new QVBoxLayout(this);
+    root->setContentsMargins(22, 16, 22, 18);
+    root->setSpacing(10);
     auto* head = new QHBoxLayout;
     head->setSpacing(12);
-    layout->addLayout(head);
+    root->addLayout(head);
     auto* title = new QLabel(tr("Инспектор"));
     title->setObjectName("heading");
     head->addWidget(title);
@@ -32,13 +36,31 @@ PanelInspectorWidget::PanelInspectorWidget(ModelDataBridge* bridge, QWidget* par
     m_search->setMinimumWidth(225);
     m_search->setClearButtonEnabled(true);
     head->addWidget(m_search);
+    m_commandSearch = new QLineEdit;
+    m_commandSearch->setObjectName("commandSearch");
+    m_commandSearch->setPlaceholderText(tr("Прибор, адрес, сигнал или результат   ·   Ctrl+F"));
+    m_commandSearch->setAccessibleName(tr("Поиск по журналу команд"));
+    m_commandSearch->setClearButtonEnabled(true);
+    m_commandSearch->setMinimumWidth(225);
+    m_commandSearch->hide();
+    head->addWidget(m_commandSearch);
+    m_journal = new QPushButton;
+    m_journal->setObjectName("inspectCommands");
+    m_journal->setProperty("category", "write");
+    m_journal->setCheckable(true);
+    head->addWidget(m_journal);
+    auto* inspector = new QWidget;
+    auto* layout = new QVBoxLayout(inspector);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(8);
+    root->addWidget(inspector, 1);
     auto* filters = new QHBoxLayout;
     filters->setSpacing(8);
     layout->addLayout(filters);
     m_filters = new QButtonGroup(this);
     m_filters->setObjectName("inspectFilters");
-    const QStringList names { tr("Все"), tr("С привязкой"), tr("Без привязки"), tr("Запись"), tr("Ошибки") };
-    const char* styles[] = { "all", "linked", "missing", "write", "errors" };
+    const QStringList names { tr("Все"), tr("С привязкой"), tr("Без привязки"), tr("Запись"), tr("Ошибки"), tr("Диагностика") };
+    const char* styles[] = { "all", "linked", "missing", "write", "errors", "diagnostics" };
     for (int i = 0; i < names.size(); ++i) {
         auto* button = new QPushButton(names[i]);
         button->setProperty("category", styles[i]);
@@ -46,14 +68,21 @@ PanelInspectorWidget::PanelInspectorWidget(ModelDataBridge* bridge, QWidget* par
         button->setCheckable(true);
         button->setCursor(Qt::PointingHandCursor);
         m_filters->addButton(button, i);
-        filters->addWidget(button);
+        if (i == PanelInspectorModel::Diagnostics) {
+            button->setObjectName("inspectDiagnostics");
+            button->setToolTip(tr("Ошибки, непроверенные адреса и свойства без привязки"));
+            filters->insertWidget(1, button);
+        } else {
+            filters->addWidget(button);
+        }
     }
     m_filters->button(0)->setChecked(true);
     filters->addStretch();
-    auto* help = new QLabel(tr("Сравните ячейку с прибором. Прочерк означает отсутствие данных. Двойной щелчок открывает привязку."));
-    help->setObjectName("purpose");
-    help->setWordWrap(true);
-    layout->addWidget(help);
+    m_help = new QLabel;
+    m_help->setObjectName("purpose");
+    m_help->setWordWrap(true);
+    m_help->setTextFormat(Qt::PlainText);
+    layout->addWidget(m_help);
     m_empty = new QLabel;
     m_empty->setObjectName("emptyInspector");
     m_empty->setAlignment(Qt::AlignCenter);
@@ -85,6 +114,7 @@ PanelInspectorWidget::PanelInspectorWidget(ModelDataBridge* bridge, QWidget* par
     m_selection->setTextFormat(Qt::PlainText);
     m_selection->setMinimumWidth(140);
     m_selection->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    m_selection->setWordWrap(true);
     m_selection->setTextInteractionFlags(Qt::TextSelectableByMouse);
     actions->addWidget(m_selection, 1);
     m_panel = new QPushButton(tr("Показать на панели"));
@@ -124,12 +154,109 @@ PanelInspectorWidget::PanelInspectorWidget(ModelDataBridge* bridge, QWidget* par
     m_timer = new QTimer(this);
     m_timer->setInterval(300);
     connect(m_timer, &QTimer::timeout, m_model, &PanelInspectorModel::refresh);
+    auto* journal = new QWidget;
+    journal->hide();
+    auto* page = new QVBoxLayout(journal);
+    page->setContentsMargins(0, 0, 0, 0);
+    page->setSpacing(8);
+    setupJournal(page);
+    root->addWidget(journal, 1);
+    connect(m_journal, &QPushButton::toggled, this, [this, inspector, journal, title](bool log) {
+        title->setText(log ? tr("Журнал команд") : tr("Инспектор"));
+        inspector->setVisible(!log);
+        m_search->setVisible(!log);
+        m_summary->setVisible(!log);
+        journal->setVisible(log);
+        m_commandSearch->setVisible(log);
+        if (log)
+            m_timer->stop();
+        else {
+            m_model->refresh();
+            m_timer->start();
+        }
+    });
     updateSummary();
+}
+
+QLineEdit* PanelInspectorWidget::searchField() const
+{
+    return m_journal->isChecked() ? m_commandSearch : m_search;
+}
+
+void PanelInspectorWidget::setupJournal(QVBoxLayout* page)
+{
+    auto* controls = new QHBoxLayout;
+    page->addLayout(controls);
+    auto* help = new QLabel(tr("Последние %1 команд всех окон. «Записано» означает изменение ячейки. "
+                               "Отклик прибора проверяйте в режиме чтения.").arg(CommandLogModel::Capacity));
+    help->setObjectName("purpose");
+    help->setWordWrap(true);
+    controls->addWidget(help, 1);
+    auto* clear = new QPushButton(tr("Очистить журнал"));
+    clear->setObjectName("clearCommands");
+    controls->addWidget(clear);
+    connect(clear, &QPushButton::clicked, m_log, &CommandLogModel::clear);
+
+    auto* empty = new QLabel;
+    empty->setObjectName("emptyInspector");
+    empty->setAlignment(Qt::AlignCenter);
+    empty->setWordWrap(true);
+    page->addWidget(empty, 1);
+    auto* table = new QTableView;
+    table->setObjectName("commandTable");
+    auto* proxy = new QSortFilterProxyModel(table);
+    proxy->setSourceModel(m_log);
+    proxy->setFilterRole(CommandLogModel::SearchRole);
+    proxy->setFilterCaseSensitivity(Qt::CaseInsensitive);
+    connect(m_commandSearch, &QLineEdit::textChanged, proxy, &QSortFilterProxyModel::setFilterFixedString);
+    table->setModel(proxy);
+    table->verticalHeader()->hide();
+    table->verticalHeader()->setDefaultSectionSize(35);
+    table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    table->setSelectionMode(QAbstractItemView::SingleSelection);
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table->setShowGrid(false);
+    table->setAlternatingRowColors(true);
+    auto* header = table->horizontalHeader();
+    header->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    header->moveSection(CommandLogModel::Memory, CommandLogModel::Status);
+    const int widths[] = {112, 184, 176, 82, 106, 100, 160, 86};
+    for (int i = 0; i < CommandLogModel::ColumnCount; ++i)
+        table->setColumnWidth(i, widths[i]);
+    header->setStretchLastSection(true);
+    page->addWidget(table, 1);
+    auto* details = new QLabel;
+    details->setObjectName("inspectSelection");
+    details->setTextFormat(Qt::PlainText);
+    details->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    details->setWordWrap(true);
+    page->addWidget(details);
+    const auto refresh = [this, table, proxy, clear, empty, details] {
+        const auto count = proxy->sourceModel() ? proxy->sourceModel()->rowCount() : 0;
+        const bool visible = proxy->rowCount() > 0;
+        clear->setEnabled(count > 0);
+        table->setVisible(visible);
+        empty->setVisible(!visible);
+        empty->setText(count ? tr("Совпадений нет. Измените запрос.")
+            : tr("Команд пока нет. В режиме «Запись» нажмите на выделенный прибор.\n"
+                 "Чтение и имитация не отправляют команды."));
+        m_journal->setText(m_journal->isChecked() ? tr("← К сигналам") : tr("Журнал команд   %1").arg(count));
+        details->setText(table->currentIndex().data(Qt::ToolTipRole).toString().replace('\n', "   ·   "));
+    };
+    connect(m_journal, &QPushButton::toggled, this, refresh);
+    connect(proxy, &QAbstractItemModel::rowsInserted, this, refresh);
+    connect(proxy, &QAbstractItemModel::rowsRemoved, this, refresh);
+    connect(proxy, &QAbstractItemModel::modelReset, this, refresh);
+    connect(proxy, &QAbstractItemModel::dataChanged, this, refresh);
+    connect(table->selectionModel(), &QItemSelectionModel::currentRowChanged, this, refresh);
+    refresh();
 }
 
 void PanelInspectorWidget::showEvent(QShowEvent* event)
 {
     QWidget::showEvent(event);
+    if (m_journal->isChecked())
+        return;
     m_model->refresh();
     m_timer->start();
 }
@@ -148,6 +275,7 @@ void PanelInspectorWidget::setView(SimplifiedCabView* view)
 void PanelInspectorWidget::setAppearance(const QVariantMap& colors)
 {
     m_model->setAppearance(colors);
+    m_log->setAppearance(colors);
 }
 
 void PanelInspectorWidget::updateSummary()
@@ -155,6 +283,9 @@ void PanelInspectorWidget::updateSummary()
     const int n = m_model->rowCount();
     const auto query = m_search->text().trimmed();
     const int mode = m_filters->checkedId();
+    const bool problems = mode == PanelInspectorModel::Diagnostics || mode == PanelInspectorModel::Errors;
+    m_table->setColumnHidden(PanelInspectorModel::WireValue, problems);
+    m_table->setColumnHidden(PanelInspectorModel::PanelValue, problems);
     for (int i = 0; i < PanelInspectorModel::FilterCount; ++i) {
         auto* button = m_filters->button(i);
         const auto caption = tr("%1    %2").arg(button->property("caption").toString()).arg(m_model->count(i));
@@ -162,7 +293,19 @@ void PanelInspectorWidget::updateSummary()
             button->setText(caption);
     }
     m_empty->setText(!query.isEmpty() ? tr("Совпадений нет. Измените запрос или фильтр.")
+        : mode == PanelInspectorModel::Diagnostics ? tr("Нет проблем со свойствами панели")
+        : mode == PanelInspectorModel::Errors && m_model->uncheckedCount() ? tr("Для проверки сигналов выберите карту RMP в «Проекте».")
         : mode == PanelInspectorModel::Errors ? tr("Ошибок привязок не найдено") : tr("Нет свойств для этого фильтра"));
+    const int pending = m_model->uncheckedCount();
+    const int missing = m_model->count(PanelInspectorModel::Unlinked);
+    const int errors = m_model->count(PanelInspectorModel::Errors);
+    m_help->setText(tr("Ошибок %1   ·   Без карты RMP %2   ·   Без привязки %3     —     %4")
+        .arg(errors).arg(pending).arg(missing)
+        .arg(pending ? tr("Добавьте карту в «Проекте», чтобы проверить адреса.")
+             : problems && errors ? tr("Выберите строку для пояснения. Двойной щелчок откроет привязку.")
+             : problems || mode == PanelInspectorModel::Unlinked
+                ? tr("Двойной щелчок откроет привязку. Для имитации сигнал не требуется.")
+                : tr("Сравните ячейку с прибором. Прочерк означает отсутствие данных.")));
     m_empty->setVisible(!n);
     m_table->setVisible(n > 0);
     if (n)
@@ -173,6 +316,7 @@ void PanelInspectorWidget::updateSummary()
 
 void PanelInspectorWidget::selectProperty(const QString& id, const QString& key)
 {
+    m_journal->setChecked(false);
     const int row = m_model->rowFor(id, key);
     if (row >= 0)
         selectRow(row);
@@ -198,7 +342,9 @@ void PanelInspectorWidget::updateSelection()
     const auto id = current.siblingAtColumn(PanelInspectorModel::Component).data(Qt::UserRole).toString()
         + "." + current.siblingAtColumn(PanelInspectorModel::Property).data(Qt::UserRole).toString();
     const auto description = current.siblingAtColumn(PanelInspectorModel::Signal).data(Qt::ToolTipRole).toString();
-    const auto label = description.isEmpty() ? id : id + "  ·  " + description;
+    const auto advice = current.data(PanelInspectorModel::AdviceRole).toString();
+    const auto identity = description.isEmpty() ? id : id + "  ·  " + description;
+    const auto label = advice.isEmpty() ? identity : advice + "\n" + identity;
     m_selection->setToolTip(label);
-    m_selection->setText(m_selection->fontMetrics().elidedText(label, Qt::ElideRight, m_selection->width()));
+    m_selection->setText(label);
 }

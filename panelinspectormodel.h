@@ -1,6 +1,6 @@
 #pragma once
 
-#include "readranet.h"
+#include "bindingmanager.h"
 #include <QAbstractTableModel>
 #include <QPointer>
 #include <array>
@@ -12,8 +12,8 @@ class PanelInspectorModel final : public QAbstractTableModel {
     Q_OBJECT
 public:
     enum Column { Component, Property, Signal, Address, WireValue, PanelValue, Access, ColumnCount };
-    enum Filter { All, Linked, Unlinked, Writable, Errors, FilterCount };
-    enum Role { IdentityRole = Qt::UserRole, OnPanelRole };
+    enum Filter { All, Linked, Unlinked, Writable, Errors, Diagnostics, FilterCount };
+    enum Role { IdentityRole = Qt::UserRole, OnPanelRole, AdviceRole };
 
     explicit PanelInspectorModel(ModelDataBridge* bridge, QObject* parent = nullptr);
     int rowCount(const QModelIndex& parent = {}) const override;
@@ -26,6 +26,7 @@ public:
     void setAppearance(const QVariantMap& colors);
     void refresh();
     int count(int category) const { return m_counts.at(category); }
+    int uncheckedCount() const { return m_unchecked; }
     int rowFor(const QString& id, const QString& key) const;
 
 private:
@@ -36,9 +37,13 @@ private:
         std::array<bool, FilterCount> matches;
         bool onPanel = false;
         bool hasSource = false;
+        PropertyBinding binding;
+        QString advice, valueIssue;
+        bool checkValue = false;
         QVariant raw, actual;
     };
     void rebuild();
+    bool readSignals();
     void filterRows();
     void updateValues(bool notify);
 
@@ -51,5 +56,6 @@ private:
     QVariantMap m_colors;
     QString m_query;
     int m_category = All;
+    int m_unchecked = 0;
     bool m_dirty = true;
 };

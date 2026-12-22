@@ -228,17 +228,18 @@ void MainWindow::setupRanet()
         updateAccess();
         showPage(Network);
     });
-    connect(
-        m_readRanet, &ReadRanet::controlWritten, this, [this](const QString& name, const QVariant& value) {
-            if (m_bridge->operatingMode() == Mode::Write)
+    connect(m_readRanet, &ReadRanet::controlFinished, this,
+        [this](quint64, const QString& name, const QVariant& value, ReadRanet::WriteResult result) {
+            if (m_bridge->operatingMode() != Mode::Write)
+                return;
+            using Result = ReadRanet::WriteResult;
+            if (result == Result::Written) {
                 m_feedback->setText(tr("Записано   ·   %1  ←  %2").arg(name, value.toString()));
+            } else if (result == Result::Rejected || result == Result::Timeout) {
+                requestMode(Mode::Read);
+                m_feedback->setText(tr("Запись отклонена   ·   %1").arg(name));
+            }
         });
-    connect(m_readRanet, &ReadRanet::controlRejected, this, [this](const QString& name) {
-        if (m_bridge->operatingMode() == Mode::Write) {
-            requestMode(Mode::Read);
-            m_feedback->setText(tr("Запись отклонена   ·   %1").arg(name));
-        }
-    });
     connect(m_readRanet, &ReadRanet::catalogResult, this,
         [this](const QStringList& paths, const QString& error) {
             m_loading = false;

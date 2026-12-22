@@ -4,8 +4,8 @@ TEMPLATE = app
 TARGET = tst_ranetboundary
 INCLUDEPATH += ../..
 include(../../constructor.pri)
-SOURCES += ../../panelinspectormodel.cpp
-HEADERS += ../../panelinspectormodel.h
+SOURCES += ../../panelinspectormodel.cpp ../../commandlogmodel.cpp
+HEADERS += ../../panelinspectormodel.h ../../commandlogmodel.h
 
 SOURCES += tst_ranetboundary.cpp ../../readranet.cpp ../../common/ModelCommonHeader.cpp
 HEADERS += ../../readranet.h ../../ranetintegerreader.h

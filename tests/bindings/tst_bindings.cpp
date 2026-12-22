@@ -214,6 +214,11 @@ private slots:
     void su27CopyReportsRestorationResult();
     void newLibraryComponentAcrossModes();
     void inspectorUpdatesOnlyChangedCells();
+    void diagnosticsSeparateMissingMapsAndInvalidValues();
+    void commandHistoryTracksQueueAndFinalResult();
+    void commandsDoNotFollowAReplacedAddress();
+    void commandHistoryKeepsOnlyRecentRequests();
+    void diagnosticsOpenAndRepairBrokenBinding();
     void documentsIsolateIdenticalComponentIds();
     void constantSignalReplaysToNewRecipients();
     void failedDeliveryRetriesWithoutUpdatingOtherViews();
@@ -609,6 +614,13 @@ void BindingsTest::simulationStartsInIsolationAndRestarts()
     QVERIFY(inspectorTable);
     auto* table = inspectorTable->model();
     QCOMPARE(table->rowCount(), 147);
+    auto* diagnostics = action("inspectDiagnostics");
+    QVERIFY(diagnostics);
+    diagnostics->click();
+    QCOMPARE(table->rowCount(), 65);
+    capture("diagnostics");
+    filter->button(0)->click();
+    QCOMPARE(table->rowCount(), 147);
     auto* inspector = qobject_cast<PanelInspectorModel*>(table);
     QVERIFY(inspector);
     QVERIFY(bridge->simulationPaused());
@@ -821,6 +833,16 @@ void BindingsTest::simulationStartsInIsolationAndRestarts()
     }
     clickGear();
     QTRY_VERIFY(!bridge->latestSnapshot().readValue("tbl_gears").toBool());
+    auto* journal = action("inspectCommands");
+    auto* history = window.findChild<QTableView*>("commandTable");
+    QVERIFY(journal && history);
+    auto* records = history->model();
+    QTRY_VERIFY(records->rowCount() > 20);
+    QCOMPARE(records->index(0, 2).data().toString(), "tbl_gears");
+    QCOMPARE(records->index(0, 3).data().toString(), "139.7");
+    QCOMPARE(records->index(0, 5).data().toString(), "0");
+    QCOMPARE(records->index(0, 6).data().toString(), "Записано");
+    QCOMPARE(records->index(0, 7).data().toString(), "Тест");
     QCOMPARE(view->objectIds().size(), 170);
     QCOMPARE(view->objectById("Su30LandingGear_1")->property("value").toInt(), 1);
     auto* widget = view->findChild<QQuickWidget*>();
@@ -866,6 +888,21 @@ void BindingsTest::simulationStartsInIsolationAndRestarts()
     QTRY_VERIFY(!view->objectById("Simple_btn_3")->property("oN").toBool());
     action("modeSimulation")->click();
     QTRY_VERIFY(!bridge->latestSnapshot().hasData());
+    action("navInspector")->click();
+    journal->click();
+    QVERIFY(history->isVisible());
+    capture("commands");
+    auto* findCommand = window.findChild<QLineEdit*>("commandSearch");
+    QVERIFY(findCommand);
+    findCommand->setText("139.7");
+    QCOMPARE(records->rowCount(), 2);
+    findCommand->clear();
+    auto* clearLog = action("clearCommands");
+    QVERIFY(clearLog);
+    clearLog->click();
+    QCOMPARE(records->rowCount(), 0);
+    journal->click();
+    action("navPanel")->click();
     action("openPanel")->click();
     QTRY_VERIFY(view->scenePath().isEmpty());
     QCOMPARE(bridge->cabViewsForUi().size(), 2);
@@ -1117,6 +1154,9 @@ void BindingsTest::failedOpenPreservesDataAndBlocksOldPath_data()
         return QByteArray(original).replace("}", "," + options + "}");
     };
     QTest::newRow("test-write-without-readonly") << withOptions(R"("testWrite":true)");
+    QTest::newRow("duplicate-destination") << QByteArray(R"([
+        {"source":"one","objectId":"lamp","property":"value"},
+        {"source":"two","objectId":"lamp","property":"value"}])");
     QTest::newRow("duplicate-codes") << withOptions(R"("rawCodes":[0,0])");
     QTest::newRow("bad-word") << withOptions(R"("rawCodes":[0,65536])");
     QTest::newRow("codes-with-scale") << withOptions(R"("rawCodes":[0,1],"scale":2)");
@@ -1642,6 +1682,239 @@ BaseSceneComponent {
     QCOMPARE(writes.count(), 1);
     QTRY_COMPARE(source.poll().readValue("one").toFloat(), 11.f);
     QCOMPARE(source.snapshot.readValue("two").toFloat(), 9.f);
+}
+
+void BindingsTest::diagnosticsSeparateMissingMapsAndInvalidValues()
+{
+    QTemporaryDir dir;
+    QVERIFY(writeFixtureComponent(dir));
+    QVERIFY(writeSceneFixture(dir, "a.json", 1));
+    SimulatedSignals source;
+    QVERIFY(source.start(dir));
+    SimplifiedCabView view;
+    view.setComponentLibraryPath(dir.path());
+    BindingManager bindings;
+    QVERIFY(view.loadJsonScene(dir.filePath("a.json"), &bindings));
+    QVERIFY(bindings.addOrUpdateBinding("one", "lamp", "value"));
+    QVERIFY(bindings.addOrUpdateBinding("two", "lamp", "gone"));
+    ModelDataBridge bridge(&source.reader, &view, &bindings);
+    using Model = PanelInspectorModel;
+    Model model(&bridge);
+    model.setView(&view);
+    QCOMPARE(model.count(Model::Errors), 1); // Unknown property even without an RMP.
+    model.setFilter(Model::Errors, "свойство");
+    QCOMPARE(model.rowCount(), 1);
+    QCOMPARE(model.index(0, Model::Property).data(Qt::UserRole).toString(), "gone");
+    QVERIFY(bindings.removeBinding("lamp", "gone"));
+    bridge.onNewData(source.snapshot);
+    model.refresh();
+    QCOMPARE(model.count(Model::Errors), 0);
+    model.setFilter(Model::Errors, {});
+    bridge.onNewData(source.setValue(qQNaN()));
+    model.refresh();
+    QCOMPARE(model.rowCount(), 1);
+    QVERIFY(model.index(0, Model::Access).data().toString().contains("число"));
+    QCOMPARE(view.objectById("lamp")->property("value").toDouble(), 7.);
+    bridge.onNewData(source.setValue(9));
+    model.refresh();
+    QCOMPARE(model.rowCount(), 0);
+    QCOMPARE(view.objectById("lamp")->property("value").toDouble(), 9.);
+    QVERIFY(bindings.addOrUpdateBinding({"one", "lamp", "value", true, 1, {0, 1}}));
+    model.refresh();
+    QCOMPARE(model.rowCount(), 1);
+    QVERIFY(model.index(0, Model::Access).data().toString().contains("9"));
+    bridge.onNewData(source.setValue(1));
+    model.refresh();
+    QCOMPARE(model.rowCount(), 0);
+    QVERIFY(bindings.addOrUpdateBinding("missing", "lamp", "value"));
+    model.refresh();
+    QCOMPARE(model.rowCount(), 1);
+    QVERIFY(model.index(0, Model::Access).data().toString().contains("missing"));
+}
+
+void BindingsTest::commandHistoryTracksQueueAndFinalResult()
+{
+    QTemporaryDir dir;
+    QVERIFY(writeFixtureComponent(dir));
+    QVERIFY(writeSceneFixture(dir, "a.json", 1));
+    SimulatedSignals source;
+    QVERIFY(source.start(dir));
+    const auto path = dir.filePath("bit.rmp");
+    QVERIFY(writeFile(path, "Bit field;button;press;100;3;1\n"));
+    QVERIFY(source.reader.loadSourcesFromRmp(path));
+    SimplifiedCabView view;
+    view.setComponentLibraryPath(dir.path());
+    BindingManager bindings;
+    QVERIFY(view.loadJsonScene(dir.filePath("a.json"), &bindings));
+    QVERIFY(bindings.addOrUpdateBinding({"button", "lamp", "value", false, 1, {1, 0}}));
+    ModelDataBridge bridge(&source.reader, &view, &bindings);
+    bridge.onNewData(source.poll());
+    PanelInspectorWidget page(&bridge);
+    page.setView(&view);
+    auto* history = page.findChild<QTableView*>("commandTable");
+    QVERIFY(history);
+    auto* log = history->model();
+    QAbstractItemModelTester tester(log, QAbstractItemModelTester::FailureReportingMode::QtTest);
+    auto send = [&](int position) {
+        emit view.userPropertyChanged("lamp", "value", position);
+        QCoreApplication::sendPostedEvents(&source.reader, QEvent::MetaCall);
+    };
+    const auto cell = [&](int row, int column) { return log->index(row, column).data().toString(); };
+    using Mode = ModelDataBridge::OperatingMode;
+    send(1);
+    bridge.setOperatingMode(Mode::Simulation);
+    send(0);
+    QCOMPARE(log->rowCount(), 0);
+    bridge.setOperatingMode(Mode::Write);
+    send(0);
+    QCOMPARE(log->rowCount(), 1);
+    QCOMPARE(cell(0, 2), "button");
+    QCOMPARE(cell(0, 3), "100.3");
+    QCOMPARE(cell(0, 4), "0");
+    QCOMPARE(cell(0, 5), "1");
+    QCOMPARE(cell(0, 6), "Записано");
+    QVERIFY(source.poll().readValue("button").toBool());
+    send(1);
+    QCOMPARE(cell(0, 6), "В очереди");
+    auto* header = reinterpret_cast<TModelHeader*>(source.frame.bytes);
+    header->WriteSize = 0;
+    QVERIFY(!source.poll().readValue("button").toBool());
+    QCOMPARE(cell(0, 6), "Записано");
+    QCOMPARE(cell(0, 5), "0");
+    send(0);
+    bridge.setOperatingMode(Mode::Read);
+    header->WriteSize = 0;
+    QVERIFY(!source.poll().readValue("button").toBool());
+    QVERIFY(cell(0, 6).startsWith("Отменено"));
+    bridge.setOperatingMode(Mode::Write);
+    send(20);
+    QVERIFY(cell(0, 6).startsWith("Отклонено"));
+    QCOMPARE(log->rowCount(), 4);
+    send(0);
+    send(1);
+    source.reader.disconnectFromRanet();
+    QVERIFY(cell(0, 6).startsWith("Отменено"));
+    QCOMPARE(cell(1, 6), "Записано");
+    QCOMPARE(log->rowCount(), 6);
+    const auto dirPath = qEnvironmentVariable("PANEL_TEST_OUTPUT");
+    if (!dirPath.isEmpty()) {
+        page.resize(1260, 480);
+        page.show();
+        page.findChild<QPushButton*>("inspectCommands")->click();
+        QTest::qWait(50);
+        QVERIFY(page.grab().save(dirPath + "/viewer-command-results.png"));
+    }
+}
+
+void BindingsTest::commandsDoNotFollowAReplacedAddress()
+{
+    QTemporaryDir dir;
+    QVERIFY(writeFixtureComponent(dir));
+    QVERIFY(writeSceneFixture(dir, "a.json", 1));
+    SimulatedSignals source;
+    QVERIFY(source.start(dir));
+    SimplifiedCabView view;
+    view.setComponentLibraryPath(dir.path());
+    BindingManager bindings;
+    QVERIFY(view.loadJsonScene(dir.filePath("a.json"), &bindings));
+    QVERIFY(bindings.addOrUpdateBinding("one", "lamp", "value"));
+    ModelDataBridge bridge(&source.reader, &view, &bindings);
+    bridge.onNewData(source.poll());
+    bridge.setOperatingMode(ModelDataBridge::OperatingMode::Write);
+    emit view.userPropertyChanged("lamp", "value", 22);
+    const auto path = dir.filePath("moved.rmp");
+    QVERIFY(writeFile(path, "Float;one;moved;104;0;32\nFloat;two;moved;100;0;32\n"));
+    QVERIFY(source.reader.loadSourcesFromRmp(path));
+    QCoreApplication::sendPostedEvents(&source.reader, QEvent::MetaCall);
+    QCOMPARE(source.poll().readValue("one").toDouble(), 9.);
+    auto* log = bridge.commandLog();
+    QCOMPARE(log->index(0, CommandLogModel::Address).data().toString(), "100");
+    QVERIFY(log->index(0, CommandLogModel::Status).data().toString().startsWith("Отменено"));
+    bridge.onNewData(source.poll());
+    emit view.userPropertyChanged("lamp", "value", 23);
+    QCoreApplication::sendPostedEvents(&source.reader, QEvent::MetaCall);
+    QCOMPARE(source.poll().readValue("one").toDouble(), 23.);
+    QCOMPARE(log->index(0, CommandLogModel::Address).data().toString(), "104");
+    QCOMPARE(log->index(0, CommandLogModel::Status).data().toString(), "Записано");
+}
+
+void BindingsTest::commandHistoryKeepsOnlyRecentRequests()
+{
+    CommandLogModel model;
+    const auto submit = [&](int n) {
+        return model.start("scene", "lamp", "lamp.value", "light", {}, n, n);
+    };
+    const auto old = submit(0);
+    for (int i = 1; i <= CommandLogModel::Capacity; ++i)
+        submit(i);
+    QCOMPARE(model.rowCount(), 500);
+    QCOMPARE(model.index(0, CommandLogModel::Wire).data().toInt(), 500);
+    QCOMPARE(model.index(499, CommandLogModel::Wire).data().toInt(), 1);
+    model.finish(old, ReadRanet::WriteResult::Written);
+    const auto beforeClear = submit(99);
+    model.clear();
+    const auto afterClear = submit(55);
+    model.finish(beforeClear, ReadRanet::WriteResult::Written, 99);
+    QCOMPARE(model.rowCount(), 1);
+    QCOMPARE(model.index(0, CommandLogModel::Status).data().toString(), "В очереди");
+    model.finish(afterClear, ReadRanet::WriteResult::Written, 55);
+    QCOMPARE(model.index(0, CommandLogModel::Wire).data().toInt(), 55);
+    QCOMPARE(model.index(0, CommandLogModel::Status).data().toString(), "Записано");
+}
+
+void BindingsTest::diagnosticsOpenAndRepairBrokenBinding()
+{
+    IsolatedSettings isolated;
+    QVERIFY(isolated.valid());
+    QTemporaryDir dir;
+    const auto scene = dir.filePath("Test.json");
+    const auto bindings = dir.filePath("Test.bindings.json");
+    QVERIFY(writeSceneFixture(dir, "Test.json", 1,
+        "elements/Controls/Su30/Su30LandingGear/Su30LandingGear.qml"));
+    QVERIFY(writeFile(bindings, R"([
+        {"objectId":"lamp","property":"value","source":"bad_signal","readOnly":true},
+        {"objectId":"removed","property":"value","source":"tbl_gears","readOnly":true}])"));
+    MainWindow window(nullptr, {scene, QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary"),
+                                ":/debug/import/ModelKab.rmp"});
+    window.resize(1024, 720);
+    window.show();
+    auto* bridge = window.findChild<ModelDataBridge*>();
+    QTRY_VERIFY(bridge->latestSnapshot().hasSource("tbl_gears"));
+    const auto button = [&](const char* name) { return window.findChild<QPushButton*>(name); };
+    button("navInspector")->click();
+    button("inspectDiagnostics")->click();
+    auto* table = window.findChild<QTableView*>("signalTable");
+    auto* model = table->model();
+    QCOMPARE(model->rowCount(), 2);
+    table->selectRow(1);
+    QVERIFY(!button("inspectPanel")->isEnabled());
+    table->selectRow(0);
+    QVERIFY(button("inspectPanel")->isEnabled());
+    const auto out = qEnvironmentVariable("PANEL_TEST_OUTPUT");
+    if (!out.isEmpty()) {
+        QTest::qWait(60);
+        QVERIFY(window.grab().save(out + "/viewer-broken.png"));
+    }
+    const auto problem = model->index(0, PanelInspectorModel::Access);
+    const auto width = table->fontMetrics().horizontalAdvance(problem.data().toString());
+    QTRY_VERIFY(table->visualRect(problem).left() + width + 15 < table->viewport()->width());
+    button("inspectEdit")->click();
+    auto* source = window.findChild<QComboBox*>("bindingSource");
+    QCOMPARE(source->currentData().toString(), "bad_signal");
+    QVERIFY(!button("saveBinding")->isEnabled());
+    const int row = source->findData("tbl_gears");
+    QVERIFY(row >= 0);
+    source->setCurrentIndex(row);
+    source->activated(row);
+    QVERIFY(button("saveBinding")->isEnabled());
+    button("saveBinding")->click();
+    button("navInspector")->click();
+    QTRY_COMPARE(model->rowCount(), 1);
+    QCOMPARE(model->index(0, PanelInspectorModel::Component).data(Qt::UserRole).toString(), "removed");
+    BindingManager saved;
+    QVERIFY(saved.loadFromJson(bindings));
+    QCOMPARE(saved.lookup("lamp", "value").sourceName, "tbl_gears");
+    QVERIFY(!bridge->latestSnapshot().hasData());
 }
 
 void BindingsTest::inspectorUpdatesOnlyChangedCells()

@@ -196,7 +196,7 @@ void ReadRanet::disconnectFromRanet()
     if (!inWorkerThread())
         return;
     m_simulationTime.invalidate();
-    m_pending.clear();
+    cancelPending();
     const bool wasConnected = m_connected;
 
     if (m_readTimer) {
@@ -211,6 +211,14 @@ void ReadRanet::disconnectFromRanet()
     }
 }
 
+void ReadRanet::cancelPending()
+{
+    while (!m_pending.isEmpty()) {
+        const auto next = m_pending.dequeue();
+        emit controlFinished(next.id, next.source, next.value, WriteResult::Cancelled);
+    }
+}
+
 void ReadRanet::readNextFrame()
 {
     if (!inWorkerThread() || !m_connected) {
@@ -221,20 +229,22 @@ void ReadRanet::readNextFrame()
         updateSimulatedFrame();
     const auto& header = m_modelBuffer->ModelHeader;
     if (header.StopModel || header.ReadOnly || header.Playing || header.Pause) {
-        m_pending.clear();
+        cancelPending();
     } else {
         while (!m_pending.isEmpty()) {
-            const auto& next = m_pending.head();
+            const auto next = m_pending.head();
             const auto enabled = next.enabled.lock();
-            if (!enabled || !enabled->load() || next.deadline.hasExpired()) {
-                emit controlRejected(next.source);
+            const bool cancelled = !enabled || !enabled->load();
+            if (cancelled || next.deadline.hasExpired()) {
                 m_pending.dequeue();
+                emit controlFinished(next.id, next.source, next.value,
+                    cancelled ? WriteResult::Cancelled : WriteResult::Timeout);
                 continue;
             }
             if (!header.WriteSize) {
-                if (!writeValue(next.source, next.value, true))
-                    emit controlRejected(next.source);
                 m_pending.dequeue();
+                if (!writeValue(next.source, next.value, true, next.id))
+                    emit controlFinished(next.id, next.source, next.value, WriteResult::Rejected);
             }
             break;
         }
@@ -285,7 +295,7 @@ void ReadRanet::setSimulationAutomatic(bool automatic)
     if (!inWorkerThread() || !m_simulationTime.isValid() || !m_connected)
         return;
     // The timer is valid only for the private mapping. Clear held inputs on mode changes.
-    m_pending.clear();
+    cancelPending();
     m_flightClock = {};
     m_stopwatch = {};
     m_automatic = automatic;
@@ -420,6 +430,13 @@ void ReadRanet::publishSnapshot()
     emit newData(snapshot);
 }
 
+bool ReadRanet::matchesWriteTarget(const Snapshot& requested) const
+{
+    // A name can resolve to a different address between the GUI event and worker dispatch.
+    return inWorkerThread() && m_connected && requested.simulated() == m_simulationTime.isValid()
+        && requested.m_sources.isSharedWith(m_sources);
+}
+
 bool ReadRanet::isConnected() const
 {
     return inWorkerThread() && m_connected;
@@ -537,9 +554,9 @@ bool ReadRanet::matchesModel(int index) const
     return true;
 }
 
-bool ReadRanet::writeFloat(const QString& sourceName, float value)
+bool ReadRanet::writeFloat(const QString& sourceName, float value, quint64 id)
 {
-    return qIsFinite(value) && writeValue(sourceName, value, false);
+    return qIsFinite(value) && writeValue(sourceName, value, false, id);
 }
 
 bool ReadRanet::writeBit(const QString& sourceName, bool value)
@@ -550,7 +567,7 @@ bool ReadRanet::writeBit(const QString& sourceName, bool value)
 }
 
 bool ReadRanet::sendControl(const QString& source, quint32 value,
-                            const std::shared_ptr<std::atomic_bool>& enabled)
+                            const std::shared_ptr<std::atomic_bool>& enabled, quint64 id)
 {
     if (!inWorkerThread() || !m_connected || !enabled->load())
         return false;
@@ -561,22 +578,25 @@ bool ReadRanet::sendControl(const QString& source, quint32 value,
     if (word && (!m_simulationTime.isValid() || m_automatic || value > 65535))
         return false;
     if (!header.WriteSize && m_pending.isEmpty())
-        return writeValue(source, value, true);
+        return writeValue(source, value, true, id);
     // A drag produces many intermediate ADC samples. Preserve the latest one.
     if (word && !m_pending.isEmpty() && m_pending.back().source == source
         && m_pending.back().enabled.lock() == enabled) {
+        const auto previous = m_pending.back();
         m_pending.back().value = value;
+        m_pending.back().id = id;
+        emit controlFinished(previous.id, source, previous.value, WriteResult::Superseded);
         return true;
     }
 
     // Keep press/release order while the service owns the preceding frame.
     if (m_pending.size() >= 32)
         return false;
-    m_pending.enqueue({source, value, enabled, QDeadlineTimer(1000)});
+    m_pending.enqueue({source, value, enabled, QDeadlineTimer(1000), id});
     return true;
 }
 
-bool ReadRanet::writeValue(const QString& source, const QVariant& value, bool integer)
+bool ReadRanet::writeValue(const QString& source, const QVariant& value, bool integer, quint64 id)
 {
     if (!inWorkerThread() || !m_connected || !m_modelBuffer)
         return false;
@@ -619,7 +639,7 @@ bool ReadRanet::writeValue(const QString& source, const QVariant& value, bool in
     }
     ++header.FrameCount;
     header.WriteSize = size;
-    emit controlWritten(source, value);
+    emit controlFinished(id, source, value, WriteResult::Written);
     return true;
 }
 
@@ -653,7 +673,7 @@ void ReadRanet::loadSourcesFromRmpFiles(const QStringList& filePaths)
             filePaths, tr("Нет доступных источников или индекс не совпадает с подключением."), 0);
         return;
     }
-    m_pending.clear();
+    cancelPending();
     m_sources.swap(candidate.m_sources);
     m_rmpIndices.swap(candidate.m_rmpIndices);
     m_rmpModelSizes.swap(candidate.m_rmpModelSizes);
@@ -682,7 +702,7 @@ bool ReadRanet::loadRmpFile(const QString& filePath, bool append)
         return false;
     }
 
-    m_pending.clear();
+    cancelPending();
     if (!append) {
         m_ambiguous.clear();
         m_rmpIndices.clear();

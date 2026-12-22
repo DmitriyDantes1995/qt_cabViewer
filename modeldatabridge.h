@@ -7,6 +7,7 @@
 #include <QVariant>
 #include "readranet.h"
 #include "bindingmanager.h"
+#include "commandlogmodel.h"
 #include <QSet>
 #include <QVariantList>
 #include <QVariantMap>
@@ -26,6 +27,7 @@ public:
 
     explicit ModelDataBridge(ReadRanet* readRanet, SimplifiedCabView* cabView, BindingManager* bindingManager, QObject* parent = nullptr);
     OperatingMode operatingMode() const;
+    CommandLogModel* commandLog() { return &m_commandLog; }
     const ReadRanet::Snapshot& latestSnapshot() const { return m_snapshot; }
     void addCabView(SimplifiedCabView* cabView,
                     const QString& name,
@@ -78,6 +80,7 @@ private:
         QMetaObject::Connection destroyedConnection;
     };
     ReadRanet* m_readRanet = nullptr;
+    CommandLogModel m_commandLog;
 
     ReadRanet::Snapshot m_snapshot;
     QTimer m_timer;
@@ -91,7 +94,7 @@ private:
     static bool dispatchRanetWrite(ReadRanet* readRanet,
                                    const QString& sourceName,
                                    const QVariant& value, bool mappedStates,
-                                   const std::shared_ptr<std::atomic_bool>& enabled);
+                                   const std::shared_ptr<std::atomic_bool>& enabled, quint64 id);
     QSet<QString> m_reportedErrors;
     void reportErrorOnce(const QString& key, const QString& message);
     QList<CabViewEntry> m_cabViews;
