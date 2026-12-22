@@ -41,6 +41,8 @@ public:
     void setSimulationPaused(bool paused);
     void setSimulationRate(double rate);
     void stepSimulation();
+    bool beginScenario(SimplifiedCabView* view);
+    void endScenario();
     qint64 simulationMs() const { return m_elapsed; }
     bool simulationPaused() const { return !m_timer.isActive(); }
 
@@ -86,6 +88,8 @@ private:
 
     ReadRanet::Snapshot m_snapshot;
     QTimer m_timer;
+    QPointer<SimplifiedCabView> m_scenarioView;
+    bool m_resumeCycle = false;
     qint64 m_elapsed = 0;
     double m_rate = 1.;
     void presentCycle();

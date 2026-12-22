@@ -11,7 +11,7 @@ SOURCES += \
     bindingeditorwidget.cpp \
     bindingmanager.cpp \
     main.cpp \
-    mainwindow.cpp \
+    mainwindow.cpp panelscenario.cpp scenarioeditor.cpp \
     mainwindow_ui.cpp \
     modeldatabridge.cpp \
     commandlogmodel.cpp \
@@ -25,7 +25,7 @@ HEADERS += \
     $$sharedDir/componentlibraryimports.h \
     bindingeditorwidget.h \
     bindingmanager.h \
-    viewersettings.h mainwindow.h \
+    viewersettings.h mainwindow.h panelscenario.h scenarioeditor.h \
     modeldatabridge.h \
     commandlogmodel.h \
     panelinspectormodel.h \

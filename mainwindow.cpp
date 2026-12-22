@@ -1,4 +1,6 @@
 #include "mainwindow.h"
+#include "panelscenario.h"
+#include "scenarioeditor.h"
 #include <algorithm>
 #include "scenefile.h"
 #include <QApplication>
@@ -38,6 +40,8 @@ const QString kRanetModelIndexKey = QStringLiteral("ranet/modelIndex");
 
 MainWindow::~MainWindow()
 {
+    disconnect(m_scenario, nullptr, this, nullptr);
+    m_scenario->stop();
     disconnect(m_bridge, nullptr, this, nullptr);
     disconnect(m_readRanet, nullptr, this, nullptr);
     m_bridge->setOperatingMode(Mode::Read);
@@ -74,6 +78,8 @@ void MainWindow::bindViewSettings(SimplifiedCabView* view)
     view->setSignalsOnly(m_bridge->operatingMode() != Mode::Simulation);
     view->setDisplayTestEnabled(m_bridge->operatingMode() == Mode::Simulation);
     connect(view, &SimplifiedCabView::objectSelected, this, [this, view](QObject* obj, const QString& key) {
+        if (m_scenario->active() && view != m_cabView)
+            return;
         for (const auto& item : m_bridge->cabViewsForUi()) {
             const auto name = item.toMap()["name"].toString();
             if (view == m_bridge->cabViewByName(name) && name != m_viewName) {
@@ -112,6 +118,12 @@ MainWindow::MainWindow(QWidget* parent, const Simulation& simulation)
     m_readRanet = new ReadRanet;
     m_bridge = new ModelDataBridge(m_readRanet, m_cabView, new BindingManager(m_cabView), this);
     setupUi();
+    connect(m_scenario, &PanelScenario::stateChanged, this, [this] {
+        if (!m_scenario->active())
+            m_followedStep = 0;
+        updateAccess();
+        refreshValues();
+    });
     reloadAppearance();
     connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
         if (state == Qt::ApplicationActive)
@@ -288,7 +300,7 @@ void MainWindow::loadMaps(const QStringList& paths)
 
 void MainWindow::requestMode(Mode mode)
 {
-    if (m_connecting)
+    if (m_connecting || m_scenario->active())
         return;
     if (mode == Mode::Write && m_connected && m_bridge->operatingMode() != mode) {
         const auto& frame = m_bridge->latestSnapshot();
@@ -338,6 +350,8 @@ void MainWindow::requestMode(Mode mode)
 
 void MainWindow::changeConnection()
 {
+    if (m_scenario->active())
+        return;
     const bool isolated = m_isolatedLaunch || m_isolated->isChecked();
     const auto name = m_ranetMemoryNameEdit->text().trimmed();
     const int index = m_ranetModelIndexSpinBox->value();
@@ -370,6 +384,8 @@ void MainWindow::changeConnection()
 
 void MainWindow::showPage(Page page)
 {
+    if (m_scenario->active() && page != Panel)
+        return;
     if (page != Panel && m_connecting && m_target == Mode::Write)
         return;
     if (page != Panel && m_bridge->operatingMode() == Mode::Write) {
@@ -432,6 +448,10 @@ void MainWindow::updateAccess()
             if (write && valid && b.canWrite(snapshot.simulated()))
                 commands[b.objectId] << b.propertyName;
         }
+        if (view == m_cabView && m_scenario->state() == PanelScenario::Recording)
+            for (const auto& ch : view->channels().dynamic())
+                if (m_scenario->recordable(ch.id, ch.key))
+                    commands[ch.id] << ch.key;
         view->setWritableProperties(commands);
     }
     m_commandsOnly->setVisible(write);
@@ -576,7 +596,14 @@ void MainWindow::updateStatus()
                             "Они не входят в карту стенда и исчезнут после отключения.").arg(tests.size()).arg(extra)
             : isolated ? tr("Viewer использует отдельную тестовую память без связи со стендом.")
                        : tr("Будет открыта общая память стенда. Сначала доступно только чтение."));
-    const bool canNavigate = !m_connecting || m_target != Mode::Write;
+    const bool scenario = m_scenario->active();
+    const bool recording = m_scenario->state() == PanelScenario::Recording;
+    const bool paused = m_scenario->state() == PanelScenario::Paused;
+    const bool finished = m_scenario->state() == PanelScenario::Finished;
+    const bool canNavigate = !scenario && (!m_connecting || m_target != Mode::Write);
+    m_views->setEnabled(!scenario);
+    m_panelButton->setEnabled(!scenario && !m_cabView->scenePath().isEmpty());
+    m_bind->setEnabled(!scenario && !m_id.isEmpty());
     for (int page = 0; page < m_nav.size(); ++page)
         m_nav[page]->setEnabled(canNavigate && (loaded || page == Files || page == Network));
     m_nav[Network]->setText(m_connecting ? tr("Подключение…") : tr("РАНЕТ"));
@@ -592,13 +619,26 @@ void MainWindow::updateStatus()
     for (int i = 0; i < m_modes.size(); ++i) {
         m_modes[i]->setChecked(i == int(selectedMode) && (choosing || sim || m_connected));
         m_modes[i]->setEnabled(
-            !m_connecting && (i != int(Mode::Write) || !m_connected || (snap.writable() && m_writable > 0)));
+            !scenario && !m_connecting && (i != int(Mode::Write) || !m_connected || (snap.writable() && m_writable > 0)));
     }
     m_cycle->setVisible(sim && m_pages->currentIndex() == Panel);
+    m_speed->setVisible(!scenario);
+    m_pause->setVisible(!scenario);
+    m_step->setVisible(!scenario);
+    m_openScenario->setVisible(!scenario);
+    m_openScenario->setEnabled(available && activeView() == m_cabView && !m_cabView->channels().dynamic().isEmpty());
+    m_pauseScenario->setVisible(scenario && !recording && !finished);
+    m_pauseScenario->setText(paused ? tr("▶  Продолжить") : tr("Ⅱ  Пауза"));
+    m_stepScenario->setVisible(paused);
+    m_stopScenario->setVisible(scenario);
+    m_stopScenario->setText(finished ? tr("К сценарию") : tr("■  Стоп"));
     if (!sim && !m_connected)
         m_feedback->clear();
     m_pause->setText(m_bridge->simulationPaused() ? tr("▷  Продолжить") : tr("Ⅱ  Пауза"));
-    m_help->setText(blocked ? reason
+    m_help->setText(recording ? tr("Управляйте приборами в оранжевой рамке. «Стоп» откроет список действий.")
+            : finished ? tr("Показан последний кадр. Вернитесь к сценарию для правки или повтора.")
+            : scenario ? tr("Локальный повтор действий. Пауза позволяет пройти по одному шагу.")
+            : blocked ? reason
             : choosing && writeTarget ? tr("Запись в тестовую память включится после подтверждения.")
             : choosing && m_target == Mode::Write ? tr("Сначала подключитесь для чтения. Запись включается отдельно на панели.")
             : choosing ? tr("Чтение начнётся после подтверждения подключения.")
@@ -607,12 +647,14 @@ void MainWindow::updateStatus()
             : !m_connected ? tr("Начните с имитации или выберите «Чтение» для подключения.")
             : mode == Mode::Read ? tr("Приборы следуют за сигналами. Щёлкните по прибору, чтобы увидеть его ячейку.")
                                  : tr("Оранжевый контур — управление. Остальные приборы можно осмотреть. Команд — %1.").arg(m_writable));
-    const auto role = blocked ? (snap.hasData() ? "warning" : "error")
+    const auto role = recording ? "error" : blocked ? (snap.hasData() ? "warning" : "error")
         : sim ? "simulation" : mode == Mode::Write ? "write" : m_connected ? "read" : "muted";
     const auto statusStyle = QString("color:%1; font-weight:600;").arg(m_colors.value(role).toString());
     if (m_status->styleSheet() != statusStyle)
         m_status->setStyleSheet(statusStyle);
-    m_status->setText(m_connecting ? tr("Переключение…")
+    m_status->setText(recording ? tr("●  Запись действий · без стенда")
+            : scenario ? (finished ? tr("Сценарий остановлен") : paused ? tr("Сценарий · пауза") : tr("▶  Повтор без стенда"))
+            : m_connecting ? tr("Переключение…")
             : blocked && snap.link() == ReadRanet::Link::Waiting ? tr("◌  Ожидание кадра")
             : blocked && !snap.hasData() ? (interrupted ? tr("●  Обрыв · тест") : tr("●  Нет свежих данных"))
             : blocked ? tr("●  Запись заблокирована")
@@ -659,7 +701,6 @@ void MainWindow::rebuildComponents()
         m_external = qobject_cast<SceneWindow*>(view->window());
     const bool empty = m_cabView->scenePath().isEmpty();
     m_return->setVisible(empty && m_external);
-    m_panelButton->setEnabled(!empty);
     m_externalButton->setEnabled(!empty);
     updateZoomLabel();
     m_cabView->setVisible(!empty || !m_external);
@@ -751,7 +792,7 @@ void MainWindow::selectComponent(const QString& id, const QString& property)
     m_selection->setText(id.isEmpty() ? tr("Выберите прибор") : view->componentTitle(id));
     m_selection->setToolTip(id);
     m_property->setVisible(m_property->count() > 1);
-    m_bind->setEnabled(!id.isEmpty());
+    m_bind->setEnabled(!m_scenario->active() && !id.isEmpty());
     m_focus->setEnabled(!id.isEmpty());
     for (int row = 0; row < m_components->rowCount(); ++row)
         if (m_components->item(row, 0)->data(Qt::UserRole).toString() == id) {
@@ -771,7 +812,19 @@ void MainWindow::refreshValues()
     if (m_pages->currentIndex() != Panel)
         return;
     auto* view = activeView();
-    if (m_bridge->operatingMode() == Mode::Simulation)
+    if (m_scenario->active()) {
+        m_feedback->setText(m_scenario->progress());
+        // Follow playback at the existing UI refresh rate, even for dense rotary input.
+        if (m_scenario->played() > m_followedStep) {
+            m_followedStep = m_scenario->played();
+            const auto& step = m_scenario->steps().at(m_followedStep - 1);
+            if (m_id != step.id || m_key != step.key) {
+                m_search->clear();
+                selectComponent(step.id, step.key);
+                return;
+            }
+        }
+    } else if (m_bridge->operatingMode() == Mode::Simulation)
         m_feedback->setText(tr("Шаг %1   ·   %2   ·   Ctrl + колесо для масштаба")
                 .arg(m_bridge->simulationMs() / 1000 + 1)
                 .arg(m_bridge->simulationPaused() ? tr("пауза") : tr("автоматически")));
@@ -821,7 +874,8 @@ void MainWindow::refreshValues()
         ? (!b.testWrite ? QString() : channel && channel->positions.isEmpty()
             ? tr("Вращайте колесо или потяните ручку") : tr("Нажмите и отпустите кнопку"))
         : view->commandHint(m_id);
-    m_action->setText(mode == Mode::Simulation
+    m_action->setText(m_scenario->active() ? (!command.isEmpty() ? command : tr("Сценарий · только просмотр"))
+            : mode == Mode::Simulation
             ? (m_bridge->simulationPaused() ? tr("Пауза  ·  «Шаг» меняет показания")
                                              : tr("Автоперебор  ·  клик выбирает прибор"))
             : stale ? tr("Нет свежих данных")
@@ -838,7 +892,9 @@ void MainWindow::refreshValues()
     const QString address = meta.isEmpty() ? QString() : tr("   ·   байт %1").arg(meta["address"].toString());
     QString access;
     if (!b.sourceName.isEmpty()) {
-        if (m_connected && !snapshot.writable())
+        if (m_scenario->active())
+            access = tr("Без обмена с РАНЕТ");
+        else if (m_connected && !snapshot.writable())
             access = tr("Запись отключена");
         else if (meta.isEmpty())
             access = snapshot.sourceCount() ? tr("Нет сигнала в карте") : tr("Нужна карта RMP");
@@ -849,7 +905,7 @@ void MainWindow::refreshValues()
         else
             access = b.readOnly ? tr("Только чтение") : tr("Чтение и запись");
     }
-    m_source->setText(b.sourceName.isEmpty() ? tr("Нет привязки") : access + "\n" + b.sourceName + address);
+    m_source->setText(b.sourceName.isEmpty() ? (m_scenario->active() ? tr("Без обмена с РАНЕТ") : tr("Нет привязки")) : access + "\n" + b.sourceName + address);
     m_source->setToolTip(meta["description"].toString());
     m_property->setToolTip(m_key);
     const auto raw = meta.isEmpty() ? QVariant() : snapshot.readValue(b.sourceName);
@@ -998,6 +1054,8 @@ SceneWindow* MainWindow::createPanelWindow(const QString& scenePath, bool transf
 
 void MainWindow::openCurrentSceneAsPanelWindow()
 {
+    if (m_scenario->active())
+        return;
     if (m_cabView->scenePath().isEmpty()) {
         qDebug() << "No scene loaded";
         return;
@@ -1034,9 +1092,12 @@ void MainWindow::onLoadJson()
 
 bool MainWindow::loadScene(const QString& filePath)
 {
+    if (m_scenario->active() || !m_scenarioEditor->mayDiscard())
+        return false;
     if (!m_cabView->loadJsonScene(filePath, m_bridge->bindingsForView(m_cabView)))
         return false;
 
+    m_scenario->reset();
     m_viewName = "Main View";
     m_search->clear();
     rebuildComponents();
@@ -1101,7 +1162,8 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event)
 
 void MainWindow::closeEvent(QCloseEvent* event)
 {
-    if (!mayLeavePreview()) {
+    m_scenario->stop();
+    if (!m_scenarioEditor->mayDiscard() || !mayLeavePreview()) {
         event->ignore();
         return;
     }

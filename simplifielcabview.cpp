@@ -873,6 +873,14 @@ void SimplifiedCabView::setSignalsOnly(bool enabled)
     emit signalsOnlyChanged();
 }
 
+QHash<QString, QJsonObject> SimplifiedCabView::sceneValues() const
+{
+    QHash<QString, QJsonObject> values;
+    for (const auto& record : m_sceneRecords)
+        values.insert(record["name"].toString(), record["customProperties"].toObject());
+    return values;
+}
+
 void SimplifiedCabView::setAutomaticPlayback(bool automatic)
 {
     if (m_automaticPlayback == automatic)

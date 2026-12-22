@@ -7,6 +7,8 @@
 
 class BindingEditorWidget;
 class SelfCheckWidget;
+class PanelScenario;
+class ScenarioEditor;
 class QLabel;
 class QPushButton;
 class QLineEdit;
@@ -93,6 +95,10 @@ private:
     QPushButton *m_pause, *m_step, *m_interrupt, *m_ranetConnectionButton, *m_panelButton, *m_return, *m_bind,
         *m_mark;
     QWidget *m_cycle, *m_side;
+    PanelScenario* m_scenario;
+    ScenarioEditor* m_scenarioEditor;
+    int m_followedStep = 0;
+    QPushButton *m_openScenario, *m_pauseScenario, *m_stepScenario, *m_stopScenario;
     QLabel *m_noResults, *m_action, *m_purpose;
     QCheckBox* m_commandsOnly;
     QPushButton *m_focus, *m_externalButton, *m_toggle;

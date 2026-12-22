@@ -41,6 +41,7 @@ void ModelDataBridge::setOperatingMode(OperatingMode mode)
     if (m_operatingMode == mode)
         return;
 
+    endScenario();
     m_timer.stop();
     if (m_operatingMode == OperatingMode::Simulation) {
         for (auto& entry : m_cabViews) {
@@ -114,6 +115,9 @@ void ModelDataBridge::onUserPropertyChanged(const QString& objectId,
                                             const QString& propertyName,
                                             const QVariant& value)
 {
+    // Scenario gestures stay local. Keep beforePreview intact for restoration.
+    if (m_scenarioView && sender() == m_scenarioView)
+        return;
     if (m_operatingMode != OperatingMode::Write) {
         // A user-capable QML component may still change its local property in
         // READ mode. Invalidate the cache so the next Ranet frame restores it.
@@ -280,7 +284,7 @@ void ModelDataBridge::deliverSnapshot(SimplifiedCabView* onlyView)
 void ModelDataBridge::presentCycle()
 {
     for (auto& entry : m_cabViews) {
-        if (!entry.view)
+        if (!entry.view || entry.view == m_scenarioView)
             continue;
         entry.view->setAutomaticPlayback(true);
         entry.view->setDisplayTestEnabled(true);
@@ -290,9 +294,47 @@ void ModelDataBridge::presentCycle()
     }
 }
 
+bool ModelDataBridge::beginScenario(SimplifiedCabView* view)
+{
+    if (m_operatingMode != OperatingMode::Simulation || m_scenarioView || !view)
+        return false;
+    for (auto& entry : m_cabViews) {
+        if (entry.view != view)
+            continue;
+        m_resumeCycle = m_timer.isActive();
+        m_timer.stop();
+        m_scenarioView = view;
+        // Start from the saved scene. The first enum value isn't necessarily neutral.
+        const auto initial = view->sceneValues();
+        for (const auto& ch : view->channels().dynamic()) {
+            const auto saved = initial.value(ch.id).value(ch.key);
+            const auto value = ch.pulse >= 0 ? ch.positions.first().value
+                : saved.isUndefined() ? ch.sample(0) : saved.toVariant();
+            deliverValue(entry, ch.id, ch.key, {}, value);
+        }
+        // Both runs use the local key display. Only recording gets writable controls.
+        view->setAutomaticPlayback(false);
+        return true;
+    }
+    return false;
+}
+
+void ModelDataBridge::endScenario()
+{
+    if (!m_scenarioView)
+        return;
+    for (auto& entry : m_cabViews)
+        if (entry.view == m_scenarioView)
+            clearPreview(entry);
+    m_scenarioView.clear();
+    if (m_resumeCycle)
+        m_timer.start();
+    presentCycle();
+}
+
 void ModelDataBridge::stepSimulation()
 {
-    if (m_operatingMode != OperatingMode::Simulation)
+    if (m_operatingMode != OperatingMode::Simulation || m_scenarioView)
         return;
     m_timer.stop();
     m_elapsed = (m_elapsed / 1000 + 1) * 1000;
@@ -301,7 +343,7 @@ void ModelDataBridge::stepSimulation()
 
 void ModelDataBridge::setSimulationPaused(bool paused)
 {
-    if (m_operatingMode != OperatingMode::Simulation)
+    if (m_operatingMode != OperatingMode::Simulation || m_scenarioView)
         return;
     if (paused)
         m_timer.stop();

@@ -46,6 +46,7 @@ public:
     bool loadSceneCopy(const SimplifiedCabView& source);
     QString scenePath() const { return m_sceneFilePath; }
     const SceneChannels& channels() const { return m_channels; }
+    QHash<QString, QJsonObject> sceneValues() const;
     QString componentTitle(const QString& id) const;
     void setAppearance(const QVariantMap& colors);
     void setOperatorView(bool enabled);

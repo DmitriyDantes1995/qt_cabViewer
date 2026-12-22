@@ -30,6 +30,7 @@
 #include "bindingmanager.h"
 #include "bindingeditorwidget.h"
 #include "mainwindow.h"
+#include "panelscenario.h"
 
 namespace {
 bool writeFile(const QString& path, const QByteArray& bytes)
@@ -242,6 +243,8 @@ private slots:
     void simulationUsesGaugeCalibrationWhenSchemaHasNoLimits();
     void constructorPreviewUsesItsOwnSceneAndLibrary();
     void constructorAppliesOnlySavedValidPreview();
+    void scenarioEditorAndFiles();
+    void scenarioOperatorRoundTrip();
     void simulationStartsInIsolationAndRestarts();
 };
 
@@ -1152,6 +1155,252 @@ void BindingsTest::operatorModes()
     window.show();
     for (auto name : { "modeRead", "modeWrite", "modeSimulation", "pauseSimulation", "stepSimulation" })
         QVERIFY2(window.findChild<QPushButton*>(name), name);
+}
+
+void BindingsTest::scenarioEditorAndFiles()
+{
+    IsolatedSettings isolated;
+    QVERIFY(isolated.valid());
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString scene = QStringLiteral(TEST_WORKSPACE_ROOT "/confJson/Su27.json");
+    MainWindow window(nullptr, { scene, QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary"), {} });
+    window.show();
+    const auto button = [&](const char* name) { return window.findChild<QPushButton*>(name); };
+    auto* scenario = window.findChild<PanelScenario*>();
+    auto* bridge = window.findChild<ModelDataBridge*>();
+    auto* view = window.findChild<SimplifiedCabView*>();
+    QVERIFY(bridge && view && scenario);
+    button("openScenario")->click();
+    auto* editor = window.findChild<QDialog*>("scenarioEditor");
+    auto* table = window.findChild<QTableWidget*>("scenarioSteps");
+    auto* objects = window.findChild<QComboBox*>("scenarioObject");
+    auto* channels = window.findChild<QComboBox*>("scenarioChannel");
+    auto* positions = window.findChild<QComboBox*>("scenarioPosition");
+    auto* number = window.findChild<QDoubleSpinBox*>("scenarioNumber");
+    auto* delay = window.findChild<QSpinBox*>("scenarioDelay");
+    QVERIFY(editor && table && objects && channels && positions && number && delay);
+    QVERIFY(!button("playScenario")->isEnabled());
+    int total = 0;
+    for (int i = 0; i < objects->count(); ++i) {
+        objects->setCurrentIndex(i);
+        total += channels->count();
+    }
+    QCOMPARE(total, view->channels().dynamic().size());
+    const QString id = "FaultAnnunciator_14", key = "m_value";
+    objects->setCurrentIndex(objects->findData(id));
+    channels->setCurrentIndex(channels->findData(key));
+    QCOMPARE(positions->count(), 2);
+    positions->setCurrentIndex(1);
+    delay->setValue(0);
+    button("scenarioAdd")->click();
+    QCOMPARE(table->rowCount(), 1);
+    QCOMPARE(scenario->steps().first().id, id);
+    QCOMPARE(scenario->steps().first().key, key);
+    QVERIFY(scenario->steps().first().value.toBool());
+    QVERIFY(scenario->dirty());
+    const auto& catalog = view->channels().dynamic();
+    auto dial = std::find_if(catalog.begin(), catalog.end(), [](const auto& ch){ return ch.positions.isEmpty(); });
+    QVERIFY(dial != catalog.end());
+    objects->setCurrentIndex(objects->findData(dial->id));
+    channels->setCurrentIndex(channels->findData(dial->key));
+    QVERIFY(number->isVisible());
+    number->setValue(dial->maximum);
+    delay->setValue(2500);
+    button("scenarioAdd")->click();
+    QCOMPARE(table->rowCount(), 2);
+    button("scenarioUp")->click();
+    QCOMPARE(scenario->steps().first().id, dial->id);
+    button("scenarioDown")->click();
+    button("scenarioAdd")->click();
+    button("scenarioRemove")->click();
+    QCOMPARE(table->rowCount(), 2);
+    delay->setValue(3000);
+    button("scenarioUpdate")->click();
+    QCOMPARE(scenario->steps().last().delayMs, 3000);
+    QTest::qWait(100);
+    const auto out = qEnvironmentVariable("PANEL_TEST_OUTPUT");
+    if (!out.isEmpty())
+        QVERIFY(editor->grab().save(out + "/scenario-scale.png"));
+    const QString good = dir.filePath("two.scenario.json");
+    QVERIFY(!scenario->save(dir.filePath("scene.json")).isEmpty());
+    QCOMPARE(scenario->save(good), QString());
+    QVERIFY(!scenario->dirty());
+    auto json = QJsonDocument::fromJson(readFile(good)).object();
+    const auto steps = json["steps"].toArray();
+    QCOMPARE(steps.size(), 2);
+    scenario->reset();
+    QCOMPARE(scenario->load(good), QString());
+    QCOMPARE(scenario->steps().size(), 2);
+    QCOMPARE(scenario->steps().last().value.toDouble(), dial->maximum);
+    const auto bad = dir.filePath("bad.scenario.json");
+    for (const auto& invalid : QList<QPair<QString, QJsonValue>>{
+             {"delayMs", -1}, {"delayMs", 0.5}, {"delayMs", PanelScenario::MaxDelay + 1},
+             {"id", "missing"}, {"key", "runtimeMode"}, {"value", dial->maximum + 1}, {"value", "1"}}) {
+        auto wrong = steps.last().toObject();
+        wrong[invalid.first] = invalid.second;
+        json["steps"] = QJsonArray{steps.first(), wrong};
+        QVERIFY(writeFile(bad, QJsonDocument(json).toJson()));
+        QVERIFY(!scenario->load(bad).isEmpty());
+        QCOMPARE(scenario->path(), good);
+        QCOMPARE(scenario->steps().last().value.toDouble(), dial->maximum);
+    }
+    QVERIFY(writeFile(bad, "{"));
+    QVERIFY(!scenario->load(bad).isEmpty());
+    QVERIFY(!scenario->setStep(0, {id, key, 55, 10}).isEmpty());
+    QVERIFY(!scenario->dirty());
+    button("playScenario")->click();
+    QTRY_COMPARE(scenario->played(), 1);
+    QVERIFY(view->objectById(id)->property(key.toUtf8()).toBool());
+    button("pauseScenario")->click();
+    button("stepScenario")->click();
+    QCOMPARE(scenario->state(), PanelScenario::Finished);
+    QCOMPARE(view->objectById(dial->id)->property(dial->key.toUtf8()).toDouble(), dial->maximum);
+    button("stopScenario")->click();
+    editor->reject();
+    QVERIFY(!bridge->simulationPaused());
+    // Exercise every domain advertised by the actual scene through the same file format.
+    scenario->reset();
+    for (const auto& ch : catalog) {
+        const auto value = ch.positions.isEmpty() ? QVariant(ch.maximum) : ch.positions.last().value;
+        const auto error = scenario->setStep(scenario->steps().size(), {ch.id, ch.key, value, 0});
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+    }
+    QCOMPARE(scenario->steps().size(), 147);
+    QCOMPARE(scenario->save(good), QString());
+    scenario->reset();
+    QCOMPARE(scenario->load(good), QString());
+    QVERIFY(scenario->start(false));
+    QTRY_COMPARE_WITH_TIMEOUT(scenario->state(), PanelScenario::Finished, 6000);
+    QCOMPARE(scenario->played(), 147);
+    for (const auto& step : scenario->steps()) {
+        const auto actual = view->objectById(step.id)->property(step.key.toUtf8());
+        QVERIFY2(actual == step.value, qPrintable(step.id + "." + step.key + " = " + actual.toString()
+                                                 + " / " + step.value.toString()));
+    }
+    scenario->stop();
+    bridge->setOperatingMode(ModelDataBridge::OperatingMode::Read);
+    QVERIFY(!scenario->start(true));
+    QCOMPARE(scenario->steps().size(), 147);
+    QCOMPARE(bridge->commandLog()->rowCount(), 0);
+}
+
+void BindingsTest::scenarioOperatorRoundTrip()
+{
+    IsolatedSettings isolated;
+    QVERIFY(isolated.valid());
+    const QString scene = QStringLiteral(TEST_WORKSPACE_ROOT "/confJson/Su27.json");
+    MainWindow window(nullptr, { scene, QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary"), {} });
+    window.resize(1360, 850);
+    window.show();
+    const auto button = [&](const char* name) { return window.findChild<QPushButton*>(name); };
+    auto* bridge = window.findChild<ModelDataBridge*>();
+    auto* view = window.findChild<SimplifiedCabView*>();
+    QVERIFY(bridge && view);
+    QTRY_VERIFY(button("openScenario") && button("openScenario")->isVisible());
+    auto* quick = view->findChild<QQuickWidget*>();
+    const QString gearId = "Su30LandingGear_1", trimId = "Su30RudderTrimToggle_1";
+    auto* gear = qobject_cast<QQuickItem*>(view->objectById(gearId));
+    auto* trim = qobject_cast<QQuickItem*>(view->objectById(trimId));
+    QVERIFY(gear && trim && quick);
+    const auto capture = [&](QWidget* target, const QString& name) {
+        const auto dir = qEnvironmentVariable("PANEL_TEST_OUTPUT");
+        if (!dir.isEmpty())
+            QVERIFY(target->grab().save(dir + "/scenario-" + name + ".png"));
+    };
+    button("pauseSimulation")->click();
+    const auto before = bridge->simulationMs();
+    button("openScenario")->click();
+    auto* editor = window.findChild<QDialog*>("scenarioEditor");
+    QVERIFY(editor && editor->isVisible());
+    button("recordScenario")->click();
+    QTRY_VERIFY(view->writable(gearId) && view->writable(trimId));
+    QVERIFY(!view->writable("FaultAnnunciator_14"));
+    QVERIFY(!button("modeWrite")->isEnabled());
+    QCOMPARE(bridge->operatingMode(), ModelDataBridge::OperatingMode::Simulation);
+    QTest::qWait(150);
+    const int initial = gear->property("value").toInt();
+    QTest::mouseClick(quick, Qt::LeftButton, {}, gear->mapToScene(gear->boundingRect().center()).toPoint());
+    QCOMPARE(gear->property("value").toInt(), 1 - initial);
+    const auto point = trim->mapToScene({trim->width() * .16, trim->height() * .5}).toPoint();
+    QCOMPARE(trim->property("value").toInt(), 1);
+    QTest::mousePress(quick, Qt::LeftButton, {}, point);
+    QTest::qWait(480);
+    QCOMPARE(trim->property("value").toInt(), 0);
+    capture(&window, "record");
+    QTest::mouseRelease(quick, Qt::LeftButton, {}, point);
+    QCOMPARE(trim->property("value").toInt(), 1);
+    // A held MFD key emits two edges. Analog drag can produce fractional values
+    // even when one wheel tick corresponds to a whole unit.
+    auto* display = view->objectById("Su30Mfd_1");
+    auto* key = display->findChild<QQuickItem*>("top1");
+    auto* dial = qobject_cast<QQuickItem*>(view->objectById("Su30HmtdsBright_2"));
+    QVERIFY(dial && key);
+    const auto keyPoint = key->mapToScene(key->boundingRect().center()).toPoint();
+    QTest::mousePress(quick, Qt::LeftButton, {}, keyPoint);
+    QTRY_VERIFY(display->property("top1").toBool());
+    QTest::mouseRelease(quick, Qt::LeftButton, {}, keyPoint);
+    QTRY_VERIFY(!display->property("top1").toBool());
+    const auto at = [dial](double x, double y) {
+        return dial->mapToScene({dial->width()*x, dial->height()*y}).toPoint();
+    };
+    const auto oldValue = dial->property("value").toDouble();
+    QTest::mousePress(quick, Qt::LeftButton, {}, at(.4, .25));
+    QTest::mouseMove(quick, at(.77, .6));
+    QTest::mouseRelease(quick, Qt::LeftButton, {}, at(.77, .6));
+    const auto finalValue = dial->property("value").toDouble();
+    QVERIFY(oldValue != finalValue);
+    auto* scenario = window.findChild<PanelScenario*>();
+    QCOMPARE(scenario->state(), PanelScenario::Recording);
+    QCOMPARE(scenario->steps().size(), 6);
+    QCOMPARE(scenario->steps()[3].key, "top1");
+    QVERIFY(scenario->steps()[3].value.toBool());
+    QVERIFY(!scenario->steps()[4].value.toBool());
+    QCOMPARE(scenario->steps().last().value.toDouble(), finalValue);
+    QVERIFY(scenario->steps()[2].delayMs >= 450);
+    QVERIFY(!button("openPanel")->isEnabled());
+    button("stopScenario")->click();
+    QTRY_VERIFY(editor->isVisible());
+    auto* table = editor->findChild<QTableWidget*>("scenarioSteps");
+    QVERIFY(table);
+    QCOMPARE(table->rowCount(), 6);
+    QVERIFY(!view->writable(gearId));
+    QCOMPARE(bridge->simulationMs(), before);
+    QVERIFY(bridge->simulationPaused());
+    QTest::qWait(120);
+    capture(editor, "editor");
+    QTemporaryDir directory;
+    const auto path = directory.filePath("operator.scenario.json");
+    QCOMPARE(scenario->save(path), QString());
+    scenario->reset();
+    QCOMPARE(scenario->load(path), QString());
+    button("playScenario")->click();
+    auto* testDisplay = display->findChild<QQuickItem*>("displayKeyTest");
+    QVERIFY(testDisplay);
+    QCOMPARE(testDisplay->property("count").toInt(), 0);
+    QTRY_COMPARE(trim->property("value").toInt(), 0);
+    button("pauseScenario")->click();
+    QTest::qWait(600);
+    QCOMPARE(trim->property("value").toInt(), 0);
+    QCOMPARE(view->highlightedObjectId(), trimId);
+    QCOMPARE(gear->property("value").toInt(), 1 - initial);
+    capture(&window, "held");
+    button("pauseScenario")->click();
+    QTRY_COMPARE(trim->property("value").toInt(), 1);
+    QTest::qWait(160);
+    QTRY_COMPARE(scenario->state(), PanelScenario::Finished);
+    QCOMPARE(view->highlightedObjectId(), QString("Su30HmtdsBright_2"));
+    QCOMPARE(testDisplay->property("count").toInt(), 1);
+    QCOMPARE(dial->property("value").toDouble(), finalValue);
+    capture(&window, "released");
+    QVERIFY(!bridge->latestSnapshot().hasData());
+    QCOMPARE(bridge->commandLog()->rowCount(), 0);
+    button("stopScenario")->click();
+    editor->reject();
+    QVERIFY(bridge->simulationPaused());
+    button("pauseSimulation")->click();
+    QTRY_VERIFY(bridge->simulationMs() > before);
+    QVERIFY(button("modeRead")->isEnabled());
 }
 
 void BindingsTest::simulationStartsInIsolationAndRestarts()

@@ -1,4 +1,6 @@
 #include "mainwindow.h"
+#include "panelscenario.h"
+#include "scenarioeditor.h"
 #include "interfaceappearance.h"
 #include <QApplication>
 #include <QPainter>
@@ -264,6 +266,20 @@ void MainWindow::setupUi()
     controls->addWidget(m_speed);
     controls->addWidget(m_pause = button(tr("Ⅱ  Пауза"), "pauseSimulation"));
     controls->addWidget(m_step = button(tr("▷  Шаг"), "stepSimulation"));
+    m_scenario = new PanelScenario(m_cabView, m_bridge, this);
+    m_scenarioEditor = new ScenarioEditor(m_scenario, m_cabView, this);
+    controls->addWidget(m_openScenario = button(tr("Сценарии"), "openScenario"));
+    m_openScenario->setToolTip(tr("Составьте сценарий или запишите действия мышью на основной панели без РАНЕТ"));
+    controls->addWidget(m_pauseScenario = button({}, "pauseScenario"));
+    controls->addWidget(m_stepScenario = button(tr("Шаг"), "stepScenario"));
+    controls->addWidget(m_stopScenario = button(tr("■  Стоп"), "stopScenario"));
+    connect(m_openScenario, &QPushButton::clicked, this, [this] { m_scenarioEditor->edit(m_id, m_key); });
+    connect(m_pauseScenario, &QPushButton::clicked, m_scenario, &PanelScenario::togglePause);
+    connect(m_stepScenario, &QPushButton::clicked, m_scenario, &PanelScenario::advance);
+    connect(m_stopScenario, &QPushButton::clicked, this, [this] {
+        m_scenario->stop();
+        m_scenarioEditor->edit();
+    });
     m_pause->setToolTip(tr("Остановить или продолжить автоматическую смену положений"));
     m_step->setToolTip(tr("Поставить имитацию на паузу и показать следующее положение"));
     m_speed->setToolTip(tr("Скорость автоматической смены положений"));
