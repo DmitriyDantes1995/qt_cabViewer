@@ -417,7 +417,7 @@ void BindingEditorWidget::refreshValue()
                 + (raw.isValid() ? tr("Ячейка %1   →   Прибор %2")
                                        .arg(raw.toString(), actual.isValid() ? label(actual) : tr("нет кода"))
                                  : m_bridge->operatingMode() == ModelDataBridge::OperatingMode::Simulation
-                    ? tr("В имитации приборы переключаются без РАНЕТ")
+                    ? tr("В демонстрации приборы переключаются без РАНЕТ")
                     : tr("Для просмотра значения включите чтение")));
     QStringList codes;
     for (int i = 0; i < b.rawCodes.size(); ++i)

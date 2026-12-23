@@ -1130,9 +1130,11 @@ void SimplifiedCabView::setWritableProperties(const QHash<QString, QStringList>&
     setMarkers(m_markers);
 }
 
-QString SimplifiedCabView::commandHint(const QString& id) const
+QString SimplifiedCabView::commandHint(const QString& id, const QString& property) const
 {
-    const auto commands = m_writable.value(id);
+    auto commands = m_writable.value(id);
+    if (!property.isEmpty())
+        commands = commands.contains(property) ? QStringList{property} : QStringList{};
     if (commands.isEmpty())
         return {};
     const auto* object = objectById(id);

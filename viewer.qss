@@ -20,7 +20,12 @@ QFrame#segments { background: @base@; border-radius: 7px; }
 QLabel { background: transparent; }
 QLabel#muted, QLabel#hint, QLabel#checkCoverage { color: @muted@; font-size: 9pt; }
 QLabel#sceneName, QLabel#name { font-weight: 600; }
-QLabel#instrumentReadout { color: @foreground@; font-weight: 600; padding: 3px 4px; }
+QWidget#homePage QPushButton { text-align: left; padding: 8px 18px; border-radius: 9px; font-size: 13pt; font-weight: 600; }
+QWidget#homePage QPushButton#openCabin, QWidget#homePage QPushButton#demoCabin { min-height: 48px; }
+QWidget#homePage QPushButton#openCabin:enabled { color: @read@; border-color: @read@; background: rgba(67,145,250,0.10); }
+QWidget#homePage QPushButton#demoCabin:enabled { color: @simulation@; border-color: @simulation@; background: rgba(26,186,141,0.10); }
+QWidget#homePage QPushButton[recent="true"] { font-size: 11pt; font-weight: 500; background: @surface@; }
+QWidget#homePage QPushButton#openCabin:hover, QWidget#homePage QPushButton#demoCabin:hover, QWidget#homePage QPushButton[recent="true"]:hover { background: @hover@; border-color: @link@; }
 QLabel#heading { font-size: 17pt; font-weight: 700; }
 QLabel#connectionHint { color: @network@; font-size: 10pt; font-weight: 600; }
 QLabel#connectionChecks { font-size: 11pt; }
@@ -151,7 +156,8 @@ QLabel#instrumentHeading, QLabel#signalHeading, QLabel#checkHeading { font-size:
 QLabel#instrumentHeading { color: @links@; }
 QLabel#signalHeading { color: @read@; }
 QLabel#checkHeading { color: @simulation@; }
-QLabel#bindingTitle, QLabel#instrumentTitle { font-size: 14pt; font-weight: 700; }
+QLabel#bindingTitle, QLabel#instrumentReadout { font-size: 13pt; font-weight: 700; }
+QLabel#instrumentPurpose, QLabel#instrumentSignal { color: @muted@; font-size: 10pt; }
 QLabel#bindingActual, QLabel#instrumentValue { color: @read@; font-size: 11pt; font-weight: 600; }
 QLabel#bindingImage { background: @workspace@; border-radius: 6px; color: @muted@; }
 QLabel#bindingIdentity, QLabel#bindingAddress, QLabel#inspectSelection { color: @muted@; }

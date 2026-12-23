@@ -113,7 +113,7 @@ public:
                      const std::shared_ptr<std::atomic_bool>& enabled, quint64 id = 0);
 
 public slots:
-    void loadSourcesFromRmpFiles(const QStringList& filePaths);
+    void loadSourcesFromRmpFiles(const QStringList& filePaths, bool newProject = false);
     bool writeFloat(const QString& sourceName, float value, quint64 id = 0);
     bool writeBit(const QString& sourceName, bool value);
 
@@ -155,6 +155,7 @@ private:
     bool advancePartner(char command);
     void updateTestChannels(qint64 elapsed);
     bool inWorkerThread() const;
+    void clearSources();
     bool loadRmpFile(const QString& filePath, bool append);
     void publishSnapshot();
     void checkLink();

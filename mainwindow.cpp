@@ -36,6 +36,27 @@ namespace {
 const QString kDefaultRanetMemoryName = QStringLiteral("RaNETFileMappingObject");
 const QString kRanetMemoryNameKey = QStringLiteral("ranet/commonMemoryName");
 const QString kRanetModelIndexKey = QStringLiteral("ranet/modelIndex");
+const QString kRecentScenes = QStringLiteral("session/recentScenes");
+
+QString libraryForScene(const QFileInfo& scene, const QString& configured)
+{
+    const auto dir = scene.absoluteDir();
+    QStringList candidates;
+    for (const auto& relative : {"ComponentLibrary", "../ComponentLibrary"}) {
+        const auto candidate = QFileInfo(dir.filePath(relative)).canonicalFilePath();
+        if (ComponentLibrarySettings::isLibrary(candidate) && !candidates.contains(candidate))
+            candidates.append(candidate);
+    }
+    return candidates.size() == 1 ? candidates.first() : configured;
+}
+
+QStringList recentScenes()
+{
+    auto settings = viewerSettings();
+    auto paths = settings.value(kRecentScenes).toStringList();
+    paths.removeIf([](const QString& path) { return !QFileInfo(path).isFile(); });
+    return paths;
+}
 }
 
 MainWindow::~MainWindow()
@@ -193,7 +214,7 @@ MainWindow::MainWindow(QWidget* parent, const Simulation& simulation)
     timer->start(160);
     if (!m_isolatedLaunch) {
         restoreSession();
-        showPage(m_cabView->scenePath().isEmpty() ? Files : Panel);
+        showPage(m_cabView->scenePath().isEmpty() && !m_external ? Home : Panel);
     } else {
         // Only the original --simulate-su27 shortcut uses the built-in scene name.
         const auto scene = simulation.scene.isEmpty()
@@ -265,10 +286,12 @@ void MainWindow::setupRanet()
                 return;
             using Result = ReadRanet::WriteResult;
             if (result == Result::Written) {
-                m_feedback->setText(tr("Записано   ·   %1  ←  %2").arg(name, value.toString()));
+                m_feedback->setText(m_settings->isChecked() ? tr("Записано   ·   %1  ←  %2").arg(name, value.toString())
+                                                          : tr("Последняя команда записана в память"));
             } else if (result == Result::Rejected || result == Result::Timeout || result == Result::TargetChanged) {
                 requestMode(Mode::Read);
-                m_feedback->setText(tr("Запись отклонена   ·   %1").arg(name));
+                m_feedback->setText(m_settings->isChecked() ? tr("Запись отклонена   ·   %1").arg(name)
+                                                          : tr("Команда отклонена. Включено наблюдение."));
             }
         });
     connect(m_readRanet, &ReadRanet::catalogResult, this,
@@ -290,12 +313,14 @@ void MainWindow::setupRanet()
     m_ranetThread->start();
 }
 
-void MainWindow::loadMaps(const QStringList& paths)
+void MainWindow::loadMaps(const QStringList& paths, bool newProject)
 {
+    if (newProject)
+        m_loadedRmpPaths.clear();
     m_loading = true;
     updateStatus();
     QMetaObject::invokeMethod(
-        m_readRanet, [reader = m_readRanet, paths] { reader->loadSourcesFromRmpFiles(paths); });
+        m_readRanet, [reader = m_readRanet, paths, newProject] { reader->loadSourcesFromRmpFiles(paths, newProject); });
 }
 
 void MainWindow::requestMode(Mode mode)
@@ -391,7 +416,9 @@ void MainWindow::showPage(Page page)
     if (page != Panel && m_bridge->operatingMode() == Mode::Write) {
         requestMode(Mode::Read);
     }
-    if (page != Panel && (page != Network || !m_isolated->isChecked() || !m_connectionError.isEmpty()))
+    if (page == Home) {
+        m_settings->setChecked(false);
+    } else if (page != Panel && (page != Network || !m_isolated->isChecked() || !m_connectionError.isEmpty()))
         m_settings->setChecked(true);
     if (page == Files)
         updatePreview();
@@ -597,8 +624,15 @@ void MainWindow::updateStatus()
     m_views->setEnabled(!scenario);
     m_panelButton->setEnabled(!scenario && !m_cabView->scenePath().isEmpty());
     m_bind->setEnabled(!scenario && !m_id.isEmpty());
-    m_settings->setVisible(loaded);
+    const bool home = m_pages->currentIndex() == Home;
+    m_settings->setVisible(loaded || home || expanded);
     m_settings->setEnabled(canNavigate);
+    m_cabins->setVisible(!expanded && panel && !m_isolatedLaunch && available);
+    m_cabins->setEnabled(!m_loading && !m_external);
+    m_cabins->setToolTip(m_external ? tr("Сначала верните панель из отдельного окна")
+                                   : tr("Открыть другую кабину или недавний проект"));
+    if (home)
+        updateHome();
     m_disconnect->setVisible(!expanded && m_connected);
     m_disconnect->setEnabled(!m_connecting);
     m_panelButton->setVisible(expanded);
@@ -607,7 +641,7 @@ void MainWindow::updateStatus()
     m_bind->setVisible(expanded);
     m_source->setVisible(expanded);
     for (int page = 0; page < m_nav.size(); ++page) {
-        m_nav[page]->setVisible(expanded || (!panel && page == Panel));
+        m_nav[page]->setVisible(expanded || (loaded && !panel && page == Panel));
         m_nav[page]->setEnabled(canNavigate && (loaded || page == Files || page == Network));
     }
     m_nav[Network]->setText(m_connecting ? tr("Подключение…") : tr("РАНЕТ"));
@@ -620,7 +654,7 @@ void MainWindow::updateStatus()
     updateProject();
     const bool choosing = !m_connected && m_pages->currentIndex() == Network && m_target != Mode::Simulation;
     m_modeLabel->setText(choosing ? tr("Выберите режим") : tr("Режим"));
-    m_modeLabel->setVisible(expanded);
+    m_modeLabel->setVisible(choosing && expanded);
     const auto selectedMode = choosing ? m_target : mode;
     for (int i = 0; i < m_modes.size(); ++i) {
         m_modes[i]->setChecked(i == int(selectedMode) && (choosing || sim || m_connected));
@@ -638,6 +672,7 @@ void MainWindow::updateStatus()
     m_stepScenario->setVisible(paused);
     m_stopScenario->setVisible(scenario);
     m_stopScenario->setText(finished ? tr("К сценарию") : tr("■  Стоп"));
+    m_feedback->setVisible(expanded || (!sim && m_connected));
     if (!sim && !m_connected)
         m_feedback->clear();
     m_pause->setText(m_bridge->simulationPaused() ? tr("▷  Продолжить") : tr("Ⅱ  Пауза"));
@@ -647,28 +682,29 @@ void MainWindow::updateStatus()
             : blocked ? reason
             : choosing && writeTarget ? tr("Запись в тестовую память включится после подтверждения.")
             : choosing && m_target == Mode::Write ? tr("Сначала подключитесь для чтения. Запись включается отдельно на панели.")
-            : choosing ? tr("Чтение начнётся после подтверждения подключения.")
+            : choosing ? tr("Наблюдение начнётся после подтверждения подключения.")
             : sim && m_bridge->simulationPaused() ? tr("Пауза. Нажмите «Шаг», чтобы сменить положение приборов.")
-            : sim ? tr("Приборы меняются сами. Нажмите на прибор, чтобы узнать его состояние.")
-            : !m_connected ? tr("Начните с имитации или выберите «Чтение» для подключения.")
-            : mode == Mode::Read && !expanded ? tr("Приборы следуют за сигналами. Нажмите на прибор, чтобы увидеть его состояние.")
-            : mode == Mode::Read ? tr("Приборы следуют за сигналами. Щёлкните по прибору, чтобы увидеть его ячейку.")
-                                 : tr("Оранжевый контур — управление. Остальные приборы можно осмотреть. Команд — %1.").arg(m_writable));
+            : sim ? tr("Приборы переключаются автоматически. Нажмите на прибор, чтобы узнать его состояние.")
+            : !m_connected ? tr("Выберите «Демонстрация» для запуска без подключения.")
+            : mode == Mode::Read ? tr("Панель показывает поступающие сигналы. Нажатия только выбирают прибор.")
+                                 : tr("Управляйте приборами в оранжевой рамке. Доступно команд — %1.").arg(m_writable));
     const auto role = recording ? "error" : blocked ? (snap.hasData() ? "warning" : "error")
         : sim ? "simulation" : mode == Mode::Write ? "write" : m_connected ? "read" : "muted";
     const auto statusStyle = QString("color:%1; font-weight:600;").arg(m_colors.value(role).toString());
     if (m_status->styleSheet() != statusStyle)
         m_status->setStyleSheet(statusStyle);
-    m_status->setText(recording ? tr("●  Запись действий · без стенда")
+    const auto source = snap.modelPid() ? tr("CabinaModel · тест")
+        : isolated ? tr("Тестовая память") : tr("Стенд РАНЕТ");
+    m_status->setText(home && !loaded ? QString()
+            : recording ? tr("●  Запись действий · без стенда")
             : scenario ? (finished ? tr("Сценарий остановлен") : paused ? tr("Сценарий · пауза") : tr("▶  Повтор без стенда"))
-            : m_connecting ? tr("Переключение…")
-            : blocked && snap.link() == ReadRanet::Link::Waiting ? tr("◌  Ожидание кадра")
-            : blocked && !snap.hasData() ? (interrupted ? tr("●  Обрыв · тест") : tr("●  Нет свежих данных"))
-            : blocked ? tr("●  Запись заблокирована")
-            : sim ? (m_bridge->simulationPaused() ? tr("Ⅱ  Имитация на паузе") : tr("●  Имитация без стенда"))
+            : m_connecting ? source + tr(" · подключение…")
+            : blocked && snap.link() == ReadRanet::Link::Waiting ? source + tr(" · ожидание")
+            : blocked && !snap.hasData() ? source + (interrupted ? tr(" · обрыв") : tr(" · нет данных"))
+            : blocked ? source + tr(" · запись отключена")
+            : sim ? (m_bridge->simulationPaused() ? tr("Ⅱ  Демонстрация · пауза") : tr("●  Демонстрация · без стенда"))
             : !m_connected ? tr("○  Нет подключения")
-                           : (mode == Mode::Write ? tr("●  Управление") : tr("●  Чтение"))
-                + (snap.modelPid() ? tr("  ·  SIM") : isolated ? tr("  ·  тест") : tr("  ·  РАНЕТ")));
+                           : source + (mode == Mode::Write ? tr(" · управление") : tr(" · наблюдение")));
     m_status->setToolTip(reason);
     const auto bindingPath = activeBindings()->currentFilePath();
     const auto file = QFileInfo(bindingPath).fileName();
@@ -681,7 +717,9 @@ void MainWindow::updateStatus()
             .arg(activeBindings()->hasUnsavedChanges() ? "  *" : ""));
     const bool preview = !m_previewScene.isEmpty() && activeView()->scenePath() == m_previewScene;
     const auto context = preview ? tr(" · КОПИЯ ИЗ CONSTRUCTOR") : QString();
-    setWindowTitle("Cabina Viewer — " + m_title->text() + context + " · " + m_status->text().toUpper());
+    setWindowTitle(home ? tr("Cabina Viewer — Выберите кабину")
+        : (loaded ? "Cabina Viewer — " + m_title->text() : QStringLiteral("Cabina Viewer"))
+          + context + " · " + m_status->text().toUpper());
     for (auto* window : findChildren<SceneWindow*>(QString(), Qt::FindDirectChildrenOnly))
         window->setWindowTitle(QFileInfo(window->scenePath()).fileName() + " · " + m_status->text());
 }
@@ -741,7 +779,7 @@ void MainWindow::rebuildComponents()
         QStringList terms { name->text(), id, view->componentCaption(id) };
         terms.removeAll(QString());
         terms.append(signalsById.value(id));
-        name->setToolTip(terms.join(" · "));
+        name->setData(Qt::UserRole + 1, terms.join(" · "));
         m_components->setItem(row, 0, name);
         auto* value = new QTableWidgetItem;
         value->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
@@ -763,9 +801,11 @@ void MainWindow::filterComponents()
         auto* item = m_components->item(i, 0);
         const auto id = item->data(Qt::UserRole).toString();
         const bool write = view->writable(id);
+        const auto terms = item->data(Qt::UserRole + 1).toString();
         const bool match = (!m_commandsOnly->isChecked() || write)
-            && item->toolTip().contains(query, Qt::CaseInsensitive);
+            && terms.contains(query, Qt::CaseInsensitive);
         const auto title = view->componentTitle(id);
+        item->setToolTip(m_settings->isChecked() ? terms : title);
         item->setText(write ? "●  " + title : title);
         item->setForeground(write ? QBrush(QColor(m_colors["write"].toString())) : QBrush());
         m_components->setRowHidden(i, !match);
@@ -797,7 +837,6 @@ void MainWindow::selectComponent(const QString& id, const QString& property)
     m_property->setCurrentIndex(qMax(0, m_property->findData(property)));
     m_key = m_property->currentData().toString();
     m_selection->setText(id.isEmpty() ? tr("Выберите прибор") : view->componentTitle(id));
-    m_selection->setToolTip(id);
     m_property->setVisible(m_property->count() > 1);
     m_bind->setEnabled(!m_scenario->active() && !id.isEmpty());
     m_focus->setEnabled(!id.isEmpty());
@@ -808,6 +847,31 @@ void MainWindow::selectComponent(const QString& id, const QString& property)
             break;
         }
     refreshValues();
+}
+
+void MainWindow::refreshInstrumentList(SimplifiedCabView* view)
+{
+    QHash<QString, QString> values;
+    values.reserve(m_components->rowCount());
+    for (const auto& ch : view->channels().dynamic()) {
+        if (ch.id == m_id && ch.key != m_key)
+            continue;
+        if (values.contains(ch.id))
+            continue;
+        auto* obj = view->objectById(ch.id);
+        if (!obj)
+            continue;
+        const auto value = ch.label(obj->property(ch.key.toUtf8()));
+        values.insert(ch.id, value);
+    }
+    for (int i = 0; i < m_components->rowCount(); ++i) {
+        const auto value = values.value(m_components->item(i, 0)->data(Qt::UserRole).toString());
+        auto* cell = m_components->item(i, 1);
+        if (cell->text() != value) {
+            cell->setText(value);
+            cell->setToolTip(value);
+        }
+    }
 }
 
 void MainWindow::refreshValues()
@@ -840,80 +904,70 @@ void MainWindow::refreshValues()
     const auto& snapshot = m_bridge->latestSnapshot();
     const bool stale = m_connected && !snapshot.hasData() && m_bridge->operatingMode() != Mode::Simulation;
     const auto* channel = view->channels().find(m_id, m_key);
-    m_readout->setVisible(m_side->isHidden());
-    if (m_side->isHidden()) {
-        QStringList parts { m_selection->text() };
-        if (auto* object = view->objectById(m_id); object && !m_key.isEmpty()) {
-            const auto value = object->property(m_key.toUtf8());
-            if (channel)
-                parts << channel->title;
-            if (stale)
-                parts << tr("Последнее значение");
-            parts << (channel ? channel->label(value) : value.toString());
-        }
-        parts.removeAll({});
-        const auto text = parts.join("   ·   ");
-        m_readout->setToolTip(text);
-        m_readout->setText(m_readout->fontMetrics().elidedText(text, Qt::ElideRight, m_readout->width()));
-        return;
-    }
-    QHash<QString, QString> values;
-    values.reserve(m_components->rowCount());
-    for (const auto& ch : view->channels().dynamic()) {
-        if (ch.id == m_id && ch.key != m_key)
-            continue;
-        if (values.contains(ch.id))
-            continue;
-        auto* obj = view->objectById(ch.id);
-        if (!obj)
-            continue;
-        const auto value = ch.label(obj->property(ch.key.toUtf8()));
-        values.insert(ch.id, value);
-    }
-    for (int i = 0; i < m_components->rowCount(); ++i) {
-        const auto value = values.value(m_components->item(i, 0)->data(Qt::UserRole).toString());
-        auto* cell = m_components->item(i, 1);
-        if (cell->text() != value) {
-            cell->setText(value);
-            cell->setToolTip(value);
-        }
-    }
-    auto current = values.value(m_id);
-    if (current.isEmpty() && !m_key.isEmpty()) {
-        if (auto* object = view->objectById(m_id))
-            current = object->property(m_key.toUtf8()).toString();
-    }
-    m_value->setText((stale ? tr("Последнее значение  ·  %1") : tr("На панели  ·  %1"))
-        .arg(current.isEmpty() ? "—" : current));
+    const bool expanded = m_settings->isChecked();
+    m_selection->setToolTip(expanded ? m_id : m_selection->text());
+    m_property->setToolTip(expanded ? m_key : m_property->currentText());
+    if (!m_side->isHidden())
+        refreshInstrumentList(view);
+    const auto* object = view->objectById(m_id);
+    const auto value = object && !m_key.isEmpty() ? object->property(m_key.toUtf8()) : QVariant();
+    const auto current = channel ? channel->label(value) : value.toString();
+    const auto caption = stale ? tr("Последнее значение")
+        : m_property->count() > 1 ? tr("На панели") : tr("Состояние");
+    m_value->setText(caption + "  ·  " + (current.isEmpty() ? tr("—") : current));
+    m_value->setToolTip(m_value->text());
     const auto b = activeBindings()->frameBinding(*view, snapshot, m_id, m_key);
     const auto meta = snapshot.sourceInfo(b.sourceName);
-    const auto caption = view->componentCaption(m_id);
-    const auto purpose = caption.isEmpty() ? meta["description"].toString().simplified() : caption;
+    auto purpose = view->componentCaption(m_id);
+    if (purpose.isEmpty()) {
+        // ModelKab descriptions append code tables after ':' and numeric ranges in brackets.
+        // Keep the full signal description in the engineering tooltip.
+        purpose = meta["description"].toString().section(':', 0, 0).section('[', 0, 0).simplified();
+    }
+    if (purpose.isEmpty() && channel)
+        purpose = channel->title;
     m_purpose->setText(purpose);
     m_purpose->setToolTip(purpose);
     m_purpose->setVisible(!purpose.isEmpty());
     const auto mode = m_bridge->operatingMode();
     const bool test = snapshot.modelPid() && b.sourceName.startsWith("SIM/");
+    const auto raw = meta.isEmpty() ? QVariant() : snapshot.readValue(b.sourceName);
     const auto command = test && mode == Mode::Write
         ? (!b.testWrite ? QString() : channel && channel->positions.isEmpty()
             ? tr("Вращайте колесо или потяните ручку") : tr("Нажмите и отпустите кнопку"))
-        : view->commandHint(m_id);
+        : view->commandHint(m_id, m_key);
+    const bool demo = mode == Mode::Simulation;
+    const bool validSignal = !demo && m_connected && !stale && raw.isValid()
+        && activeBindings()->issue(b, view, snapshot).isEmpty();
+    // A read-only dial can share an instrument with writable buttons.
+    const bool otherControls = mode == Mode::Write && command.isEmpty() && view->writable(m_id);
+    m_signal->setText(demo ? tr("Без стенда · локально")
+        : m_connecting ? tr("Переключение…")
+        : !m_connected ? tr("Нет подключения")
+        : stale ? tr("Нет свежих данных")
+        : b.sourceName.isEmpty() ? tr("Сигнал не назначен")
+        : !validSignal ? tr("Проверьте привязку")
+        : otherControls ? tr("Сигнал получен · только чтение")
+        : tr("Сигнал получен"));
+    m_signal->setVisible(!m_id.isEmpty());
     m_action->setText(m_scenario->active() ? (!command.isEmpty() ? command : tr("Сценарий · только просмотр"))
             : mode == Mode::Simulation
             ? (m_bridge->simulationPaused() ? tr("Пауза  ·  «Шаг» меняет показания")
-                                             : tr("Автоперебор  ·  клик выбирает прибор"))
-            : stale ? tr("Нет свежих данных")
+                                             : tr("Показания меняются автоматически"))
+            : stale ? tr("Дождитесь восстановления связи")
+            : !m_connected ? tr("Выберите режим работы")
+            : otherControls ? view->commandHint(m_id)
+            : !validSignal ? tr("Нет данных для этого свойства")
             : !command.isEmpty() ? command
-            : b.sourceName.isEmpty() ? tr("Нет сигнала  ·  настройте привязку")
-            : !m_connected ? tr("Нет обмена  ·  выберите режим")
             : mode == Mode::Write ? tr("Только наблюдение  ·  запись недоступна")
-                                  : tr("Чтение  ·  клик не меняет ячейку"));
+                                  : tr("Только наблюдение · без команд"));
     m_action->setVisible(!m_id.isEmpty());
-    const auto tone = stale ? "error" : !command.isEmpty() ? "write" : mode == Mode::Simulation ? "simulation" : "read";
+    const auto tone = stale ? "error" : otherControls || !command.isEmpty() ? "write"
+        : mode == Mode::Simulation ? "simulation" : "read";
     const auto style = QString("color: %1; font-weight:600;").arg(m_colors.value(tone).toString());
     if (m_action->styleSheet() != style)
         m_action->setStyleSheet(style);
-    if (!m_settings->isChecked()) {
+    if (!expanded) {
         m_details->hide();
         return;
     }
@@ -935,8 +989,6 @@ void MainWindow::refreshValues()
     }
     m_source->setText(b.sourceName.isEmpty() ? (m_scenario->active() ? tr("Без обмена с РАНЕТ") : tr("Нет привязки")) : access + "\n" + b.sourceName + address);
     m_source->setToolTip(meta["description"].toString());
-    m_property->setToolTip(m_key);
-    const auto raw = meta.isEmpty() ? QVariant() : snapshot.readValue(b.sourceName);
     QString detail = raw.isValid()
         ? tr("Ячейка   %1")
               .arg(raw.metaType().id() == QMetaType::Bool ? QString::number(raw.toInt()) : raw.toString())
@@ -1041,6 +1093,8 @@ SceneWindow* MainWindow::createPanelWindow(const QString& scenePath, bool transf
     window->setAttribute(Qt::WA_DeleteOnClose);
     window->setBridge(m_bridge);
     bindViewSettings(window->cabView());
+    window->cabView()->setComponentLibraryPath(transfer ? m_cabView->componentLibraryPath()
+        : libraryForScene(QFileInfo(scenePath), m_library.libraryPath()));
 
     QString safeKey = QString::fromUtf8(scenePath.toUtf8().toBase64());
 
@@ -1100,6 +1154,83 @@ void MainWindow::openCurrentSceneAsPanelWindow()
     showPage(Panel);
 }
 
+QString MainWindow::demoScene() const
+{
+    if (m_library.libraryPath().isEmpty())
+        return {};
+    return QFileInfo(QDir(m_library.libraryPath()), "../confJson/Su27.json").canonicalFilePath();
+}
+
+void MainWindow::updateHome()
+{
+    const bool ready = !m_loading && !m_connecting && !m_connected;
+    const QFileInfo demoFile(demoScene());
+    const bool demo = demoFile.isFile();
+    m_homeHint->setText(!ready ? tr("Подождите, пока Viewer подготовит файлы.")
+        : !demo ? tr("Для демонстрации выберите библиотеку с комплектной сценой Су-27УБ в настройках.")
+                : tr("Для первого знакомства подключение к стенду не требуется."));
+    m_demo->setEnabled(ready && demo);
+    m_openCabin->setEnabled(ready);
+    const auto paths = recentScenes();
+    m_recentEmpty->setVisible(paths.isEmpty());
+    for (int i = 0; i < m_recent.size(); ++i) {
+        auto* entry = m_recent[i];
+        const auto path = paths.value(i);
+        entry->setVisible(!path.isEmpty());
+        if (path.isEmpty())
+            continue;
+        const QFileInfo file(path);
+        const auto folder = file.absoluteDir().dirName();
+        const auto title = file == demoFile ? tr("Су-27УБ") : file.completeBaseName();
+        const auto caption = folder.isEmpty() ? title : title + "     ·     " + folder;
+        entry->setText(entry->fontMetrics().elidedText(caption, Qt::ElideMiddle, 670)
+                           .replace('&', "&&"));
+        entry->setToolTip(QDir::toNativeSeparators(path));
+        entry->setProperty("scenePath", path);
+        entry->setEnabled(ready);
+    }
+}
+
+void MainWindow::openCabin(const QString& path)
+{
+    if (m_isolatedLaunch || m_connected || m_connecting || m_loading || m_external)
+        return;
+    const QFileInfo scene(path);
+    if (!scene.isFile()) {
+        updateHome();
+        m_homeHint->setText(tr("Файл кабины не найден. Выберите его заново."));
+        return;
+    }
+    if (m_bridge->bindingsForView(m_cabView)->hasUnsavedChanges()) {
+        showPage(Files);
+        QMessageBox::information(this, tr("Правки привязок"),
+            tr("Сохраните изменения привязок перед открытием другой кабины."));
+        return;
+    }
+    const auto library = libraryForScene(scene, m_library.libraryPath());
+    if (!ComponentLibrarySettings::isLibrary(library)) {
+        showPage(Files);
+        return;
+    }
+    const auto previous = m_cabView->componentLibraryPath();
+    m_cabView->setComponentLibraryPath(library);
+    if (!loadScene(scene.absoluteFilePath())) {
+        m_cabView->setComponentLibraryPath(previous);
+        return;
+    }
+    const QFileInfo map(scene.absoluteDir(), scene.completeBaseName() + ".rmp");
+    QStringList maps;
+    if (map.isFile())
+        maps << map.absoluteFilePath();
+    else if (scene == QFileInfo(demoScene()))
+        maps << ":/debug/import/ModelKab.rmp";
+    m_isolated->setChecked(true);
+    m_separateModel->setChecked(false);
+    loadMaps(maps, true);
+    m_bridge->setSimulationPaused(false);
+    requestMode(Mode::Simulation);
+}
+
 void MainWindow::onLoadJson()
 {
     auto settings = viewerSettings();
@@ -1112,8 +1243,9 @@ void MainWindow::onLoadJson()
     if (fileName.isEmpty())
         return;
 
-    if (mayLeavePreview() && loadScene(fileName)) {
-        settings.setValue("lastSceneDir", QFileInfo(fileName).absolutePath());
+    if (m_pages->currentIndex() == Home) {
+        openCabin(fileName);
+    } else if (mayLeavePreview() && loadScene(fileName)) {
         showPage(Files);
     }
 }
@@ -1126,6 +1258,15 @@ bool MainWindow::loadScene(const QString& filePath)
         return false;
 
     m_scenario->reset();
+    if (!m_isolatedLaunch) {
+        const QFileInfo scene(filePath);
+        auto recent = recentScenes();
+        recent.removeAll(scene.absoluteFilePath());
+        recent.prepend(scene.absoluteFilePath());
+        auto settings = viewerSettings();
+        settings.setValue(kRecentScenes, recent.mid(0, m_recent.size()));
+        settings.setValue("lastSceneDir", scene.absolutePath());
+    }
     m_viewName = "Main View";
     m_search->clear();
     rebuildComponents();
@@ -1140,6 +1281,7 @@ void MainWindow::returnPanel(SceneWindow* window)
         QMessageBox::information(this, tr("Возврат панели"), tr("Основное окно уже занято другой сценой."));
         return;
     }
+    m_cabView->setComponentLibraryPath(window->cabView()->componentLibraryPath());
     if (!m_cabView->loadJsonScene(window->scenePath()))
         return;
     m_bridge->removeCabView(window->cabView());
@@ -1212,8 +1354,10 @@ void MainWindow::restoreSession()
     if (!paths.isEmpty())
         loadMaps(paths);
     // 2. Restore Main Scene
-    if (!mainScenePath.isEmpty())
+    if (QFileInfo(mainScenePath).isFile()) {
+        m_cabView->setComponentLibraryPath(libraryForScene(QFileInfo(mainScenePath), m_library.libraryPath()));
         loadScene(mainScenePath);
+    }
 
     // 3. Restore Panel Windows
     for (const QString& scenePath : panelScenePaths) {
@@ -1249,7 +1393,14 @@ void MainWindow::selectComponentLibrary()
                                                                 : m_library.libraryPath();
     const QString path = QFileDialog::getExistingDirectory(
         this, "Библиотека компонентов", startPath, QFileDialog::ShowDirsOnly);
-    if (!path.isEmpty() && !m_library.setLibraryPath(path))
+    if (path.isEmpty())
+        return;
+    if (!m_library.setLibraryPath(path)) {
         QMessageBox::warning(this, tr("Не удалось выбрать библиотеку"),
             tr("Выберите папку ComponentLibrary с каталогами common_qml и elements. Проверьте доступ к настройкам."));
+        return;
+    }
+    // Re-selecting the shared library after a local override emits no libraryPathChanged.
+    m_cabView->setComponentLibraryPath(m_library.libraryPath());
+    updateProject();
 }

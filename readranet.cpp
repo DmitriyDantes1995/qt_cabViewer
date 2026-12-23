@@ -791,13 +791,24 @@ bool ReadRanet::loadSourcesFromRmp(const QString& filePath, bool append)
     return loaded;
 }
 
-void ReadRanet::loadSourcesFromRmpFiles(const QStringList& filePaths)
+void ReadRanet::loadSourcesFromRmpFiles(const QStringList& filePaths, bool newProject)
 {
     if (!inWorkerThread())
         return;
-    if (m_partner) {
+    if (m_partner || (newProject && m_connected)) {
         emit catalogResult(filePaths, tr("Отключите тестовую модель перед сменой карт."), 0);
         return;
+    }
+    // A replacement in the same project is transactional. A different cabin
+    // must never inherit the previous project's catalog, even on a parse error.
+    if (newProject) {
+        clearSources();
+        publishSnapshot();
+        emit sourcesChanged();
+        if (filePaths.isEmpty()) {
+            emit catalogResult({}, {}, 0);
+            return;
+        }
     }
     // Stage a batch on this thread. A broken second file must not replace the first catalog.
     ReadRanet candidate;
@@ -806,7 +817,8 @@ void ReadRanet::loadSourcesFromRmpFiles(const QStringList& filePaths)
         if (!candidate.loadRmpFile(path, true) || !candidate.m_rmpLayoutsComplete.value(fullPath)
             || candidate.m_rmpIndices.value(fullPath, 0) < 0) {
             emit catalogResult(
-                filePaths, tr("Не удалось прочитать карту %1. Предыдущий набор сохранён.").arg(path), 0);
+                filePaths, (newProject ? tr("Не удалось открыть карту %1. Выберите карту вручную.")
+                                      : tr("Не удалось прочитать карту %1. Предыдущий набор сохранён.")).arg(path), 0);
             return;
         }
     }
@@ -835,6 +847,15 @@ QString ReadRanet::SourceInfo::qualifiedName(const QString& name) const
     return key;
 }
 
+void ReadRanet::clearSources()
+{
+    m_ambiguous.clear();
+    m_rmpIndices.clear();
+    m_sources.clear();
+    m_rmpModelSizes.clear();
+    m_rmpLayoutsComplete.clear();
+}
+
 bool ReadRanet::loadRmpFile(const QString& filePath, bool append)
 {
     QFile file(filePath);
@@ -845,13 +866,8 @@ bool ReadRanet::loadRmpFile(const QString& filePath, bool append)
     }
 
     cancelPending();
-    if (!append) {
-        m_ambiguous.clear();
-        m_rmpIndices.clear();
-        m_sources.clear();
-        m_rmpModelSizes.clear();
-        m_rmpLayoutsComplete.clear();
-    }
+    if (!append)
+        clearSources();
 
     QFileInfo fileInfo(filePath);
     QString rmpFileName = fileInfo.fileName();

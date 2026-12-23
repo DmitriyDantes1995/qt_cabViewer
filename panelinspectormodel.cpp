@@ -196,7 +196,7 @@ void PanelInspectorModel::rebuild()
                                 : tr("Чтение / запись");
         row.tone = error ? "error" : !linked || needsMap ? "muted" : writable ? "warning" : "success";
         if (!linked)
-            row.advice = tr("Работает в имитации. Для обмена выберите сигнал в привязках.");
+            row.advice = tr("Работает в демонстрации. Для обмена выберите сигнал в привязках.");
         else if (needsMap)
             row.advice = tr("Откройте «Проект» и выберите карту RMP для проверки адреса.");
         else if (error)

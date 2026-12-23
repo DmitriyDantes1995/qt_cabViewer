@@ -52,7 +52,7 @@ public:
     void setOperatorView(bool enabled);
     void setWritableProperties(const QHash<QString, QStringList>& properties);
     bool writable(const QString& id) const { return m_writable.contains(id); }
-    QString commandHint(const QString& id) const;
+    QString commandHint(const QString& id, const QString& key = {}) const;
     QString componentCaption(const QString& id) const;
     QPixmap componentPreview(const QString& id, const QSize& size) const;
     void setMarkers(bool showAll);

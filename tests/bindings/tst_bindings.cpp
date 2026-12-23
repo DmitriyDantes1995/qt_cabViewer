@@ -109,6 +109,24 @@ private:
     QTimer timer;
 };
 
+void copySceneDrawing(const QTemporaryDir& dir, const QString& source, const QString& copy)
+{
+    // Preserve the drawing's relative location in the temporary copy too.
+    const auto groups = QJsonDocument::fromJson(readFile(source)).object();
+    for (const auto& group : groups) {
+        for (const auto& value : group.toArray()) {
+            const auto record = value.toObject();
+            if (record["type"].toString() != "__sceneSettings") continue;
+            const QString drawing = record["customProperties"].toObject()["backgroundPath"].toString();
+            if (drawing.isEmpty() || QDir::isAbsolutePath(drawing) || drawing.startsWith("file:")) continue;
+            const QString target = QDir::cleanPath(QFileInfo(copy).absoluteDir().absoluteFilePath(drawing));
+            QVERIFY(target.startsWith(dir.path() + "/"));
+            QVERIFY(QDir().mkpath(QFileInfo(target).absolutePath()));
+            QVERIFY(QFile::copy(QFileInfo(source).absoluteDir().absoluteFilePath(drawing), target));
+        }
+    }
+}
+
 bool writeSceneFixture(const QTemporaryDir& dir, const QString& name, int value,
                        const QString& component = "Fixture.qml")
 {
@@ -235,6 +253,7 @@ private slots:
     void projectGuidesFirstRun();
     void operatorModes();
     void simpleInterface();
+    void startScreenAndRecentCabins();
     void regressionReplaysFilesAndComparesReports();
     void regressionCombinesModelAndEditor();
     void regressionKeepsLastCompleteRun();
@@ -524,6 +543,8 @@ void BindingsTest::projectGuidesFirstRun()
     auto* paths = window.findChild<QCheckBox*>("showPaths");
     auto* hint = window.findChild<QLabel*>("projectHint");
     QVERIFY(bridge && title && hint && paths && action("startSimulation") && action("startRead"));
+    QVERIFY(action("engineeringMode") && action("engineeringMode")->isVisible());
+    action("engineeringMode")->click();
     QVERIFY(title->mapTo(&window, QPoint()).x() < action("navFiles")->mapTo(&window, QPoint()).x());
     QVERIFY(action("navFiles")->isChecked());
     QVERIFY(!action("modeRead")->isVisible());
@@ -1426,6 +1447,107 @@ void BindingsTest::operatorMustRearmAfterLostHeartbeat()
     QCOMPARE(bridge->operatingMode(), Mode::Read);
 }
 
+void BindingsTest::startScreenAndRecentCabins()
+{
+    IsolatedSettings isolated;
+    DismissSceneErrors errors;
+    QTemporaryDir dir;
+    QVERIFY(isolated.valid() && dir.isValid());
+    const QString library = QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary");
+    const QString demo = QStringLiteral(TEST_WORKSPACE_ROOT "/confJson/Su27.json");
+    QSettings("CabinaTools","Shared").setValue("componentLibraryPath", library);
+    QVERIFY(QDir().mkdir(dir.filePath("scene")));
+    const auto scene = dir.filePath("scene/Кабина.1.json");
+    const auto localMap = dir.filePath("scene/Кабина.1.rmp");
+    QVERIFY(QFile::copy(demo, scene));
+    copySceneDrawing(dir, demo, scene);
+    QVERIFY(QFile::copy(QStringLiteral(TEST_WORKSPACE_ROOT "/confJson/Su27.bindings.json"),
+                        dir.filePath("scene/Кабина.1.bindings.json")));
+    QVERIFY(QFile::copy(QStringLiteral(TEST_MODEL_KAB), localMap));
+    const auto plain = dir.filePath("local/Другая.json");
+    const auto nearby = dir.filePath("local/ComponentLibrary");
+    QVERIFY(QDir().mkpath(nearby + "/elements"));
+    QVERIFY(QDir().mkpath(nearby + "/common_qml"));
+    QVERIFY(writeFixtureComponent(dir));
+    QVERIFY(QFile::rename(dir.filePath("Fixture.qml"), nearby + "/Fixture.qml"));
+    QVERIFY(writeSceneFixture(dir, "local/Другая.json", 1));
+    QSettings prefs("qt_cab", "CabinaViewer");
+    prefs.setValue("session/recentScenes", QStringList{scene, plain, dir.filePath("gone.json")});
+    prefs.sync();
+    {
+        MainWindow window;
+        window.resize(1024, 710);
+        window.show();
+        const auto button = [&](const char* name) { return window.findChild<QPushButton*>(name); };
+        auto* bridge = window.findChild<ModelDataBridge*>();
+        auto* view = window.findChild<SimplifiedCabView*>();
+        QVERIFY(bridge && view && button("openCabin") && button("demoCabin") && button("recentCabin0"));
+        QVERIFY(button("openCabin")->isVisible() && button("demoCabin")->isEnabled());
+        QVERIFY(!button("navFiles")->isVisible() && !button("modeRead")->isVisible());
+        QVERIFY(button("recentCabin0")->text().contains("Кабина.1"));
+        QVERIFY(!button("recentCabin0")->text().contains(QDir::toNativeSeparators(dir.path()), Qt::CaseInsensitive));
+        QVERIFY(button("recentCabin1")->isVisible() && !button("recentCabin2")->isVisible());
+        const auto out = qEnvironmentVariable("PANEL_TEST_OUTPUT");
+        QTest::qWait(150);
+        if (!out.isEmpty()) QVERIFY(window.grab().save(out + "/welcome.png"));
+        QTest::mouseClick(button("demoCabin"), Qt::LeftButton);
+        const auto& frame = bridge->latestSnapshot();
+        QTRY_VERIFY(frame.hasSource("tbl_gears"));
+        QCOMPARE(QFileInfo(view->scenePath()), QFileInfo(demo));
+        QCOMPARE(bridge->operatingMode(), ModelDataBridge::OperatingMode::Simulation);
+        QVERIFY(!frame.hasData() && !button("engineeringMode")->isChecked());
+        QVERIFY(button("cabins")->isVisible());
+        button("cabins")->click();
+        QVERIFY(button("recentCabin1")->text().contains("Кабина.1"));
+        button("recentCabin1")->click();
+        QTRY_VERIFY(frame.loadedRmpFileNames().contains(QFileInfo(localMap).fileName()));
+        QCOMPARE(QFileInfo(view->scenePath()), QFileInfo(scene));
+        QCOMPARE(bridge->bindingsForView(view)->bindings().size(), 82);
+        button("cabins")->click();
+        button("recentCabin2")->click();
+        QCOMPARE(QFileInfo(view->scenePath()), QFileInfo(plain));
+        QCOMPARE(QFileInfo(view->componentLibraryPath()), QFileInfo(nearby));
+        QVERIFY(view->objectById("lamp"));
+        QTRY_COMPARE(frame.sourceCount(), 0);
+        QVERIFY(bridge->bindingsForView(view)->bindings().isEmpty());
+        QVERIFY(!frame.hasData());
+        QTRY_VERIFY(button("cabins")->isEnabled());
+        button("cabins")->click();
+        button("recentCabin1")->click();
+        QTRY_VERIFY(frame.hasSource("tbl_gears"));
+        QCOMPARE(QFileInfo(view->componentLibraryPath()), QFileInfo(library));
+        QCOMPARE(QFileInfo(view->scenePath()), QFileInfo(scene));
+        QCOMPARE(window.width(), 1024);
+        QVERIFY(window.close());
+    }
+    MainWindow restored;
+    restored.show();
+    auto* bridge = restored.findChild<ModelDataBridge*>();
+    QTRY_VERIFY(bridge->latestSnapshot().hasSource("tbl_gears"));
+    QVERIFY(!bridge->latestSnapshot().hasData());
+    auto* recent = restored.findChild<QPushButton*>("recentCabin0");
+    restored.findChild<QPushButton*>("cabins")->click();
+    QVERIFY(recent->isVisible() && recent->text().contains("Кабина.1"));
+    restored.findChild<QPushButton*>("recentCabin1")->click();
+    QTRY_COMPARE(bridge->latestSnapshot().sourceCount(), 0);
+    restored.findChild<QPushButton*>("engineeringMode")->click();
+    restored.findChild<QPushButton*>("openPanel")->click();
+    QVERIFY(restored.findChild<SceneWindow*>());
+    QVERIFY(restored.close());
+    // A detached cabin is still the restored project. Keep its own library on return.
+    MainWindow detached;
+    detached.show();
+    auto* back = detached.findChild<QPushButton*>("returnPanel");
+    QVERIFY2(errors.messages.isEmpty(), qPrintable(errors.messages.join('\n')));
+    QVERIFY(back && back->isVisible());
+    back->click();
+    auto* main = detached.findChild<ModelDataBridge*>()->cabViewByName("Main View");
+    QVERIFY(main && main->objectById("lamp"));
+    QCOMPARE(QFileInfo(main->componentLibraryPath()), QFileInfo(nearby));
+    QVERIFY2(errors.messages.isEmpty(), qPrintable(errors.messages.join('\n')));
+    QCOMPARE(QSettings("CabinaTools","Shared").value("componentLibraryPath").toString(), library);
+}
+
 void BindingsTest::simpleInterface()
 {
     IsolatedSettings isolated;
@@ -1456,6 +1578,14 @@ void BindingsTest::simpleInterface()
     for (auto name : {"modeSimulation", "modeRead", "modeWrite", "toggleSidebar", "fitPanel", "fullScreen"})
         QVERIFY2(button(name) && button(name)->isVisible(), name);
     QCOMPARE(button("modeWrite")->text(), QString("Управление"));
+    QCOMPARE(button("modeRead")->text(), QString("Наблюдение"));
+    QCOMPARE(button("modeSimulation")->text(), QString("Демонстрация"));
+    auto* signal = window.findChild<QLabel*>("instrumentSignal");
+    auto* status = window.findChild<QLabel*>("state");
+    auto* action = window.findChild<QLabel*>("componentAction");
+    auto* purpose = window.findChild<QLabel*>("instrumentPurpose");
+    QVERIFY(signal && status && action && purpose);
+    QVERIFY(status->text().contains("Демонстрация"));
     QVERIFY(!window.findChild<QLineEdit*>("componentSearch")->isVisible());
     QCOMPARE(window.width(), 1024);
     button("pauseSimulation")->click();
@@ -1472,6 +1602,9 @@ void BindingsTest::simpleInterface()
     QCOMPARE(writes.count(), 0);
     QTRY_COMPARE(view->highlightedObjectId(), QString("Su30LandingGear_1"));
     QVERIFY(readout->isVisible() && readout->text().contains(view->componentTitle("Su30LandingGear_1")));
+    QVERIFY(signal->isVisible() && signal->text().contains("стенда"));
+    QVERIFY(purpose->isVisible() && purpose->text().contains("шасси"));
+    QVERIFY(action->isVisible() && action->text().contains("Шаг"));
     capture("simple");
     button("stepSimulation")->click();
     capture("simple-step");
@@ -1479,6 +1612,8 @@ void BindingsTest::simpleInterface()
     QTest::keyClick(&window, Qt::Key_F, Qt::ControlModifier);
     QTRY_VERIFY(window.findChild<QLineEdit*>("componentSearch")->hasFocus());
     QVERIFY(!button("editComponent")->isVisible());
+    const auto* instruments = window.findChild<QTableWidget*>("components");
+    QVERIFY(instruments && !instruments->item(0, 0)->toolTip().contains("tbl_gears"));
     capture("simple-list");
     QTest::mouseClick(settings, Qt::LeftButton);
     for (auto name : {"navFiles", "navBindings", "navInspector", "navSelfCheck", "navNetwork",
@@ -1486,6 +1621,7 @@ void BindingsTest::simpleInterface()
         QVERIFY2(button(name)->isVisible(), name);
     QCOMPARE(window.width(), 1024);
     capture("engineer");
+    QVERIFY(instruments->item(0, 0)->toolTip().contains("tbl_gears"));
     button("navInspector")->click();
     QVERIFY(button("navInspector")->isChecked());
     settings->click();
@@ -1494,6 +1630,7 @@ void BindingsTest::simpleInterface()
     QCOMPARE(window.width(), 1024);
     QCOMPARE(bridge->simulationMs(), elapsed);
     QCOMPARE(view->highlightedObjectId(), QString("Su30LandingGear_1"));
+    QVERIFY(!readout->toolTip().contains("Su30LandingGear_1"));
     window.resize(1390, 880);
     button("modeRead")->click();
     QVERIFY(button("ranetConnection")->isVisible());
@@ -1509,6 +1646,9 @@ void BindingsTest::simpleInterface()
     QCOMPARE(bridge->operatingMode(), Mode::Read);
     QVERIFY(!settings->isChecked() && !button("interruptTestFrames")->isVisible());
     capture("simple-read");
+    QTRY_VERIFY(signal->text().contains("Сигнал получен"));
+    QVERIFY(status->text().contains("Тестовая память"));
+    QVERIFY(!button("cabins")->isVisible());
     clickGear();
     QCOMPARE(writes.count(), 0);
     QTRY_VERIFY(button("modeWrite")->isEnabled());
@@ -1521,9 +1661,40 @@ void BindingsTest::simpleInterface()
     QTRY_COMPARE(frame.readValue("tbl_gears").toBool(), !before);
     QTRY_COMPARE(view->objectById("WingConfigurationFace_2")->property("leftGearOn").toBool(), !before);
     capture("simple-write");
+    QVERIFY(action->isVisible() && !action->text().isEmpty());
+    QVERIFY(!action->text().contains("tbl_gears"));
+    QVERIFY(signal->text().contains("Сигнал получен"));
+    // The clock dial is read-only, but both pushbuttons on that instrument work.
+    auto* clock = qobject_cast<QQuickItem*>(view->objectById("Su30Clock_1"));
+    QVERIFY(clock);
+    QTest::mouseClick(quick, Qt::LeftButton, {}, clock->mapToScene(clock->boundingRect().center()).toPoint());
+    QTRY_COMPARE(view->highlightedObjectId(), QString("Su30Clock_1"));
+    QCOMPARE(writes.count(), 1);
+    auto* property = window.findChild<QComboBox*>("panelProperty");
+    QVERIFY(property && property->isVisible());
+    QCOMPARE(property->currentData().toString(), QString("timeSeconds"));
+    QVERIFY(action->text().contains("секундомер"));
+    QVERIFY(signal->text().contains("только чтение"));
+    QVERIFY(!purpose->text().contains("60*60"));
+    capture("simple-clock");
+    property->setCurrentIndex(property->findData("flightButton"));
+    property->activated(property->currentIndex());
+    QVERIFY(action->text().contains("полёт") && !action->text().contains("секундомер"));
+    QCOMPARE(writes.count(), 1);
+    property->setCurrentIndex(property->findData("timeSeconds"));
+    property->activated(property->currentIndex());
     settings->click();
     QTRY_COMPARE(bridge->operatingMode(), Mode::Read);
     QVERIFY(button("interruptTestFrames")->isVisible());
+    QTRY_VERIFY(button("interruptTestFrames")->isEnabled());
+    button("interruptTestFrames")->click();
+    QTRY_VERIFY(signal->text().contains("Нет свежих данных"));
+    QVERIFY(!button("modeWrite")->isEnabled());
+    QVERIFY(status->text().contains("обрыв"));
+    QTRY_VERIFY(button("interruptTestFrames")->isEnabled());
+    button("interruptTestFrames")->click();
+    QTRY_VERIFY(signal->text().contains("Сигнал получен"));
+    QCOMPARE(bridge->operatingMode(), Mode::Read);
     settings->click();
     auto* disconnect = button("disconnectPanel");
     QVERIFY(disconnect && disconnect->isVisible());
@@ -2836,20 +3007,7 @@ void BindingsTest::su27CopyReportsRestorationResult()
     QVERIFY(QDir().mkdir(dir.filePath("scene")));
     const auto copy = dir.filePath("scene/Su27.json");
     QVERIFY(QFile::copy(source, copy));
-    // Preserve the drawing's relative location in the temporary copy too.
-    const auto groups = QJsonDocument::fromJson(originalBytes).object();
-    for (const auto& group : groups) {
-        for (const auto& value : group.toArray()) {
-            const auto record = value.toObject();
-            if (record["type"].toString() != "__sceneSettings") continue;
-            const QString drawing = record["customProperties"].toObject()["backgroundPath"].toString();
-            if (drawing.isEmpty() || QDir::isAbsolutePath(drawing) || drawing.startsWith("file:")) continue;
-            const QString target = QDir::cleanPath(QFileInfo(copy).absoluteDir().absoluteFilePath(drawing));
-            QVERIFY(target.startsWith(dir.path() + "/"));
-            QVERIFY(QDir().mkpath(QFileInfo(target).absolutePath()));
-            QVERIFY(QFile::copy(QFileInfo(source).absoluteDir().absoluteFilePath(drawing), target));
-        }
-    }
+    copySceneDrawing(dir, source, copy);
     SimplifiedCabView view;
     BindingManager bindings;
     view.setComponentLibraryPath(dir.path());

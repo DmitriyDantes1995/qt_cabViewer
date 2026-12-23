@@ -42,7 +42,7 @@ private slots:
 
 private:
     using Mode = ModelDataBridge::OperatingMode;
-    enum Page { Files, Panel, Bindings, Inspector, SelfCheck, Network };
+    enum Page { Files, Panel, Bindings, Inspector, SelfCheck, Network, Home };
     const bool m_isolatedLaunch;
     const QString m_previewScene;
     const QString m_constructorSession;
@@ -73,9 +73,11 @@ private:
 
     QStackedWidget* m_pages;
     QList<QPushButton*> m_nav, m_modes;
-    QPushButton *m_settings, *m_disconnect;
+    QPushButton *m_settings, *m_disconnect, *m_cabins, *m_openCabin, *m_demo;
+    QList<QPushButton*> m_recent;
+    QLabel *m_recentEmpty, *m_homeHint;
     QWidget *m_panelTools, *m_connectionInputs;
-    QLabel *m_readout, *m_connectionTitle, *m_connectionNote;
+    QLabel *m_signal, *m_connectionTitle, *m_connectionNote;
     QLabel *m_title, *m_modeLabel, *m_help, *m_status, *m_count, *m_filename, *m_zoom, *m_total;
     struct ProjectFile {
         QLabel *state, *name, *path;
@@ -114,6 +116,10 @@ private:
     SelfCheckWidget* m_selfCheck;
 
     void setupUi();
+    QWidget* homePage();
+    void updateHome();
+    void openCabin(const QString& path);
+    QString demoScene() const;
     QWidget* panelPage(QHBoxLayout* header);
     QWidget* filesPage();
     QWidget* networkPage();
@@ -128,6 +134,7 @@ private:
     void selectComponent(const QString& id, const QString& property = {});
     SimplifiedCabView* activeView() const;
     void refreshValues();
+    void refreshInstrumentList(SimplifiedCabView* view);
     void bindViewSettings(SimplifiedCabView* view);
     SceneWindow* createPanelWindow(const QString& scenePath, bool transfer = false);
     void openCurrentSceneAsPanelWindow();
@@ -135,7 +142,7 @@ private:
     void saveSession();
     void restoreSession();
     void restoreRanetConnectionSettings();
-    void loadMaps(const QStringList& paths);
+    void loadMaps(const QStringList& paths, bool newProject = false);
     void onLoadJson();
     void loadBindingsManually();
     void exportBindingsAs();
