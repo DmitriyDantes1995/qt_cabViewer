@@ -2,6 +2,7 @@
 
 #include <QMainWindow>
 #include <QString>
+#include <functional>
 
 class SimplifiedCabView;
 class ModelDataBridge;
@@ -10,6 +11,7 @@ class BindingManager;
 class QLabel;
 class QPushButton;
 class QAction;
+class QMenu;
 
 class SceneWindow : public QMainWindow
 {
@@ -17,6 +19,7 @@ class SceneWindow : public QMainWindow
 
 public:
     explicit SceneWindow(const QString& title, QWidget* parent = nullptr);
+    static QMenu* createViewMenu(QWidget* scope, const std::function<SimplifiedCabView*()>& view);
 
     SimplifiedCabView* cabView() const;
     bool loadScene(const QString& filePath, BindingManager* transfer = nullptr);

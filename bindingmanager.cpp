@@ -9,6 +9,14 @@
 #include <QSet>
 #include <algorithm>
 
+namespace {
+bool acceptsCommands(const SimplifiedCabView& view, const QString& id, const QString& key)
+{
+    const auto* field = view.channels().field(id, key);
+    return field && (field->access == "readwrite" || field->access == "write");
+}
+}
+
 BindingManager::BindingManager(QObject* parent)
     : QObject(parent)
 {
@@ -43,8 +51,7 @@ QList<ReadRanet::TestChannel> BindingManager::testChannels(const SimplifiedCabVi
                 return !ok || !qIsFinite(value);
             }))
             continue;
-        const auto access = view.channels().field(ch.id, ch.key)->access;
-        result.append({ch, view.scenePath(), access == "readwrite" || access == "write", {}});
+        result.append({ch, view.scenePath(), acceptsCommands(view, ch.id, ch.key), {}});
     }
     return result;
 }
@@ -248,6 +255,27 @@ PropertyBinding BindingManager::lookup(const QString& id, const QString& prop) c
         if (b.objectId == id && b.propertyName == prop)
             return b;
     return {};
+}
+
+PropertyBinding BindingManager::bindingForSource(const SimplifiedCabView& view, const ReadRanet::Snapshot& snapshot,
+                                                const QString& id, const QString& property, const QString& source) const
+{
+    // The cabin mode never changes the permissions stored in a project.
+    const auto saved = lookup(id, property);
+    PropertyBinding b;
+    b.objectId = id;
+    b.propertyName = property;
+    b.sourceName = source;
+    if (!saved.sourceName.isEmpty()) {
+        b.readOnly = saved.readOnly;
+        b.testWrite = saved.testWrite;
+    } else {
+        const auto type = snapshot.sourceInfo(source).value("type").toString();
+        const bool command = acceptsCommands(view, id, property) && snapshot.addressIssue(source, true).isEmpty();
+        b.readOnly = !command || (type != "bit" && type != "float");
+        b.testWrite = command && type == "uint16";
+    }
+    return b;
 }
 
 QString BindingManager::issue(

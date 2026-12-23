@@ -4,6 +4,7 @@
 #include <algorithm>
 #include "scenefile.h"
 #include <QApplication>
+#include <QAction>
 #include "simplifielcabview.h"
 #include "bindingeditorwidget.h"
 #include <QFileDialog>
@@ -318,7 +319,7 @@ void MainWindow::setupRanet()
             } else if (result == Result::Rejected || result == Result::Timeout || result == Result::TargetChanged) {
                 requestMode(Mode::Read);
                 m_feedback->setText(m_settings->isChecked() ? tr("Запись отклонена   ·   %1").arg(name)
-                                                          : tr("Команда отклонена. Включено наблюдение."));
+                                                          : tr("Команда отклонена. Включено чтение."));
             }
         });
     connect(m_readRanet, &ReadRanet::catalogResult, this,
@@ -645,11 +646,11 @@ void MainWindow::updateStatus()
     m_windowBar->setVisible(m_views->count() > 1 && m_pages->currentIndex() != Home && m_pages->currentIndex() != Bindings);
     m_windowSummary->setText(tr("Панелей %1   ·   Всего привязок %2   ·   Общий режим")
         .arg(m_views->count()).arg(m_linked));
-    for (auto* add : {m_addPanel, m_addProjectPanel}) {
-        add->setEnabled(available && !scenario && loaded);
-        add->setToolTip(!available ? tr("Для добавления панели отключите обмен")
-            : tr("Откройте одну или несколько сцен Constructor в отдельных окнах. Режим общий для всех панелей."));
-    }
+    m_addPanel->setEnabled(available && !scenario && loaded);
+    m_addPanel->setToolTip(!available ? tr("Для добавления панели отключите обмен")
+        : tr("Открыть сцены Constructor в отдельных окнах с общим режимом кабины"));
+    m_addProjectPanel->setEnabled(m_addPanel->isEnabled());
+    m_addProjectPanel->setToolTip(m_addPanel->toolTip());
     m_panelButton->setEnabled(!scenario && activeView() == m_cabView && !m_cabView->scenePath().isEmpty());
     m_externalButton->setEnabled(m_panelButton->isEnabled());
     m_bind->setEnabled(!scenario && !m_id.isEmpty());
@@ -665,9 +666,6 @@ void MainWindow::updateStatus()
         updateHome();
     m_disconnect->setVisible(!expanded && m_connected);
     m_disconnect->setEnabled(!m_connecting);
-    m_panelButton->setVisible(expanded);
-    m_mark->setVisible(expanded || m_mark->isChecked());
-    m_focus->setVisible(expanded);
     m_bind->setVisible(expanded);
     m_source->setVisible(expanded);
     for (int page = 0; page < m_nav.size(); ++page) {
@@ -683,14 +681,16 @@ void MainWindow::updateStatus()
     m_footer->setVisible(expanded && !project && !(multiple && m_pages->currentIndex() == Diagnostics));
     updateProject();
     const bool choosing = !m_connected && m_pages->currentIndex() == Network && m_target != Mode::Simulation;
-    m_modes[int(Mode::Simulation)]->setVisible(panel);
-    m_modeLabel->setText(tr("После подключения"));
-    m_modeLabel->setVisible(choosing);
+    m_modeLabel->setText(choosing ? tr("После подключения") : tr("Режим кабины"));
     const auto selectedMode = choosing ? m_target : mode;
+    const bool selected = choosing || sim || m_connected;
+    m_modeButton->setEnabled(!scenario && !m_connecting);
+    m_modeButton->setText(selected ? m_modes[int(selectedMode)]->text() : tr("Выбрать режим"));
+    m_modeButton->setIcon(selected ? m_modes[int(selectedMode)]->icon() : QIcon());
     for (int i = 0; i < m_modes.size(); ++i) {
-        m_modes[i]->setChecked(i == int(selectedMode) && (choosing || sim || m_connected));
-        m_modes[i]->setEnabled(
-            !scenario && !m_connecting && (i != int(Mode::Write) || (!m_connected ? !choosing || isolated : snap.writable() && m_writable > 0)));
+        m_modes[i]->setChecked(selected && i == int(selectedMode));
+        m_modes[i]->setEnabled(m_modeButton->isEnabled()
+            && (i != int(Mode::Write) || (!m_connected ? !choosing || isolated : snap.writable() && m_writable > 0)));
     }
     m_cycle->setVisible(sim && panel);
     m_speed->setVisible(!scenario);
@@ -706,21 +706,25 @@ void MainWindow::updateStatus()
     m_feedback->setVisible(expanded || (!sim && m_connected));
     if (!sim && !m_connected)
         m_feedback->clear();
-    m_pause->setText(m_bridge->simulationPaused() ? tr("▷  Продолжить") : tr("Ⅱ  Пауза"));
+    const bool initial = m_bridge->simulationMs() == 0;
+    m_pause->setText(!m_bridge->simulationPaused() ? tr("Ⅱ  Пауза")
+        : initial ? tr("▶  Запустить") : tr("▶  Продолжить"));
     m_help->setText(recording ? tr("Управляйте приборами в оранжевой рамке. «Стоп» откроет список действий.")
             : finished ? tr("Показан последний кадр. Вернитесь к сценарию для правки или повтора.")
             : scenario ? tr("Локальный повтор действий. Пауза позволяет пройти по одному шагу.")
             : blocked ? reason
             : choosing && writeTarget ? tr("Запись в тестовую память включится после подтверждения.")
             : choosing && m_target == Mode::Write ? tr("Сначала подключитесь для чтения. Запись включается отдельно на панели.")
-            : choosing ? tr("Наблюдение начнётся после подтверждения подключения.")
-            : sim && m_bridge->simulationPaused() ? tr("Пауза. Нажмите «Шаг», чтобы сменить положение приборов.")
-            : sim ? tr("Приборы переключаются автоматически. Нажмите на прибор, чтобы узнать его состояние.")
-            : !m_connected ? tr("Выберите «Демонстрация» для запуска без подключения.")
+            : choosing ? tr("Чтение начнётся после подтверждения подключения.")
+            : sim && m_bridge->simulationPaused() ? (initial
+                ? tr("Нажмите «Запустить» или меняйте показания по шагам.")
+                : tr("Пауза. Нажмите «Продолжить» или «Шаг»."))
+            : sim ? tr("Показания меняются автоматически на всех панелях.")
+            : !m_connected ? tr("Выберите «Имитация» для проверки без стенда.")
             : mode == Mode::Read ? tr("Панель показывает поступающие сигналы. Нажатия только выбирают прибор.")
-                                 : tr("Управляйте приборами в оранжевой рамке. Доступно команд — %1.").arg(m_writable));
+                                 : tr("Команды доступны для приборов в оранжевой рамке (%1).").arg(m_writable));
     const auto role = recording ? "error" : blocked ? (snap.hasData() ? "warning" : "error")
-        : sim ? "simulation" : mode == Mode::Write ? "write" : m_connected ? "read" : "muted";
+        : choosing ? "muted" : sim ? "simulation" : mode == Mode::Write ? "write" : m_connected ? "read" : "muted";
     const auto statusStyle = QString("color:%1; font-weight:600;").arg(m_colors.value(role).toString());
     if (m_status->styleSheet() != statusStyle)
         m_status->setStyleSheet(statusStyle);
@@ -730,12 +734,13 @@ void MainWindow::updateStatus()
             : recording ? tr("●  Запись действий · без стенда")
             : scenario ? (finished ? tr("Сценарий остановлен") : paused ? tr("Сценарий · пауза") : tr("▶  Повтор без стенда"))
             : m_connecting ? source + tr(" · подключение…")
+            : choosing ? tr("○  Нет подключения")
             : blocked && snap.link() == ReadRanet::Link::Waiting ? source + tr(" · ожидание")
             : blocked && !snap.hasData() ? source + (interrupted ? tr(" · обрыв") : tr(" · нет данных"))
             : blocked ? source + tr(" · запись отключена")
-            : sim ? (m_bridge->simulationPaused() ? tr("Ⅱ  Демонстрация · пауза") : tr("●  Демонстрация · без стенда"))
+            : sim ? (m_bridge->simulationPaused() ? tr("Ⅱ  Имитация · пауза") : tr("●  Имитация · без стенда"))
             : !m_connected ? tr("○  Нет подключения")
-                           : source + (mode == Mode::Write ? tr(" · управление") : tr(" · наблюдение")));
+                           : source + (mode == Mode::Write ? tr(" · запись") : tr(" · чтение")));
     m_status->setToolTip(reason);
     const auto bindingPath = activeBindings()->currentFilePath();
     const auto file = QFileInfo(bindingPath).fileName();
@@ -847,7 +852,7 @@ void MainWindow::filterComponents()
 
 void MainWindow::updateZoomLabel()
 {
-    m_zoom->setText(QString::number(activeView()->zoomPercent()) + "%");
+    m_viewButton->setText(tr("Вид  ·  %1%").arg(activeView()->zoomPercent()));
 }
 
 void MainWindow::selectComponent(const QString& id, const QString& property)
@@ -989,8 +994,8 @@ void MainWindow::refreshValues()
             : otherControls ? view->commandHint(m_id)
             : !validSignal ? tr("Нет данных для этого свойства")
             : !command.isEmpty() ? command
-            : mode == Mode::Write ? tr("Только наблюдение  ·  запись недоступна")
-                                  : tr("Только наблюдение · без команд"));
+            : mode == Mode::Write ? tr("Команда для этого прибора недоступна")
+                                  : tr("Режим чтения · без команд"));
     m_action->setVisible(!m_id.isEmpty());
     const auto tone = stale ? "error" : otherControls || !command.isEmpty() ? "write"
         : mode == Mode::Simulation ? "simulation" : "read";
@@ -1016,7 +1021,7 @@ void MainWindow::refreshValues()
         else if (b.testWrite)
             access = tr("Запись только в тесте");
         else
-            access = b.readOnly ? tr("Только чтение") : tr("Чтение и запись");
+            access = b.readOnly ? tr("Только чтение") : tr("Доступна команда");
     }
     m_source->setText(b.sourceName.isEmpty() ? (m_scenario->active() ? tr("Без обмена с РАНЕТ") : tr("Нет привязки")) : access + "\n" + b.sourceName + address);
     m_source->setToolTip(meta["description"].toString());
@@ -1245,7 +1250,7 @@ void MainWindow::updateHome()
     const QFileInfo demoFile(demoScene());
     const bool demo = demoFile.isFile();
     m_homeHint->setText(!ready ? tr("Подождите, пока Viewer подготовит файлы.")
-        : !demo ? tr("Для демонстрации выберите библиотеку с комплектной сценой Су-27УБ в настройках.")
+        : !demo ? tr("Для имитации выберите библиотеку с комплектной сценой Су-27УБ в настройках.")
                 : tr("Для первого знакомства подключение к стенду не требуется."));
     m_demo->setEnabled(ready && demo);
     m_openCabin->setEnabled(ready);
@@ -1323,7 +1328,7 @@ void MainWindow::openCabin(const QString& path)
     m_testSource->setChecked(true);
     m_separateModel->setChecked(activeBindings()->bindings().isEmpty());
     loadMaps(maps, true);
-    m_bridge->setSimulationPaused(false);
+    m_bridge->resetSimulation();
     requestMode(Mode::Simulation);
 }
 

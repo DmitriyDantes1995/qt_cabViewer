@@ -203,7 +203,7 @@ QString MainWindow::loadCabinProject(const QString& path)
     m_separateModel->setChecked(true);
     m_ranetModelIndexSpinBox->setValue(model);
     loadMaps(maps, true);
-    m_bridge->setSimulationPaused(false);
+    m_bridge->resetSimulation();
     requestMode(Mode::Simulation);
     return {};
 }

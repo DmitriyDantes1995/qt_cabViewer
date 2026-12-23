@@ -76,17 +76,20 @@ private:
     bool m_connected = false, m_connecting = false, m_loading = false;
 
     QStackedWidget* m_pages;
-    QList<QPushButton*> m_nav, m_modes;
+    QList<QPushButton*> m_nav;
+    QList<QAction*> m_modes;
+    QPushButton *m_modeButton, *m_viewButton;
     QPushButton *m_settings, *m_disconnect, *m_cabins, *m_openCabin, *m_demo;
     QList<QPushButton*> m_recent;
     QLabel *m_recentEmpty, *m_homeHint;
     QWidget *m_panelTools, *m_connectionInputs;
     QWidget* m_windowBar;
     QLabel* m_windowSummary;
-    QPushButton *m_addPanel, *m_addProjectPanel, *m_saveCabin;
+    QPushButton *m_addProjectPanel, *m_saveCabin;
+    QAction *m_addPanel, *m_panelButton, *m_focus, *m_mark;
     QString m_projectFile;
     QLabel *m_signal, *m_connectionTitle, *m_connectionNote, *m_sourceDetails;
-    QLabel *m_title, *m_modeLabel, *m_help, *m_status, *m_count, *m_filename, *m_zoom, *m_total;
+    QLabel *m_title, *m_modeLabel, *m_help, *m_status, *m_count, *m_filename, *m_total;
     struct ProjectFile {
         QLabel *state, *name, *path;
         QPushButton *browse;
@@ -103,12 +106,11 @@ private:
     QLabel *m_check, *m_ranetStatusLabel, *m_details, *m_value, *m_source, *m_selection, *m_feedback;
     QLineEdit *m_ranetMemoryNameEdit, *m_search;
     QSpinBox* m_ranetModelIndexSpinBox;
-    QPushButton *m_testSource, *m_standSource, *m_demoSource, *m_fixConnection, *m_reviewBindings;
+    QPushButton *m_testSource, *m_standSource, *m_fixConnection, *m_reviewBindings;
     bool testSource() const;
     QCheckBox* m_separateModel;
     QComboBox *m_cockpitLanguage, *m_speed, *m_property, *m_views;
-    QPushButton *m_pause, *m_step, *m_interrupt, *m_ranetConnectionButton, *m_panelButton, *m_return, *m_bind,
-        *m_mark;
+    QPushButton *m_pause, *m_step, *m_interrupt, *m_ranetConnectionButton, *m_return, *m_bind;
     QWidget *m_cycle, *m_side;
     PanelScenario* m_scenario;
     ScenarioEditor* m_scenarioEditor;
@@ -116,7 +118,7 @@ private:
     QPushButton *m_openScenario, *m_pauseScenario, *m_stepScenario, *m_stopScenario;
     QLabel *m_noResults, *m_action, *m_purpose;
     QCheckBox* m_commandsOnly;
-    QPushButton *m_focus, *m_externalButton, *m_toggle;
+    QPushButton *m_externalButton, *m_toggle;
     void filterComponents();
     void updateZoomLabel();
     QTableWidget* m_components;

@@ -66,13 +66,10 @@ void ModelDataBridge::setOperatingMode(OperatingMode mode)
             entry.delivered.clear();
     }
 
-    if (mode == OperatingMode::Simulation) {
-        m_elapsed = 0;
-        presentCycle();
-        m_timer.start();
-    } else {
+    if (mode == OperatingMode::Simulation)
+        resetSimulation();
+    else
         deliverSnapshot();
-    }
     emit operatingModeChanged(mode);
 }
 
@@ -329,6 +326,15 @@ void ModelDataBridge::endScenario()
     m_scenarioView.clear();
     if (m_resumeCycle)
         m_timer.start();
+    presentCycle();
+}
+
+void ModelDataBridge::resetSimulation()
+{
+    if (m_operatingMode != OperatingMode::Simulation || m_scenarioView)
+        return;
+    m_timer.stop();
+    m_elapsed = 0;
     presentCycle();
 }
 

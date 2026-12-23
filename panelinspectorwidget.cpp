@@ -227,7 +227,7 @@ void PanelInspectorWidget::setupJournal(QVBoxLayout* page)
     auto* controls = new QHBoxLayout;
     page->addLayout(controls);
     auto* help = new QLabel(tr("Последние %1 команд всех окон. «Записано» означает изменение ячейки. "
-                               "Отклик прибора проверяйте в режиме «Наблюдение».").arg(CommandLogModel::Capacity));
+                               "Отклик прибора проверяйте в режиме «Чтение».").arg(CommandLogModel::Capacity));
     help->setObjectName("purpose");
     help->setWordWrap(true);
     controls->addWidget(help, 1);
@@ -277,8 +277,8 @@ void PanelInspectorWidget::setupJournal(QVBoxLayout* page)
         table->setVisible(visible);
         empty->setVisible(!visible);
         empty->setText(count ? tr("Совпадений нет. Измените запрос.")
-            : tr("Команд пока нет. В режиме «Управление» нажмите на выделенный прибор.\n"
-                 "Наблюдение и демонстрация не отправляют команды."));
+            : tr("Команд пока нет. В режиме «Запись» нажмите на выделенный прибор.\n"
+                 "Чтение и имитация не отправляют команды."));
         m_journal->setText(tr("Журнал команд   %1").arg(count));
         details->setText(table->currentIndex().data(Qt::ToolTipRole).toString().replace('\n', "   ·   "));
     };
@@ -408,7 +408,7 @@ void PanelInspectorWidget::updateSummary()
         .arg(pending ? tr("Добавьте карту в «Проекте», чтобы проверить адреса.")
              : problems && errors ? tr("Выберите строку для пояснения. Двойной щелчок откроет привязку.")
              : problems || mode == PanelInspectorModel::Unlinked
-                ? tr("Двойной щелчок откроет привязку. Для демонстрации сигнал не требуется.")
+                ? tr("Двойной щелчок откроет привязку. Для имитации сигнал не требуется.")
                 : tr("Сравните ячейку с прибором. Прочерк означает отсутствие данных.")));
     }
     m_empty->setVisible(!n);

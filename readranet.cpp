@@ -252,7 +252,7 @@ QString ReadRanet::Snapshot::linkMessage() const
     case Link::Stopped: return tr("Модель остановлена. Показания устарели.");
     case Link::Paused: return tr("Модель на паузе. Запись отключена.");
     case Link::ReadOnly: return tr("Модель разрешает только чтение.");
-    case Link::Playing: return tr("Модель воспроизводит запись. Управление отключено.");
+    case Link::Playing: return tr("Модель воспроизводит запись. Отправка команд отключена.");
     case Link::WriteStalled: return tr("Модель не освобождает ячейку записи. Отложенные команды отменены.");
     case Link::Interrupted: return tr("Тестовый обмен прерван. Показания устарели. Возобновите чтение.");
     default: return {};

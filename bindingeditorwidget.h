@@ -31,7 +31,7 @@ private:
 
     ModelDataBridge* m_bridge;
     BindingManager* manager() const { return m_bridge->bindingsForView(currentView()); }
-    QComboBox *m_view, *m_id, *m_property, *m_file, *m_access, *m_source;
+    QComboBox *m_view, *m_id, *m_property, *m_file, *m_source;
     QLineEdit *m_search, *m_states, *m_scale, *m_rawCodes;
     class QFormLayout* m_conversion;
     QLabel *m_image, *m_title, *m_identity, *m_actual;

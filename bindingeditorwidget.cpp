@@ -95,9 +95,6 @@ BindingEditorWidget::BindingEditorWidget(ModelDataBridge* bridge, QWidget* paren
     m_conversion->setSpacing(10);
     m_conversion->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
     m_property = combo(m_conversion, tr("Свойство"), "bindingProperty");
-    m_access = combo(m_conversion, tr("Направление"), "bindingAccess");
-    m_access->addItems(
-        { tr("Только чтение"), tr("Чтение и запись по клику"), tr("Запись только в тестовую память") });
     m_conversion->setRowWrapPolicy(QFormLayout::WrapLongRows);
     m_states = new QLineEdit;
     m_states->setObjectName("bindingStates");
@@ -179,8 +176,7 @@ BindingEditorWidget::BindingEditorWidget(ModelDataBridge* bridge, QWidget* paren
         [this] { filterSources(m_source->currentData().toString()); });
     for (auto* field : { m_states, m_scale, m_rawCodes })
         connect(field, &QLineEdit::textChanged, this, &BindingEditorWidget::refreshValue);
-    for (auto* field : { m_source, m_access })
-        connect(field, &QComboBox::activated, this, &BindingEditorWidget::refreshValue);
+    connect(m_source, &QComboBox::activated, this, &BindingEditorWidget::refreshValue);
     connect(reset, &QPushButton::clicked, this, &BindingEditorWidget::loadBinding);
     connect(m_save, &QPushButton::clicked, this, [this] {
         QString error;
@@ -299,7 +295,6 @@ void BindingEditorWidget::loadBinding()
     auto* document = manager();
     const auto b = document ? document->lookup(id, prop) : PropertyBinding{};
     m_remove->setEnabled(!b.sourceName.isEmpty());
-    m_access->setCurrentIndex(b.testWrite ? 2 : b.sourceName.isEmpty() || b.readOnly ? 0 : 1);
     QStringList states;
     for (int p : b.states)
         states << QString::number(p);
@@ -351,12 +346,13 @@ void BindingEditorWidget::filterSources(const QString& preferred)
 
 PropertyBinding BindingEditorWidget::draft(QString& error) const
 {
-    PropertyBinding b;
-    b.objectId = m_id->currentData().toString();
-    b.propertyName = m_property->currentData().toString();
-    b.sourceName = m_source->currentData().toString();
-    b.testWrite = m_access->currentIndex() == 2;
-    b.readOnly = m_access->currentIndex() != 1;
+    auto* document = manager();
+    if (!document) {
+        error = tr("Выберите панель кабины.");
+        return {};
+    }
+    auto b = document->bindingForSource(*currentView(), m_bridge->latestSnapshot(),
+        m_id->currentData().toString(), m_property->currentData().toString(), m_source->currentData().toString());
     b.scale = QString(m_scale->text()).replace(',', '.').toDouble();
     for (auto* field : { m_states, m_rawCodes }) {
         if (field->text().trimmed().isEmpty())
@@ -372,14 +368,14 @@ PropertyBinding BindingEditorWidget::draft(QString& error) const
             list << code;
         }
     }
-    if (!manager() || b.objectId.isEmpty() || b.propertyName.isEmpty())
+    if (b.objectId.isEmpty() || b.propertyName.isEmpty())
         error = tr("Выберите компонент и доступное свойство.");
     else if (m_sources.isEmpty())
         error = tr("Откройте «Проект» и выберите карту сигналов RMP.");
     else if (b.sourceName.isEmpty())
         error = tr("Найдите сигнал по имени или адресу, затем выберите его в списке выше.");
     else
-        error = manager()->issue(b, currentView(), m_bridge->latestSnapshot());
+        error = document->issue(b, currentView(), m_bridge->latestSnapshot());
     return b;
 }
 
@@ -417,7 +413,7 @@ void BindingEditorWidget::refreshValue()
                 + (raw.isValid() ? tr("Ячейка %1   →   Прибор %2")
                                        .arg(raw.toString(), actual.isValid() ? label(actual) : tr("нет кода"))
                                  : m_bridge->operatingMode() == ModelDataBridge::OperatingMode::Simulation
-                    ? tr("В демонстрации приборы переключаются без РАНЕТ")
+                    ? tr("В режиме имитации показания формируются без РАНЕТ")
                     : tr("Для просмотра значения включите чтение")));
     QStringList codes;
     for (int i = 0; i < b.rawCodes.size(); ++i)

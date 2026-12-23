@@ -8,11 +8,39 @@
 #include <QCloseEvent>
 #include <QToolBar>
 #include <QAction>
+#include <QMenu>
 #include <QFileInfo>
 #include <QLabel>
 #include <QPushButton>
 #include <QHBoxLayout>
 #include <QStatusBar>
+
+QMenu* SceneWindow::createViewMenu(QWidget* scope, const std::function<SimplifiedCabView*()>& view)
+{
+    auto* menu = new QMenu(tr("Вид"), scope);
+    menu->setObjectName("viewMenu");
+    const auto command = [menu, scope](const char* id, const QString& text, const QKeySequence& key, auto run) {
+        auto* action = menu->addAction(text, key, scope, run);
+        action->setObjectName(id);
+        // The same action supplies the label in the popup and the shortcut on the panel.
+        scope->addAction(action);
+        return action;
+    };
+    command("fitPanel", tr("Вписать в окно"), Qt::CTRL | Qt::Key_0, [view] { view()->fitPanel(); });
+    auto* full = command("fullScreen", tr("На весь экран"), Qt::Key_F11, [scope] {
+        auto* window = scope->window();
+        window->setWindowState(window->windowState() ^ Qt::WindowFullScreen);
+    });
+    connect(menu, &QMenu::aboutToShow, menu, [scope, full] {
+        full->setText(scope->window()->isFullScreen() ? tr("Выйти из полноэкранного режима") : tr("На весь экран"));
+    });
+    menu->addSeparator();
+    auto* zoomIn = command("zoomIn", tr("Увеличить сцену"), Qt::CTRL | Qt::Key_Plus,
+        [view] { view()->changeZoom(1.25); });
+    zoomIn->setShortcuts({zoomIn->shortcut(), Qt::CTRL | Qt::Key_Equal});
+    command("zoomOut", tr("Уменьшить сцену"), Qt::CTRL | Qt::Key_Minus, [view] { view()->changeZoom(.8); });
+    return menu;
+}
 
 SceneWindow::SceneWindow(const QString& title, QWidget* parent)
     : QMainWindow(parent, Qt::Window)
@@ -32,8 +60,11 @@ SceneWindow::SceneWindow(const QString& title, QWidget* parent)
     toolbar->setMovable(false);
     toolbar->setObjectName("panelTools");
 
+    auto* viewButton = new QPushButton(tr("Вид"));
+    viewButton->setObjectName("viewButton");
+    viewButton->setMenu(createViewMenu(this, [this] { return m_cabView; }));
+    toolbar->addWidget(viewButton);
     QAction* inspectorAction = toolbar->addAction(tr("Инспектор"));
-    connect(toolbar->addAction(tr("Вписать")), &QAction::triggered, m_cabView, &SimplifiedCabView::fitPanel);
     m_return = toolbar->addAction(tr("Вернуть в Viewer"));
     connect(m_return, &QAction::triggered, this, &SceneWindow::returnRequested);
     auto* stretch = new QWidget;

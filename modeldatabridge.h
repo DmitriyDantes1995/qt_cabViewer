@@ -40,6 +40,7 @@ public:
     SimplifiedCabView* cabViewByName(const QString& viewName) const;
     void clearHighlights();
     void setSimulationPaused(bool paused);
+    void resetSimulation();
     void setSimulationRate(double rate);
     void stepSimulation();
     bool beginScenario(SimplifiedCabView* view);

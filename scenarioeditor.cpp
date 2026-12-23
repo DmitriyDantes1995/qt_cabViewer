@@ -16,7 +16,7 @@ ScenarioEditor::ScenarioEditor(PanelScenario* scenario, SimplifiedCabView* view,
     : QDialog(parent), m_scenario(scenario), m_view(view)
 {
     setObjectName("scenarioEditor");
-    setWindowTitle(tr("Сценарии демонстрации"));
+    setWindowTitle(tr("Сценарии имитации"));
     resize(1080, 620);
     const auto button = [](QString title, const char* name) {
         auto* b = new QPushButton(title);
@@ -35,7 +35,7 @@ ScenarioEditor::ScenarioEditor(PanelScenario* scenario, SimplifiedCabView* view,
     layout->setSpacing(12);
     auto* files = new QHBoxLayout;
     layout->addLayout(files);
-    files->addWidget(label(tr("Сценарии демонстрации"), "heading"));
+    files->addWidget(label(tr("Сценарии имитации"), "heading"));
     files->addStretch();
     auto* clear = button(tr("Новый"), "newScenario");
     auto* load = button(tr("Открыть…"), "loadScenario");

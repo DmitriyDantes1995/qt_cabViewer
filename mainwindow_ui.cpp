@@ -26,6 +26,7 @@
 #include <QHeaderView>
 #include <QStackedWidget>
 #include <QShortcut>
+#include <QMenu>
 #include <QScrollArea>
 #include <QFile>
 #include <QFrame>
@@ -255,32 +256,30 @@ void MainWindow::setupUi()
     m_modeRail = modes->parentWidget();
     modes->setContentsMargins(18, 8, 18, 8);
     modes->addWidget(m_modeLabel = label({}, "name"));
-    auto* group = new QFrame;
-    group->setObjectName("segments");
-    auto* segments = new QHBoxLayout(group);
-    segments->setContentsMargins(2, 2, 2, 2);
-    segments->setSpacing(2);
-    modes->addWidget(group);
-    m_modes = { button(tr("Наблюдение"), "modeRead"), button(tr("Управление"), "modeWrite"),
-        button(tr("Демонстрация"), "modeSimulation") };
-    const QStringList hints { tr("Показывать на панели изменения ячеек РАНЕТ"),
-        tr("Отправлять команды щелчком по выделенному прибору"),
-        tr("Отключиться от памяти и перебирать все положения приборов") };
-    for (const auto mode : { Mode::Simulation, Mode::Read, Mode::Write }) {
-        const auto i = int(mode);
-        auto* b = m_modes[i];
-        b->setCheckable(true);
-        b->setToolTip(hints[i]);
-        segments->addWidget(b);
-        connect(b, &QPushButton::clicked, this, [this, i] { requestMode(Mode(i)); });
-    }
-    modes->addSpacing(10);
-    modes->addWidget(m_help = label({}, "hint"), 1);
-    m_help->setWordWrap(true);
-    m_help->setMinimumWidth(110);
+    m_modeButton = button({}, "cabinMode");
+    m_modeButton->setAccessibleName(tr("Режим кабины"));
+    m_modeButton->setToolTip(tr("Выбранный режим действует во всех окнах кабины"));
+    m_modeButton->setMinimumWidth(146);
+    auto* menu = new QMenu(m_modeButton);
+    menu->setObjectName("modeMenu");
+    menu->setToolTipsVisible(true);
+    m_modeButton->setMenu(menu);
+    modes->addWidget(m_modeButton);
+    m_modes.resize(3);
+    const auto addMode = [this, menu](Mode mode, const char* name, const QString& text, const QString& tip) {
+        auto* action = menu->addAction(text);
+        action->setObjectName(name);
+        action->setCheckable(true);
+        action->setToolTip(tip);
+        m_modes[int(mode)] = action;
+        connect(action, &QAction::triggered, this, [this, mode] { requestMode(mode); });
+    };
+    addMode(Mode::Simulation, "modeSimulation", tr("Имитация"), tr("Проверять приборы без подключения к РАНЕТ"));
+    addMode(Mode::Read, "modeRead", tr("Чтение"), tr("Получать показания без отправки команд"));
+    addMode(Mode::Write, "modeWrite", tr("Запись"), tr("Отправлять команды с доступных органов управления"));
+    modes->addSpacing(6);
     m_interrupt = button(tr("Имитировать обрыв"), "interruptTestFrames");
     m_interrupt->setToolTip(tr("Приостановить тестовые кадры и сбросить запись. После восстановления доступно только чтение."));
-    modes->addWidget(m_interrupt);
     connect(m_interrupt, &QPushButton::clicked, this, [this] {
         const auto& frame = m_bridge->latestSnapshot();
         if (!frame.simulated() || m_connecting)
@@ -298,14 +297,15 @@ void MainWindow::setupUi()
     controls->setContentsMargins(0, 0, 0, 0);
     m_speed = new QComboBox;
     m_speed->setObjectName("cycleSpeed");
-    m_speed->setAccessibleName(tr("Скорость демонстрации"));
+    m_speed->setAccessibleName(tr("Скорость имитации"));
     m_speed->addItem("0,5 ×", .5);
     m_speed->addItem("1 ×", 1.);
     m_speed->addItem("2 ×", 2.);
     m_speed->setCurrentIndex(1);
-    controls->addWidget(m_speed);
-    controls->addWidget(m_pause = button(tr("Ⅱ  Пауза"), "pauseSimulation"));
+    controls->addWidget(m_pause = button({}, "pauseSimulation"));
+    m_pause->setMinimumWidth(126);
     controls->addWidget(m_step = button(tr("▷  Шаг"), "stepSimulation"));
+    controls->addWidget(m_speed);
     m_scenario = new PanelScenario(m_cabView, m_bridge, this);
     m_scenarioEditor = new ScenarioEditor(m_scenario, m_cabView, this);
     controls->addWidget(m_openScenario = button(tr("Сценарии"), "openScenario"));
@@ -321,14 +321,20 @@ void MainWindow::setupUi()
         m_scenarioEditor->edit();
     });
     m_pause->setToolTip(tr("Остановить или продолжить автоматическую смену положений"));
-    m_step->setToolTip(tr("Поставить демонстрацию на паузу и показать следующее положение"));
+    m_step->setToolTip(tr("Поставить имитацию на паузу и показать следующее положение"));
     m_speed->setToolTip(tr("Скорость автоматической смены положений"));
     modes->addWidget(m_cycle);
+    modes->addWidget(m_interrupt);
+    modes->addSpacing(6);
+    modes->addWidget(m_help = label({}, "hint"), 1);
+    m_help->setWordWrap(true);
+    m_help->setMinimumWidth(110);
     connect(m_speed, &QComboBox::currentIndexChanged, this,
         [this] { m_bridge->setSimulationRate(m_speed->currentData().toDouble()); });
     connect(m_pause, &QPushButton::clicked, this, [this] {
         m_bridge->setSimulationPaused(!m_bridge->simulationPaused());
         updateStatus();
+        refreshValues();
     });
     connect(m_step, &QPushButton::clicked, this, [this] {
         m_bridge->stepSimulation();
@@ -443,47 +449,25 @@ QWidget* MainWindow::panelPage(QHBoxLayout* header)
         controls->addWidget(b);
         return b;
     };
-    auto* zoomOut = action("−", "zoomOut");
-    zoomOut->setAccessibleName(tr("Уменьшить"));
-    connect(zoomOut, &QPushButton::clicked, this, [this] { activeView()->changeZoom(.8); });
-    controls->addWidget(m_zoom = label("100%", "zoom"));
-    m_zoom->setMinimumWidth(45);
-    m_zoom->setAlignment(Qt::AlignCenter);
-    auto* zoomIn = action("+", "zoomIn");
-    zoomIn->setAccessibleName(tr("Увеличить"));
-    connect(zoomIn, &QPushButton::clicked, this, [this] { activeView()->changeZoom(1.25); });
-    auto* fit = action(tr("Вписать"), "fitPanel");
-    connect(fit, &QPushButton::clicked, this, [this] { activeView()->fitPanel(); });
-    const auto shortcut = [page](QPushButton* b, const QKeySequence& sequence) {
-        auto* key = new QShortcut(sequence, page);
-        QObject::connect(key, &QShortcut::activated, b, &QPushButton::click);
-    };
-    shortcut(zoomIn, QKeySequence::ZoomIn);
-    shortcut(zoomIn, QKeySequence(Qt::CTRL | Qt::Key_Equal));
-    shortcut(zoomOut, QKeySequence::ZoomOut);
-    shortcut(fit, QKeySequence(Qt::CTRL | Qt::Key_0));
-    zoomIn->setToolTip(tr("Увеличить · Ctrl +"));
-    zoomOut->setToolTip(tr("Уменьшить · Ctrl −"));
-    fit->setToolTip(tr("Вписать панель в окно · Ctrl 0"));
-    m_focus = action(tr("К прибору"), "focusObject");
-    m_focus->setToolTip(tr("Приблизить выбранный прибор · Enter в списке"));
-    connect(m_focus, &QPushButton::clicked, this, [this] { activeView()->focusObject(m_id); });
-    m_mark = action(tr("Метки"), "markers");
-    m_mark->setToolTip(tr("Обвести приборы на панели, чтобы найти их границы"));
+    m_viewButton = action(tr("Вид"), "viewButton");
+    auto* viewMenu = SceneWindow::createViewMenu(page, [this] { return activeView(); });
+    m_viewButton->setMenu(viewMenu);
+    viewMenu->addSeparator();
+    m_focus = viewMenu->addAction(tr("Приблизить выбранный прибор"), this, [this] { activeView()->focusObject(m_id); });
+    m_focus->setObjectName("focusObject");
+    m_focus->setEnabled(false);
+    m_mark = viewMenu->addAction(tr("Показать границы приборов"));
+    m_mark->setObjectName("markers");
     m_mark->setCheckable(true);
-    connect(m_mark, &QPushButton::toggled, this, [this](bool on) { activeView()->setMarkers(on); });
-    controls->addStretch();
-    auto* full = action(tr("На весь экран"), "fullScreen");
-    full->setToolTip(tr("Полный экран · F11"));
-    full->setShortcut(Qt::Key_F11);
-    connect(
-        full, &QPushButton::clicked, this, [this] { isFullScreen() ? showMaximized() : showFullScreen(); });
-    m_panelButton = action(tr("↗ Окно"), "openPanel");
-    m_panelButton->setToolTip(tr("Перенести панель в отдельное окно для второго монитора"));
-    connect(m_panelButton, &QPushButton::clicked, this, &MainWindow::openCurrentSceneAsPanelWindow);
-    m_addPanel = action(tr("+ Панель"), "addPanel");
-    m_addPanel->setToolTip(tr("Открыть сцены Constructor в отдельных окнах с общим режимом работы"));
-    connect(m_addPanel, &QPushButton::clicked, this, &MainWindow::choosePanels);
+    connect(m_mark, &QAction::toggled, this, [this](bool on) { activeView()->setMarkers(on); });
+
+    auto* panels = action(tr("Панели"), "panelsButton");
+    auto* panelMenu = new QMenu(panels);
+    panels->setMenu(panelMenu);
+    m_addPanel = panelMenu->addAction(tr("Добавить панель…"), this, &MainWindow::choosePanels);
+    m_addPanel->setObjectName("addPanel");
+    m_panelButton = panelMenu->addAction(tr("Вынести в отдельное окно"), this, &MainWindow::openCurrentSceneAsPanelWindow);
+    m_panelButton->setObjectName("openPanel");
     m_toggle = action(tr("Приборы"), "toggleSidebar");
     m_toggle->setToolTip(tr("Показать или скрыть список приборов · Ctrl+F для поиска"));
     m_toggle->setCheckable(true);
@@ -602,11 +586,9 @@ QWidget* MainWindow::panelPage(QHBoxLayout* header)
     card->setFixedHeight(78);
     connect(m_bind, &QPushButton::clicked, this, &MainWindow::openBindingEditor);
     // Keep a single set of zoom controls and shortcuts in both layouts.
-    connect(m_settings, &QPushButton::toggled, this, [this, header, main, card, sidebar, details, full](bool expanded) {
+    connect(m_settings, &QPushButton::toggled, this, [this, header, main, card, sidebar, details](bool expanded) {
         // Do not let both toolbars contribute to the window's minimum width during the move.
         m_panelTools->hide();
-        full->setText(expanded ? tr("⛶  F11") : tr("На весь экран"));
-        full->setAccessibleName(tr("На весь экран"));
         if (expanded)
             main->insertWidget(0, m_panelTools);
         else
@@ -663,8 +645,8 @@ QWidget* MainWindow::homePage()
     };
     option(m_openCabin = button(tr("Открыть кабину"), "openCabin"),
            tr("Кабина Viewer (.cabin) или сцена Constructor (.json)"));
-    option(m_demo = button(tr("Запустить демонстрацию"), "demoCabin"),
-           tr("Су-27УБ · приборы переключаются сами"));
+    option(m_demo = button(tr("Открыть имитацию"), "demoCabin"),
+           tr("Су-27УБ · проверка без стенда"));
     connect(m_openCabin, &QPushButton::clicked, this, &MainWindow::onLoadJson);
     connect(m_demo, &QPushButton::clicked, this, [this] { openCabin(demoScene()); });
     layout->addSpacing(16);
@@ -952,11 +934,11 @@ void MainWindow::updateProject()
     styleFlag(m_sceneFile.browse, "primary", !library.isEmpty() && !loaded);
     const bool active = m_bridge->operatingMode() == Mode::Simulation;
     m_projectHint->setText(library.isEmpty() ? tr("Откройте файл кабины или укажите папку с приборами из Конструктора.")
-        : !loaded ? tr("Откройте сцену кабины. Для демонстрации больше ничего не потребуется.")
-        : m_issues ? tr("Проверьте ошибки в «Диагностике». Демонстрация доступна без подключения.")
-        : !mapped ? tr("Можно запустить демонстрацию. Для обмена с РАНЕТ добавьте карту сигналов.")
+        : !loaded ? tr("Откройте сцену кабины. Для имитации больше ничего не потребуется.")
+        : m_issues ? tr("Проверьте ошибки в «Диагностике». Имитация доступна без подключения.")
+        : !mapped ? tr("Можно открыть имитацию. Для обмена с РАНЕТ добавьте карту сигналов.")
         : !hasBindings ? tr("Для обмена с РАНЕТ откройте файл привязок или создайте связи в разделе «Привязки».")
-        : tr("Файлы загружены. Запустите демонстрацию без стенда или выберите режим обмена с РАНЕТ."));
+        : tr("Файлы загружены. Откройте имитацию без стенда или выберите режим обмена с РАНЕТ."));
     if (!m_projectFile.isEmpty())
         m_projectHint->setText((paths ? QDir::toNativeSeparators(m_projectFile) : QFileInfo(m_projectFile).fileName())
             + "   ·   " + m_projectHint->text());
@@ -965,7 +947,7 @@ void MainWindow::updateProject()
     m_catalogStatus->setText(m_loading ? tr("Проверяем карты…")
         : !m_catalogError.isEmpty() ? m_catalogError
         : m_connected ? tr("Чтобы сменить карту, отключитесь в разделе «Подключение».")
-        : !mapped ? tr("Этот раздел можно пропустить для демонстрации.")
+        : !mapped ? tr("Этот раздел можно пропустить для имитации.")
         : m_issues ? summary + tr("\nОшибок в привязках %1. Подробности в «Диагностике».").arg(m_issues)
         : summary + (!names.isEmpty() ? tr("   ·   Имён с разными адресами %1").arg(names.size()) : QString()));
     styleFlag(m_catalogStatus, "invalid", !m_catalogError.isEmpty() || (mapped && m_issues));
@@ -984,7 +966,7 @@ void MainWindow::updateProject()
     m_launch[int(Mode::Write)]->setEnabled(canRead && m_writable > 0 && (!m_connected || snapshot.writable()));
     m_launchHint[int(Mode::Simulation)]->setText(active && loaded
         ? (m_bridge->simulationPaused() ? tr("Открыть панель · на паузе") : tr("Приборы переключаются сами"))
-        : m_connected ? tr("Отключить обмен и запустить перебор") : tr("Автоматическая смена показаний без стенда"));
+        : m_connected ? tr("Отключить обмен и открыть на паузе") : tr("Проверить показания без стенда"));
     m_launchHint[int(Mode::Read)]->setText(tr("Показания следуют за сигналами"));
     m_launchHint[int(Mode::Write)]->setText(live ? tr("Открыть панель для включения записи")
         : tr("Нажатие на прибор отправляет команду"));
@@ -1025,7 +1007,7 @@ void MainWindow::updateConnectionSummary()
     if (!loaded)
         problem = tr("Откройте сцену кабины в проекте.");
     else if (!mapped)
-        problem = tr("Выберите карту сигналов RMP в проекте. Для демонстрации карта не нужна.");
+        problem = tr("Выберите карту сигналов RMP в проекте. Для имитации карта не нужна.");
     else if (!matches)
         problem = tr("Индекс %1 отсутствует в карте. Доступны индексы %2.").arg(index).arg(choices.join(", "));
     else if (peer && (index != MODEL_INDEX_KAB || indices.size() != 1))
@@ -1036,9 +1018,8 @@ void MainWindow::updateConnectionSummary()
         problem = test && !peer ? tr("Нет привязок. Включите CabinaModel для проверки во временной памяти.")
                                  : tr("Нет привязок к сигналам. Откройте диагностику или файл привязок в проекте.");
     else if (write && !commands)
-        problem = tr("Нет доступных команд. Проверьте привязки или выберите «Наблюдение».");
+        problem = tr("Нет доступных команд. Проверьте привязки или выберите «Чтение».");
 
-    m_demoSource->setEnabled(editable && loaded);
     m_testSource->setEnabled(editable);
     m_standSource->setEnabled(editable && !m_isolatedLaunch);
     m_separateModel->setVisible(test);
@@ -1050,7 +1031,7 @@ void MainWindow::updateConnectionSummary()
     m_reviewBindings->setVisible(editable && loaded && mapped && (m_issues || noBindings || (write && !commands)));
     m_connectionTitle->setText(m_connected ? tr("Источник данных") : tr("1   Выберите источник данных"));
     m_connectionNote->setText(!test
-        ? tr("Реальный стенд. Сначала доступно только наблюдение. Для записи потребуется отдельное подтверждение.")
+        ? tr("Реальный стенд. Сначала доступно только чтение. Для записи потребуется отдельное подтверждение.")
         : m_isolatedLaunch ? tr("Запуск на копии. Реальный стенд заблокирован.")
         : tr("Тестовая модель использует отдельную память. Данные стенда не изменяются."));
     const auto scene = QFileInfo(m_cabView->scenePath().isEmpty() ? activeView()->scenePath() : m_cabView->scenePath()).completeBaseName();
@@ -1068,8 +1049,8 @@ void MainWindow::updateConnectionSummary()
         : !m_connectionError.isEmpty() ? m_connectionError
         : m_issues ? tr("Ошибок привязок — %1. Доступны только исправные сигналы.").arg(m_issues)
         : !test ? tr("Параметры заполнены. Наличие связи проверяется при подключении.")
-        : write ? tr("Готово к управлению. Нажатия изменят тестовую память.")
-                : tr("Готово к наблюдению. Показания будут меняться автоматически.");
+        : write ? tr("Готово к записи. Нажатия изменят тестовую память.")
+                : tr("Готово к чтению. Показания будут меняться автоматически.");
     m_ranetStatusLabel->setText(hint);
     styleFlag(m_ranetStatusLabel, "invalid", !m_connectionError.isEmpty() || blocked
         || (!m_loading && (!problem.isEmpty() || m_issues)));
@@ -1080,7 +1061,7 @@ void MainWindow::updateConnectionSummary()
                : tr("Укажите параметры общей памяти РАНЕТ. До подключения данные стенда не читаются."));
     m_ranetConnectionButton->setEnabled(!m_connecting && !m_loading && (m_connected || problem.isEmpty()));
     m_ranetConnectionButton->setText(m_connecting ? tr("Переключение…") : m_connected ? tr("Отключить")
-        : !test ? tr("Подключить стенд для наблюдения")
+        : !test ? tr("Подключить стенд для чтения")
         : write ? tr("Подключить тестовую память и включить запись")
                 : tr("Подключить тестовую память для чтения"));
 }
@@ -1101,13 +1082,10 @@ QWidget* MainWindow::networkPage()
         sources->addWidget(option, 1);
         return option;
     };
-    m_demoSource = source(tr("▶   Демонстрация"), "sourceDemo", "demo");
-    m_demoSource->setToolTip(tr("Сразу открыть панель без подключения и перебирать положения приборов"));
-    connect(m_demoSource, &QPushButton::clicked, this, [this] { requestMode(Mode::Simulation); });
     m_testSource = source(tr("Тестовая модель"), "sourceTest", "test");
     m_standSource = source(tr("Реальный стенд"), "sourceStand", "stand");
     m_standSource->setToolTip(m_isolatedLaunch ? tr("Доступно только при самостоятельном запуске Viewer")
-                                              : tr("Подключиться к памяти стенда РАНЕТ для наблюдения"));
+                                              : tr("Подключиться к памяти стенда РАНЕТ для чтения"));
     auto* group = new QButtonGroup(this);
     for (auto* option : {m_testSource, m_standSource}) {
         option->setCheckable(true);

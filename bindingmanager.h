@@ -39,6 +39,8 @@ public:
     void clear();
     void addBinding(const PropertyBinding& binding);
     PropertyBinding lookup(const QString& id, const QString& property) const;
+    PropertyBinding bindingForSource(const SimplifiedCabView& view, const ReadRanet::Snapshot& snapshot,
+                                     const QString& id, const QString& property, const QString& source) const;
     bool addOrUpdateBinding(const PropertyBinding& binding);
     QString issue(const PropertyBinding& binding, SimplifiedCabView* view,
                   const ReadRanet::Snapshot& snapshot) const;
