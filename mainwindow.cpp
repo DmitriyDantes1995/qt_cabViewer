@@ -391,6 +391,8 @@ void MainWindow::showPage(Page page)
     if (page != Panel && m_bridge->operatingMode() == Mode::Write) {
         requestMode(Mode::Read);
     }
+    if (page != Panel && (page != Network || !m_isolated->isChecked() || !m_connectionError.isEmpty()))
+        m_settings->setChecked(true);
     if (page == Files)
         updatePreview();
     if (page == Inspector)
@@ -483,6 +485,8 @@ void MainWindow::updateConstructorBar()
     if (m_constructorSession.isEmpty()) return;
     const bool pending = previewPending();
     const auto* links = activeBindings();
+    m_constructorStatus->parentWidget()->setVisible(m_settings->isChecked() || pending
+        || links->hasUnsavedChanges() || !m_applyMessage.isEmpty());
     const auto& frame = m_bridge->latestSnapshot();
     const bool preview = activeView()->scenePath() == m_previewScene
         && links->currentFilePath() == SceneFile::bindingsPath(QFileInfo(m_previewScene));
@@ -536,6 +540,8 @@ void MainWindow::applyToConstructor()
 
 void MainWindow::updateStatus()
 {
+    const bool expanded = m_settings->isChecked();
+    const bool panel = m_pages->currentIndex() == Panel;
     const auto mode = m_bridge->operatingMode();
     const bool sim = mode == Mode::Simulation;
     const bool isolated = m_isolatedLaunch || m_isolated->isChecked();
@@ -563,25 +569,12 @@ void MainWindow::updateStatus()
             : writeTarget                         ? tr("Подключить тестовую память и включить запись")
             : isolated                            ? tr("Подключить тестовую память для чтения")
                                                   : tr("Подключить РАНЕТ для чтения"));
-    QStringList indices;
-    for (int i : snap.modelIndices())
-        indices << QString::number(i);
-    const auto maps = snap.loadedRmpFileNames().join(", ");
-    m_check->setText(tr("<table cellspacing='6'>"
-                        "<tr><td>Карты сигналов</td><td><b>%1</b></td></tr>"
-                        "<tr><td>Индекс модели</td><td><b>%2</b> · %3</td></tr>"
-                        "<tr><td>Сигналы</td><td><b>%4</b></td></tr>"
-                        "<tr><td>Ошибки привязок</td><td><b>%5</b></td></tr>"
-                        "<tr><td>Команды записи</td><td><b>%6</b></td></tr></table>")
-            .arg(maps.isEmpty() ? tr("не выбраны") : maps.toHtmlEscaped(), indices.isEmpty() ? "—" : indices.join(", "),
-                !snap.sourceCount() ? tr("нет карты") : matches ? tr("совпадает") : tr("не совпадает"))
-            .arg(snap.sourceCount())
-            .arg(snap.sourceCount() ? QString::number(m_issues) : "—")
-            .arg(commands));
+    updateConnectionSummary(!expanded && isolated && canConnect && (!writeTarget || commands),
+                            writeTarget, commands, matches);
     const bool interrupted = snap.link() == ReadRanet::Link::Interrupted;
     const bool blocked = m_connected && !m_connecting && !sim && !snap.writable();
     const auto reason = snap.linkMessage();
-    m_interrupt->setVisible(m_connected && snap.simulated() && !sim && m_pages->currentIndex() == Panel);
+    m_interrupt->setVisible((expanded || interrupted) && m_connected && snap.simulated() && !sim && panel);
     m_interrupt->setEnabled(!m_connecting);
     m_interrupt->setText(interrupted ? tr("Возобновить чтение") : tr("Имитировать обрыв"));
     m_ranetStatusLabel->setText(!m_connectionError.isEmpty() ? m_connectionError
@@ -604,28 +597,41 @@ void MainWindow::updateStatus()
     m_views->setEnabled(!scenario);
     m_panelButton->setEnabled(!scenario && !m_cabView->scenePath().isEmpty());
     m_bind->setEnabled(!scenario && !m_id.isEmpty());
-    for (int page = 0; page < m_nav.size(); ++page)
+    m_settings->setVisible(loaded);
+    m_settings->setEnabled(canNavigate);
+    m_disconnect->setVisible(!expanded && m_connected);
+    m_disconnect->setEnabled(!m_connecting);
+    m_panelButton->setVisible(expanded);
+    m_mark->setVisible(expanded || m_mark->isChecked());
+    m_focus->setVisible(expanded);
+    m_bind->setVisible(expanded);
+    m_source->setVisible(expanded);
+    for (int page = 0; page < m_nav.size(); ++page) {
+        m_nav[page]->setVisible(expanded || (!panel && page == Panel));
         m_nav[page]->setEnabled(canNavigate && (loaded || page == Files || page == Network));
+    }
     m_nav[Network]->setText(m_connecting ? tr("Подключение…") : tr("РАНЕТ"));
+    m_panelTools->setVisible(panel);
     if (m_pages->currentIndex() == SelfCheck)
         m_selfCheck->setContext(activeView(), m_ranetModelIndexSpinBox->value(), available && !m_loading);
     const bool project = m_pages->currentIndex() == Files;
-    m_modeRail->setVisible(loaded && (m_pages->currentIndex() == Panel || m_pages->currentIndex() == Network));
-    m_footer->setVisible(!project);
+    m_modeRail->setVisible(loaded && (panel || m_pages->currentIndex() == Network));
+    m_footer->setVisible(expanded && !project);
     updateProject();
     const bool choosing = !m_connected && m_pages->currentIndex() == Network && m_target != Mode::Simulation;
     m_modeLabel->setText(choosing ? tr("Выберите режим") : tr("Режим"));
+    m_modeLabel->setVisible(expanded);
     const auto selectedMode = choosing ? m_target : mode;
     for (int i = 0; i < m_modes.size(); ++i) {
         m_modes[i]->setChecked(i == int(selectedMode) && (choosing || sim || m_connected));
         m_modes[i]->setEnabled(
             !scenario && !m_connecting && (i != int(Mode::Write) || !m_connected || (snap.writable() && m_writable > 0)));
     }
-    m_cycle->setVisible(sim && m_pages->currentIndex() == Panel);
+    m_cycle->setVisible(sim && panel);
     m_speed->setVisible(!scenario);
     m_pause->setVisible(!scenario);
     m_step->setVisible(!scenario);
-    m_openScenario->setVisible(!scenario);
+    m_openScenario->setVisible(expanded && !scenario);
     m_openScenario->setEnabled(available && activeView() == m_cabView && !m_cabView->channels().dynamic().isEmpty());
     m_pauseScenario->setVisible(scenario && !recording && !finished);
     m_pauseScenario->setText(paused ? tr("▶  Продолжить") : tr("Ⅱ  Пауза"));
@@ -645,6 +651,7 @@ void MainWindow::updateStatus()
             : sim && m_bridge->simulationPaused() ? tr("Пауза. Нажмите «Шаг», чтобы сменить положение приборов.")
             : sim ? tr("Приборы меняются сами. Нажмите на прибор, чтобы узнать его состояние.")
             : !m_connected ? tr("Начните с имитации или выберите «Чтение» для подключения.")
+            : mode == Mode::Read && !expanded ? tr("Приборы следуют за сигналами. Нажмите на прибор, чтобы увидеть его состояние.")
             : mode == Mode::Read ? tr("Приборы следуют за сигналами. Щёлкните по прибору, чтобы увидеть его ячейку.")
                                  : tr("Оранжевый контур — управление. Остальные приборы можно осмотреть. Команд — %1.").arg(m_writable));
     const auto role = recording ? "error" : blocked ? (snap.hasData() ? "warning" : "error")
@@ -660,7 +667,7 @@ void MainWindow::updateStatus()
             : blocked ? tr("●  Запись заблокирована")
             : sim ? (m_bridge->simulationPaused() ? tr("Ⅱ  Имитация на паузе") : tr("●  Имитация без стенда"))
             : !m_connected ? tr("○  Нет подключения")
-                           : (mode == Mode::Write ? tr("●  Запись") : tr("●  Чтение"))
+                           : (mode == Mode::Write ? tr("●  Управление") : tr("●  Чтение"))
                 + (snap.modelPid() ? tr("  ·  SIM") : isolated ? tr("  ·  тест") : tr("  ·  РАНЕТ")));
     m_status->setToolTip(reason);
     const auto bindingPath = activeBindings()->currentFilePath();
@@ -824,12 +831,32 @@ void MainWindow::refreshValues()
                 return;
             }
         }
-    } else if (m_bridge->operatingMode() == Mode::Simulation)
-        m_feedback->setText(tr("Шаг %1   ·   %2   ·   Ctrl + колесо для масштаба")
+    } else if (m_bridge->operatingMode() == Mode::Simulation) {
+        m_feedback->setText(m_settings->isChecked()
+            ? tr("Шаг %1   ·   %2   ·   Ctrl + колесо для масштаба")
                 .arg(m_bridge->simulationMs() / 1000 + 1)
-                .arg(m_bridge->simulationPaused() ? tr("пауза") : tr("автоматически")));
-    if (m_side->isHidden())
+                .arg(m_bridge->simulationPaused() ? tr("пауза") : tr("автоматически")) : QString());
+    }
+    const auto& snapshot = m_bridge->latestSnapshot();
+    const bool stale = m_connected && !snapshot.hasData() && m_bridge->operatingMode() != Mode::Simulation;
+    const auto* channel = view->channels().find(m_id, m_key);
+    m_readout->setVisible(m_side->isHidden());
+    if (m_side->isHidden()) {
+        QStringList parts { m_selection->text() };
+        if (auto* object = view->objectById(m_id); object && !m_key.isEmpty()) {
+            const auto value = object->property(m_key.toUtf8());
+            if (channel)
+                parts << channel->title;
+            if (stale)
+                parts << tr("Последнее значение");
+            parts << (channel ? channel->label(value) : value.toString());
+        }
+        parts.removeAll({});
+        const auto text = parts.join("   ·   ");
+        m_readout->setToolTip(text);
+        m_readout->setText(m_readout->fontMetrics().elidedText(text, Qt::ElideRight, m_readout->width()));
         return;
+    }
     QHash<QString, QString> values;
     values.reserve(m_components->rowCount());
     for (const auto& ch : view->channels().dynamic()) {
@@ -856,8 +883,6 @@ void MainWindow::refreshValues()
         if (auto* object = view->objectById(m_id))
             current = object->property(m_key.toUtf8()).toString();
     }
-    const auto& snapshot = m_bridge->latestSnapshot();
-    const bool stale = m_connected && !snapshot.hasData() && m_bridge->operatingMode() != Mode::Simulation;
     m_value->setText((stale ? tr("Последнее значение  ·  %1") : tr("На панели  ·  %1"))
         .arg(current.isEmpty() ? "—" : current));
     const auto b = activeBindings()->frameBinding(*view, snapshot, m_id, m_key);
@@ -869,7 +894,6 @@ void MainWindow::refreshValues()
     m_purpose->setVisible(!purpose.isEmpty());
     const auto mode = m_bridge->operatingMode();
     const bool test = snapshot.modelPid() && b.sourceName.startsWith("SIM/");
-    const auto* channel = view->channels().find(m_id, m_key);
     const auto command = test && mode == Mode::Write
         ? (!b.testWrite ? QString() : channel && channel->positions.isEmpty()
             ? tr("Вращайте колесо или потяните ручку") : tr("Нажмите и отпустите кнопку"))
@@ -889,6 +913,10 @@ void MainWindow::refreshValues()
     const auto style = QString("color: %1; font-weight:600;").arg(m_colors.value(tone).toString());
     if (m_action->styleSheet() != style)
         m_action->setStyleSheet(style);
+    if (!m_settings->isChecked()) {
+        m_details->hide();
+        return;
+    }
     const QString address = meta.isEmpty() ? QString() : tr("   ·   байт %1").arg(meta["address"].toString());
     QString access;
     if (!b.sourceName.isEmpty()) {

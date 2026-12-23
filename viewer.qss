@@ -20,6 +20,7 @@ QFrame#segments { background: @base@; border-radius: 7px; }
 QLabel { background: transparent; }
 QLabel#muted, QLabel#hint, QLabel#checkCoverage { color: @muted@; font-size: 9pt; }
 QLabel#sceneName, QLabel#name { font-weight: 600; }
+QLabel#instrumentReadout { color: @foreground@; font-weight: 600; padding: 3px 4px; }
 QLabel#heading { font-size: 17pt; font-weight: 700; }
 QLabel#connectionHint { color: @network@; font-size: 10pt; font-weight: 600; }
 QLabel#connectionChecks { font-size: 11pt; }
@@ -84,7 +85,9 @@ QToolTip { color: @foreground@; background: @surface@; border: 1px solid @outlin
 /* Navigation keeps its meaning across the project, panel and connection pages. */
 QLabel#sceneName { font-size: 15pt; font-weight: 700; }
 QLabel#state { font-size: 10pt; padding: 2px 6px; }
-QFrame#header QPushButton { font-size: 10.5pt; padding: 6px 10px; min-height: 24px; border-radius: 7px; font-weight: 600; }
+QFrame#header QPushButton { font-size: 10pt; padding: 5px 7px; min-height: 24px; border-radius: 7px; font-weight: 600; }
+QFrame#header QPushButton[nav="true"] { padding: 5px; }
+QFrame#header QPushButton#disconnectPanel { color: @error@; }
 QFrame#header QPushButton:hover { background: @hover@; }
 QFrame#header QPushButton#navFiles, QFrame#segments QPushButton#modeRead { color: @read@; background: rgba(67,145,250,0.10); }
 QFrame#header QPushButton#navSelfCheck, QFrame#header QPushButton#navPanel, QFrame#segments QPushButton#modeSimulation { color: @simulation@; background: rgba(26,186,141,0.10); }

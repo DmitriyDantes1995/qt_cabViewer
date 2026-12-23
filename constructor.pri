@@ -30,6 +30,7 @@ include($$sharedDir/third_party/clipper2/clipper2.pri)
 panelQml.prefix = /
 panelQml.base = $$editorDir
 panelQml.files = $$editorDir/icons/topbar/folder.svg \
+                 $$editorDir/icons/topbar/gear.svg \
                  $$editorDir/icons/topbar/play.svg \
                  $$editorDir/debug/import/ModelKab.rmp \
                  $$editorDir/BackgroundShapeInstance.qml \

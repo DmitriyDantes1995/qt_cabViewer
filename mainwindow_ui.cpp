@@ -31,6 +31,8 @@
 #include <QStyle>
 
 namespace {
+constexpr int formWidth = 1372;
+
 QPushButton* button(const QString& text, const char* name = {})
 {
     auto* b = new QPushButton(text);
@@ -133,6 +135,7 @@ void MainWindow::reloadAppearance()
         return result;
     };
     m_aircraft->setPixmap(icon("aircraft", "read").pixmap(28, 28));
+    m_settings->setIcon(icon("topbar/gear", "read"));
     m_nav[Files]->setIcon(icon("topbar/folder", "read"));
     m_nav[Panel]->setIcon(icon("cockpit", "simulation"));
     m_nav[Bindings]->setIcon(icon("links", "links"));
@@ -165,8 +168,8 @@ void MainWindow::setupUi()
         return box;
     };
     auto* nav = row("header");
-    nav->setContentsMargins(16, 12, 16, 12);
-    nav->setSpacing(7);
+    nav->setContentsMargins(12, 8, 12, 8);
+    nav->setSpacing(4);
     const QStringList pages { tr("Проект"), tr("Панель"), tr("Привязки"), tr("Инспектор"), tr("Самопроверка"), tr("РАНЕТ") };
     const QStringList tips {
         tr("Открыть сцену, проверить файлы и выбрать режим работы"),
@@ -210,6 +213,25 @@ void MainWindow::setupUi()
     nav->addWidget(m_status = label({}, "state"));
     nav->addSpacing(4);
     nav->addWidget(m_nav[Network]);
+    nav->addWidget(m_disconnect = button(tr("Отключить"), "disconnectPanel"));
+    connect(m_disconnect, &QPushButton::clicked, this, [this] {
+        if (m_connected && !m_connecting)
+            changeConnection();
+    });
+    nav->addWidget(m_settings = button(tr("Настройки"), "engineeringMode"));
+    m_settings->setCheckable(true);
+    const auto describeSettings = [this](bool expanded) {
+        m_settings->setText(expanded ? tr("Готово") : tr("Настройки"));
+        m_settings->setToolTip(expanded ? tr("Вернуться к панели и скрыть инженерные инструменты")
+                                        : tr("Проект, привязки, инспектор, самопроверка и настройки РАНЕТ"));
+    };
+    describeSettings(false);
+    connect(m_settings, &QPushButton::toggled, this, describeSettings);
+    connect(m_settings, &QPushButton::clicked, this, [this](bool expanded) {
+        if (expanded && m_bridge->operatingMode() == Mode::Write)
+            requestMode(Mode::Read);
+        showPage(expanded ? Page(m_pages->currentIndex()) : Panel);
+    });
 
     auto* modes = row("rail");
     m_modeRail = modes->parentWidget();
@@ -221,7 +243,7 @@ void MainWindow::setupUi()
     segments->setContentsMargins(2, 2, 2, 2);
     segments->setSpacing(2);
     modes->addWidget(group);
-    m_modes = { button(tr("Чтение"), "modeRead"), button(tr("Запись"), "modeWrite"),
+    m_modes = { button(tr("Чтение"), "modeRead"), button(tr("Управление"), "modeWrite"),
         button(tr("Имитация"), "modeSimulation") };
     const QStringList hints { tr("Показывать на панели изменения ячеек РАНЕТ"),
         tr("Отправлять команды щелчком по выделенному прибору"),
@@ -306,7 +328,7 @@ void MainWindow::setupUi()
         canvas->setObjectName("base");
         auto* content = new QHBoxLayout(canvas);
         content->setContentsMargins(0, 0, 0, 0);
-        form->setMaximumWidth(1372);
+        form->setMaximumWidth(formWidth);
         content->addWidget(form);
         scroll->setWidget(canvas);
         canvas->setAttribute(Qt::WA_StyledBackground, true);
@@ -314,7 +336,7 @@ void MainWindow::setupUi()
         m_pages->addWidget(scroll);
     };
     addForm(filesPage());
-    m_pages->addWidget(panelPage());
+    m_pages->addWidget(panelPage(nav));
     addForm(m_bindingEditor = new BindingEditorWidget(m_bridge, this));
     m_pages->addWidget(m_inspector = new PanelInspectorWidget(m_bridge));
     m_pages->addWidget(m_selfCheck = new SelfCheckWidget(m_bridge));
@@ -336,7 +358,7 @@ void MainWindow::setupUi()
     });
     addForm(networkPage());
     auto* previewBar = row("constructorBar");
-    previewBar->parentWidget()->setVisible(!m_constructorSession.isEmpty());
+    previewBar->parentWidget()->hide();
     auto* origin = label(tr("F6   ·   Constructor"), "fileTitle");
     previewBar->addWidget(origin);
     m_constructorStatus = label({}, "constructorStatus");
@@ -356,7 +378,7 @@ void MainWindow::setupUi()
     footer->addWidget(m_filename = label({}));
 }
 
-QWidget* MainWindow::panelPage()
+QWidget* MainWindow::panelPage(QHBoxLayout* header)
 {
     auto* page = new QWidget;
     auto* box = new QHBoxLayout(page);
@@ -367,10 +389,11 @@ QWidget* MainWindow::panelPage()
     box->addWidget(board, 1);
     auto* main = new QVBoxLayout(board);
     main->setContentsMargins(10, 8, 10, 5);
-    auto* controls = new QHBoxLayout;
+    m_panelTools = new QWidget;
+    auto* controls = new QHBoxLayout(m_panelTools);
     controls->setContentsMargins(0, 0, 0, 0);
     controls->setSpacing(4);
-    main->addLayout(controls);
+    header->insertWidget(header->indexOf(m_nav[Files]), m_panelTools, 0, Qt::AlignLeft);
     const auto action = [controls](const QString& text, const char* name) {
         auto* b = button(text, name);
         controls->addWidget(b);
@@ -414,18 +437,22 @@ QWidget* MainWindow::panelPage()
     m_panelButton = action(tr("↗ Окно"), "openPanel");
     m_panelButton->setToolTip(tr("Перенести панель в отдельное окно для второго монитора"));
     connect(m_panelButton, &QPushButton::clicked, this, &MainWindow::openCurrentSceneAsPanelWindow);
-    m_toggle = action(tr("Список"), "toggleSidebar");
-    m_toggle->setToolTip(tr("Показать или скрыть компоненты"));
+    m_toggle = action(tr("Приборы"), "toggleSidebar");
+    m_toggle->setToolTip(tr("Показать или скрыть список приборов · Ctrl+F для поиска"));
     m_toggle->setCheckable(true);
-    m_toggle->setChecked(true);
     main->addWidget(m_cabView, 1);
     m_return = button(tr("Вернуть панель из отдельного окна"), "returnPanel");
     main->addWidget(m_return, 0, Qt::AlignCenter);
     connect(m_return, &QPushButton::clicked, this, [this] { returnPanel(m_external); });
-    main->addWidget(m_feedback = label({}));
+    auto* info = new QHBoxLayout;
+    info->addWidget(m_readout = label({}, "instrumentReadout"), 1);
+    m_readout->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    info->addWidget(m_feedback = label({}));
+    main->addLayout(info);
     m_side = new QFrame;
     m_side->setObjectName("side");
     m_side->setFixedWidth(346);
+    m_side->hide();
     connect(m_toggle, &QPushButton::toggled, m_side, &QWidget::setVisible);
     connect(m_toggle, &QPushButton::toggled, this, &MainWindow::refreshValues);
     box->addWidget(m_side);
@@ -448,7 +475,7 @@ QWidget* MainWindow::panelPage()
     m_search->setClearButtonEnabled(true);
     m_search->setPlaceholderText(tr("Прибор или сигнал   ·   Ctrl+F"));
     sidebar->addWidget(m_search);
-    m_commandsOnly = new QCheckBox(tr("Только приборы с записью"));
+    m_commandsOnly = new QCheckBox(tr("Только управляемые приборы"));
     m_commandsOnly->setObjectName("commandsOnly");
     m_commandsOnly->hide();
     sidebar->addWidget(m_commandsOnly);
@@ -516,6 +543,17 @@ QWidget* MainWindow::panelPage()
     details->addWidget(m_details = label({}));
     details->addWidget(m_bind = button(tr("Открыть привязку  →"), "editComponent"));
     connect(m_bind, &QPushButton::clicked, this, &MainWindow::openBindingEditor);
+    // Keep a single set of zoom controls and shortcuts in both layouts.
+    connect(m_settings, &QPushButton::toggled, this, [this, header, main](bool expanded) {
+        // Do not let both toolbars contribute to the window's minimum width during the move.
+        m_panelTools->hide();
+        if (expanded)
+            main->insertWidget(0, m_panelTools);
+        else
+            header->insertWidget(header->indexOf(m_nav[Files]), m_panelTools, 0, Qt::AlignLeft);
+        m_toggle->setChecked(expanded);
+        updateConstructorBar();
+    });
     return page;
 }
 
@@ -818,17 +856,49 @@ void MainWindow::updateProject()
     }
 }
 
+void MainWindow::updateConnectionSummary(bool simple, bool writeTarget, int commands, bool matches)
+{
+    m_connectionInputs->setVisible(!simple);
+    m_connectionNote->setVisible(!simple);
+    m_connectionTitle->parentWidget()->setMaximumWidth(simple ? 620 : formWidth);
+    m_connectionTitle->setText(!simple ? tr("Подключение к РАНЕТ")
+        : writeTarget ? tr("Управление без стенда") : tr("Чтение без стенда"));
+    if (simple) {
+        m_check->setText(writeTarget
+            ? tr("Нажатия на выделенные приборы изменят тестовую память. Доступно команд — %1.").arg(commands)
+            : tr("Приборы будут показывать значения из тестовой памяти. Нажатие на прибор покажет его состояние."));
+        return;
+    }
+    const auto& snap = m_bridge->latestSnapshot();
+    QStringList indices;
+    for (int i : snap.modelIndices())
+        indices << QString::number(i);
+    const auto maps = snap.loadedRmpFileNames().join(", ");
+    m_check->setText(tr("<table cellspacing='6'>"
+                    "<tr><td>Карты сигналов</td><td><b>%1</b></td></tr>"
+                    "<tr><td>Индекс модели</td><td><b>%2</b> · %3</td></tr>"
+                    "<tr><td>Сигналы</td><td><b>%4</b></td></tr>"
+                    "<tr><td>Ошибки привязок</td><td><b>%5</b></td></tr>"
+                    "<tr><td>Команды записи</td><td><b>%6</b></td></tr></table>")
+        .arg(maps.isEmpty() ? tr("не выбраны") : maps.toHtmlEscaped(), indices.isEmpty() ? "—" : indices.join(", "),
+            !snap.sourceCount() ? tr("нет карты") : matches ? tr("совпадает") : tr("не совпадает"))
+        .arg(snap.sourceCount())
+        .arg(snap.sourceCount() ? QString::number(m_issues) : "—")
+        .arg(commands));
+}
+
 QWidget* MainWindow::networkPage()
 {
     auto* page = new QWidget;
     auto* layout = new QVBoxLayout(page);
     layout->setContentsMargins(26, 20, 26, 18);
     layout->setSpacing(16);
-    layout->addWidget(label(tr("Подключение к РАНЕТ"), "pageTitle"));
+    layout->addWidget(m_connectionTitle = label({}, "pageTitle"));
     auto* cards = new QHBoxLayout;
     cards->setSpacing(16);
     layout->addLayout(cards);
-    auto* inputs = section(cards, tr("1    Выберите источник"));
+    auto* inputs = section(cards, tr("Источник сигнала"));
+    m_connectionInputs = inputs->parentWidget();
     m_isolated = new QCheckBox(tr("Тестовая память  ·  без стенда"));
     m_isolated->setObjectName("isolated");
     m_isolated->setChecked(true);
@@ -858,13 +928,13 @@ QWidget* MainWindow::networkPage()
     inputs->addWidget(files);
     inputs->addStretch();
     connect(files, &QPushButton::clicked, this, [this] { showPage(Files); });
-    auto* checks = section(cards, tr("2    Проверьте данные"));
+    auto* checks = section(cards, tr("Перед подключением"));
     m_check = label({}, "connectionChecks");
     m_check->setTextFormat(Qt::RichText);
     m_check->setWordWrap(true);
     checks->addWidget(m_check);
-    checks->addStretch();
     checks->addWidget(m_ranetStatusLabel = label({}, "connectionHint"));
+    checks->setAlignment(Qt::AlignTop);
     m_ranetStatusLabel->setWordWrap(true);
     m_ranetConnectionButton = button({}, "ranetConnection");
     m_ranetConnectionButton->setProperty("primary", true);
@@ -873,12 +943,12 @@ QWidget* MainWindow::networkPage()
     connect(m_ranetModelIndexSpinBox, &QSpinBox::valueChanged, this, &MainWindow::updateStatus);
     connect(m_ranetMemoryNameEdit, &QLineEdit::textChanged, this, &MainWindow::updateStatus);
     connect(m_isolated, &QCheckBox::toggled, this, &MainWindow::updateAccess);
-    auto* note = label(!m_isolatedLaunch
+    m_connectionNote = label(!m_isolatedLaunch
             ? tr("Подключение к стенду доступно только после отключения тестовой памяти. Запись включается "
                  "отдельно.")
             : tr("Изолированный запуск. Подключение к настоящему стенду заблокировано."), "purpose");
-    note->setWordWrap(true);
-    layout->addWidget(note);
+    m_connectionNote->setWordWrap(true);
+    layout->addWidget(m_connectionNote);
     layout->addStretch();
     return page;
 }

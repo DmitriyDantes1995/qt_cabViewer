@@ -10,6 +10,7 @@ class SelfCheckWidget;
 class PanelScenario;
 class ScenarioEditor;
 class QLabel;
+class QHBoxLayout;
 class QPushButton;
 class QLineEdit;
 class QSpinBox;
@@ -72,6 +73,9 @@ private:
 
     QStackedWidget* m_pages;
     QList<QPushButton*> m_nav, m_modes;
+    QPushButton *m_settings, *m_disconnect;
+    QWidget *m_panelTools, *m_connectionInputs;
+    QLabel *m_readout, *m_connectionTitle, *m_connectionNote;
     QLabel *m_title, *m_modeLabel, *m_help, *m_status, *m_count, *m_filename, *m_zoom, *m_total;
     struct ProjectFile {
         QLabel *state, *name, *path;
@@ -110,7 +114,7 @@ private:
     SelfCheckWidget* m_selfCheck;
 
     void setupUi();
-    QWidget* panelPage();
+    QWidget* panelPage(QHBoxLayout* header);
     QWidget* filesPage();
     QWidget* networkPage();
     void showPage(Page page);
@@ -119,6 +123,7 @@ private:
     void changeConnection();
     void updateAccess();
     void updateStatus();
+    void updateConnectionSummary(bool simple, bool writeTarget, int commands, bool matches);
     void rebuildComponents();
     void selectComponent(const QString& id, const QString& property = {});
     SimplifiedCabView* activeView() const;

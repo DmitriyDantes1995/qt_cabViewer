@@ -245,7 +245,7 @@ void PanelInspectorWidget::setupJournal(QVBoxLayout* page)
         table->setVisible(visible);
         empty->setVisible(!visible);
         empty->setText(count ? tr("Совпадений нет. Измените запрос.")
-            : tr("Команд пока нет. В режиме «Запись» нажмите на выделенный прибор.\n"
+            : tr("Команд пока нет. В режиме «Управление» нажмите на выделенный прибор.\n"
                  "Чтение и имитация не отправляют команды."));
         m_journal->setText(m_journal->isChecked() ? tr("← К сигналам") : tr("Журнал команд   %1").arg(count));
         details->setText(table->currentIndex().data(Qt::ToolTipRole).toString().replace('\n', "   ·   "));
