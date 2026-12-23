@@ -440,14 +440,35 @@ void ReadRanet::updateSimulatedFrame()
     const int phase = tick % 12;
     const bool lit = (tick / 3) % 2;
     if (m_automatic) {
+        // Generate inputs only during observation. In control mode the user's
+        // button edges and detents must survive subsequent model frames.
+        for (auto it = m_sources.cbegin(); it != m_sources.cend(); ++it) {
+            const auto& name = it.key();
+            if (name.endsWith("_kab2"))
+                continue;
+            if (it->type == "bit" && it->bitLength == 1
+                && (name.startsWith("btn_") || name.startsWith("tbl_")))
+                signal(name, (tick + it->offset) % 2);
+            else if (it->type == "uint16" && name.startsWith("rst_"))
+                signal(name, qRound(65535 * sweep));
+        }
+        signal("tbl_purdeltah", tick % 11);
+        signal("tbl_purmode", tick % 7);
+        signal("tbl_ilsindic", tick % 6);
+        signal("tbl_sdumode", tick % 3);
+        signal("tbl_rls_mode", tick % 4);
+        signal("tbl_rls_litera_rls", tick % 6);
+        signal("btn_nav_mode", tick % 7);
+        signal("tbl_sau_m", tick % 4);
+        signal("tbl_arkch", tick % 9);
+        signal("tgl_spo_mode", tick % 11);
+        signal("tbl_tks_mode", tick % 4);
+        signal("tbl_tks_rang", tick % 3);
         signal("tbl_gears", phase >= 3 && phase < 9);
         signal("tbl_trimrp", (tick / 2) % 3);
         signal("tbl_nearfarndb", (tick / 2 + 1) % 3);
         signal("tbl_leading_edge", (tick / 2 + 2) % 3);
         signal("tbl_psrkompl", tick % 5);
-        signal("rst_nsc_bright", qRound(65535 * sweep));
-        signal("rst_psrbase", qRound(65535 * sweep));
-        signal("rst_psrpowertp", qRound(65535 * sweep));
         signal("btn_puemergjet", phase == 7);
         signal("tbl_pu_reservlaunch", phase == 5);
         signal("btn_vk", phase == 1);
@@ -460,6 +481,13 @@ void ReadRanet::updateSimulatedFrame()
                                 "tbl_psrmaster", "tbl_puexpl", "tbl_r73cool"})
             signal(name, ((tick + shift++) / 2) % 2);
     }
+    signal("arr_ksh", 0.5 + 2.5 * sweep);
+    signal("lmp_rs2ch", 1 + tick % 20);
+    signal("lmp_rs1ch", 1 + tick % 20);
+    signal("lmp_aimwave", 1 + tick % 40);
+    signal("lmp_aimcode", 1 + tick % 20);
+    signal("lmp_aimcarry", 1 + tick % 8);
+    signal("lmp_navchk", 1 + tick % 176);
     signal("blk_pi_mode", tick % 7);
     signal("blk_pi_reserve1", (tick + 2) % 7);
     signal("blk_pi_reserve2", (tick + 4) % 7);

@@ -29,7 +29,10 @@ QList<ReadRanet::TestChannel> BindingManager::testChannels(const SimplifiedCabVi
         // Leave incomplete real instruments visible in the audit. Display
         // buttons can share a device with individually configured channels.
         const auto* item = view.objectById(ch.id);
-        if (configured.contains(ch.id) && !item->property("supportsWindowCapture").toBool())
+        // The guard is a separate mechanical part with no electrical signal.
+        const bool cover = item->property("my_type").toString() == "GuardedControl"
+            && (ch.key == "cover" || ch.key == "guardOpen");
+        if (configured.contains(ch.id) && !cover && !item->property("supportsWindowCapture").toBool())
             continue;
         // Never replace a saved link, even when it points at a missing signal.
         if (!lookup(ch.id, ch.key).sourceName.isEmpty())
@@ -285,8 +288,10 @@ QString BindingManager::issue(
         return tr("Тестовая запись требует запрета записи в реальную память.");
     if (b.canWrite(true)) {
         if (type == "uint16" && b.testWrite && b.readOnly) {
+            // SceneChannels enumerates short numeric ranges for the demo too.
+            // A scaled numeric step still maps linearly if it spans at least one ADC code.
             if (b.rawCodes.isEmpty()
-                && (!ch || !ch->positions.isEmpty() || ch->minimum < 0
+                && (!ch || (!ch->positions.isEmpty() && (b.scale == 1 || ch->step < b.scale)) || ch->minimum < 0
                     || ch->maximum / b.scale > 65535.000001))
                 return tr("Для регулятора нужны коды положений или действительный масштаб 0…65535.");
         } else if (type != "float" && type != "bit")

@@ -12,7 +12,7 @@ SOURCES += \
     bindingmanager.cpp \
     main.cpp \
     mainwindow.cpp panelscenario.cpp scenarioeditor.cpp \
-    mainwindow_ui.cpp \
+    mainwindow_project.cpp mainwindow_ui.cpp \
     modeldatabridge.cpp \
     commandlogmodel.cpp \
     panelinspectormodel.cpp \

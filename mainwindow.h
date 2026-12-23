@@ -33,6 +33,8 @@ public:
     ~MainWindow();
     bool loadScene(const QString& filePath);
     SceneWindow* openPanel(const QString& filePath);
+    QString saveCabinProject(const QString& path);
+    QString loadCabinProject(const QString& path);
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -81,7 +83,8 @@ private:
     QWidget *m_panelTools, *m_connectionInputs;
     QWidget* m_windowBar;
     QLabel* m_windowSummary;
-    QPushButton *m_addPanel, *m_addProjectPanel;
+    QPushButton *m_addPanel, *m_addProjectPanel, *m_saveCabin;
+    QString m_projectFile;
     QLabel *m_signal, *m_connectionTitle, *m_connectionNote, *m_sourceDetails;
     QLabel *m_title, *m_modeLabel, *m_help, *m_status, *m_count, *m_filename, *m_zoom, *m_total;
     struct ProjectFile {
@@ -125,6 +128,11 @@ private:
     QWidget* homePage();
     void updateHome();
     void openCabin(const QString& path);
+    void rememberCabin(const QString& path);
+    void saveCabinAs();
+    SceneWindow* preparePanel(const QString& scene, const QString& library, const QString& bindings,
+                              bool transfer = false);
+    void attachPanel(SceneWindow* panel);
     QString demoScene() const;
     QWidget* panelPage(QHBoxLayout* header);
     QWidget* filesPage();

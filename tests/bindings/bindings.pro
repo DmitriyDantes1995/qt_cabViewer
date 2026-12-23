@@ -8,7 +8,7 @@ SOURCES += ../../panelinspectormodel.cpp ../../commandlogmodel.cpp
 HEADERS += ../../panelinspectormodel.h ../../commandlogmodel.h
 
 SOURCES += tst_bindings.cpp \
-    ../../bindingmanager.cpp ../../bindingeditorwidget.cpp ../../mainwindow.cpp ../../panelscenario.cpp ../../scenarioeditor.cpp ../../mainwindow_ui.cpp \
+    ../../bindingmanager.cpp ../../bindingeditorwidget.cpp ../../mainwindow.cpp ../../panelscenario.cpp ../../scenarioeditor.cpp ../../mainwindow_project.cpp ../../mainwindow_ui.cpp \
     ../../modeldatabridge.cpp \
     ../../simplifielcabview.cpp ../../scenewindow.cpp ../../panelinspectorwidget.cpp ../../panelcheck.cpp ../../panelcheckreport.cpp ../../selfcheckwidget.cpp \
     $$sharedDir/componentlibrarysettings.cpp

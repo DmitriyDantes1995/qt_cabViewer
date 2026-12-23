@@ -42,7 +42,8 @@ public:
     explicit SimplifiedCabView(QWidget *parent = nullptr);
     ~SimplifiedCabView();
 
-    bool loadJsonScene(const QString& path, BindingManager* bindings = nullptr);
+    bool loadJsonScene(const QString& path, BindingManager* bindings = nullptr,
+                       const QString& bindingFile = {});
     bool loadSceneCopy(const SimplifiedCabView& source);
     QString scenePath() const { return m_sceneFilePath; }
     const SceneChannels& channels() const { return m_channels; }
@@ -112,7 +113,8 @@ private:
     double m_fitZoom = 1.0;
     struct PendingScene;
     QVector<QJsonObject> m_sceneRecords;
-    bool restoreScene(const QString& path, const QVector<QJsonObject>& objects, BindingManager* bindings);
+    bool restoreScene(const QString& path, const QVector<QJsonObject>& objects,
+                      BindingManager* bindings, const QString& bindingFile = {});
     bool sceneError(const QString& path, const QStringList& errors);
     void createObject(const QJsonObject& obj, PendingScene& scene);
     void activateObject(QQuickItem* item);

@@ -200,7 +200,8 @@ struct SimplifiedCabView::PendingScene
     qreal backgroundOpacity = 1;
 };
 
-bool SimplifiedCabView::loadJsonScene(const QString& path, BindingManager* bindings)
+bool SimplifiedCabView::loadJsonScene(const QString& path, BindingManager* bindings,
+                                      const QString& bindingFile)
 {
     QString error;
     const auto groups = SceneFile::read(path, error);
@@ -221,7 +222,7 @@ bool SimplifiedCabView::loadJsonScene(const QString& path, BindingManager* bindi
     std::stable_sort(objects.begin(), objects.end(), [](const QJsonObject &a, const QJsonObject &b) {
         return a["stackingOrder"].toInt() < b["stackingOrder"].toInt();
     });
-    return restoreScene(path, objects, bindings);
+    return restoreScene(path, objects, bindings, bindingFile);
 }
 
 bool SimplifiedCabView::loadSceneCopy(const SimplifiedCabView& source)
@@ -241,7 +242,8 @@ bool SimplifiedCabView::sceneError(const QString& path, const QStringList& error
     return false;
 }
 
-bool SimplifiedCabView::restoreScene(const QString& path, const QVector<QJsonObject>& objects, BindingManager* bindings)
+bool SimplifiedCabView::restoreScene(const QString& path, const QVector<QJsonObject>& objects,
+                                     BindingManager* bindings, const QString& bindingFile)
 {
     if (!m_rootItem)
         return sceneError(path, {tr("Область сцены ещё не готова.")});
@@ -266,8 +268,15 @@ bool SimplifiedCabView::restoreScene(const QString& path, const QVector<QJsonObj
     if (bindings) {
         // sceneChanged publishes the new objects and their bindings as one transaction.
         const QSignalBlocker staging(bindings);
-        if (!bindings->loadForScene(scene.filePath))
-            return rejectPending({SceneFile::bindingsPath(QFileInfo(scene.filePath)) + ": " + bindings->lastError()});
+        if (bindingFile.isEmpty()) {
+            if (!bindings->loadForScene(scene.filePath))
+                return rejectPending({SceneFile::bindingsPath(QFileInfo(scene.filePath)) + ": " + bindings->lastError()});
+        } else {
+            BindingManager document;
+            if (!document.loadFromJson(bindingFile))
+                return rejectPending({bindingFile + ": " + document.lastError()});
+            bindings->swapDocument(document);
+        }
     }
 
     QQuickItem* sceneParent = m_sceneContentItem ? m_sceneContentItem : m_rootItem;

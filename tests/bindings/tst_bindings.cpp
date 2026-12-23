@@ -267,6 +267,7 @@ private slots:
     void sidePanelCoverage_data();
     void sidePanelCoverage();
     void commonCabinMode();
+    void su27CabinProject();
     void operatorMustRearmAfterLostHeartbeat();
     void operatorPicksFrontInstrumentWhenGaugesOverlap();
     void simulationUsesGaugeCalibrationWhenSchemaHasNoLimits();
@@ -1558,6 +1559,110 @@ void BindingsTest::commonCabinMode()
     QVERIFY(!views->isVisible());
     QVERIFY(!QFile::exists(tmp.filePath("Left.bindings.json")));
     QVERIFY(!QFile::exists(tmp.filePath("Right.bindings.json")));
+    QVERIFY(errors.messages.isEmpty());
+}
+
+void BindingsTest::su27CabinProject()
+{
+    IsolatedSettings isolated;
+    QVERIFY(isolated.valid());
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const auto path = QStringLiteral(TEST_WORKSPACE_ROOT "/confJson/Su27UB.cabin");
+    const auto saved = tmp.filePath("Кабина 1.cabin");
+    const auto library = QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary");
+    DismissSceneErrors errors;
+    MainWindow window(nullptr, {path, library, {}});
+    window.show();
+    auto* bridge = window.findChild<ModelDataBridge*>();
+    auto* views = window.findChild<QComboBox*>("activePanel");
+    auto button = [&](const char* id){ return window.findChild<QPushButton*>(id); };
+    using Mode = ModelDataBridge::OperatingMode;
+    const auto& frame = bridge->latestSnapshot();
+    QCOMPARE(views->count(), 3);
+    QTRY_VERIFY(frame.hasSource("tbl_gears"));
+    QCOMPARE(bridge->operatingMode(), Mode::Simulation);
+    QVERIFY(!frame.hasData());
+    auto view = [&](int row){ return bridge->cabViewByName(views->itemData(row).toString()); };
+    int total = 0, assigned = 0;
+    QStringList issues;
+    for (int i = 0; i < 3; ++i) {
+        auto* panel = view(i);
+        auto* links = bridge->bindingsForView(panel);
+        total += panel->channels().dynamic().size();
+        assigned += links->bindings().size();
+        for (const auto& b : links->bindings()) {
+            const auto issue = links->issue(b, panel, frame);
+            if (!issue.isEmpty()) issues << b.objectId + "." + b.propertyName + " " + b.sourceName + " " + issue;
+            if (i) {
+                QVERIFY(b.readOnly);
+                QVERIFY(panel->channels().find(b.objectId, b.propertyName));
+            }
+        }
+    }
+    qInfo() << "Cabin" << total << "bound" << assigned << "SIM" << bridge->testChannels().size();
+    QVERIFY2(issues.isEmpty(), qPrintable(issues.join('\n')));
+    QCOMPARE(total, 391);
+    QCOMPARE(assigned, 236);
+    const auto volume = bridge->bindingsForView(view(2))->lookup("KnurledKnob_2", "value");
+    QCOMPARE(volume.toSource(1.0, true).toDouble(), 65535.0);
+    QVERIFY(!volume.toSource(1.0, false).isValid());
+    QCOMPARE(assigned + bridge->testChannels().size(), total);
+    view(1)->window()->resize(710, 584);
+    const auto boardSize = view(1)->window()->size();
+    const auto result = window.saveCabinProject(saved);
+    QVERIFY2(result.isEmpty(), qPrintable(result));
+    const auto bytes = readFile(saved);
+    QVERIFY(!bytes.contains("C:/Projects"));
+    QVERIFY(!bytes.contains("SIM/"));
+    auto invalid = bytes;
+    invalid.replace("right_Draft101.json", "absent.json");
+    const auto bad = tmp.filePath("bad.cabin");
+    QVERIFY(writeFile(bad, invalid));
+    auto* before = view(1);
+    QVERIFY(!window.loadCabinProject(bad).isEmpty());
+    QCOMPARE(view(1), before);
+    view(1)->window()->resize(745, 520);
+    const auto reloaded = window.loadCabinProject(saved);
+    QVERIFY2(reloaded.isEmpty(), qPrintable(reloaded));
+    QCOMPARE(views->count(), 3);
+    QCOMPARE(view(1)->window()->size(), boardSize);
+    button("modeRead")->click();
+    QVERIFY(window.findChild<QCheckBox*>("separateModel")->isChecked());
+    QTRY_VERIFY(button("ranetConnection")->isEnabled());
+    QVERIFY(frame.hasSource("tbl_gears"));
+    button("ranetConnection")->click();
+    QTRY_VERIFY_WITH_TIMEOUT(frame.modelPid() > 0 && frame.hasData(), 7000);
+    const auto read = [&]{ return view(2)->objectById("RoundButton_2")->property("value").toInt(); };
+    const int first = read();
+    QTRY_VERIFY_WITH_TIMEOUT(read() != first, 3500);
+    QCOMPARE(read(), frame.readValue("btn_lamptest").toInt());
+    button("modeWrite")->click();
+    QTRY_COMPARE(bridge->operatingMode(), Mode::Write);
+    for (int row : {1, 2}) {
+        auto* panel = view(row);
+        const auto id = row == 1 ? "RoundButton_1" : "RoundButton_2";
+        const auto source = row == 1 ? "btn_saureset" : "btn_lamptest";
+        panel->fitPanel();
+        QVERIFY(panel->writable(id));
+        auto* item = qobject_cast<QQuickItem*>(panel->objectById(id));
+        const auto point = item->mapToScene(item->boundingRect().center()).toPoint();
+        auto* quick = panel->findChild<QQuickWidget*>();
+        QTest::mousePress(quick, Qt::LeftButton, {}, point);
+        QTRY_VERIFY(frame.readValue(source).toBool());
+        QTest::mouseRelease(quick, Qt::LeftButton, {}, point);
+        QTRY_VERIFY(!frame.readValue(source).toBool());
+    }
+    QCOMPARE(bridge->commandLog()->rowCount(), 4);
+    button("engineeringMode")->click();
+    button("navInspector")->click();
+    auto* model = window.findChild<PanelInspectorModel*>();
+    QTRY_COMPARE(model->rowCount(), total);
+    QCOMPARE(model->count(PanelInspectorModel::Errors), 0);
+    QCOMPARE(model->count(PanelInspectorModel::Linked), assigned);
+    button("inspectAudit")->click();
+    QCOMPARE(model->count(PanelInspectorModel::Writable), 7);
+    QCOMPARE(model->count(PanelInspectorModel::Unlinked), total - assigned);
     QVERIFY(errors.messages.isEmpty());
 }
 

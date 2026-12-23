@@ -212,7 +212,16 @@ void MainWindow::setupUi()
     nav->addWidget(separator);
     nav->addSpacing(4);
     nav->addWidget(m_cabins = button(tr("Кабины"), "cabins"));
-    connect(m_cabins, &QPushButton::clicked, this, [this] { showPage(Home); });
+    connect(m_cabins, &QPushButton::clicked, this, [this] {
+        if (m_panels.isEmpty()) {
+            showPage(Home);
+            return;
+        }
+        const auto file = QFileDialog::getOpenFileName(this, tr("Открыть кабину"),
+            QFileInfo(m_projectFile).absolutePath(), tr("Кабины Viewer (*.cabin)"));
+        if (!file.isEmpty())
+            openCabin(file);
+    });
     for (int page = Files; page < Network; ++page)
         nav->addWidget(m_nav[page]);
     nav->addWidget(m_status = label({}, "state"), 1);
@@ -653,7 +662,7 @@ QWidget* MainWindow::homePage()
         actions->addLayout(column, 1);
     };
     option(m_openCabin = button(tr("Открыть кабину"), "openCabin"),
-           tr("Файл сцены из Constructor (.json)"));
+           tr("Кабина Viewer (.cabin) или сцена Constructor (.json)"));
     option(m_demo = button(tr("Запустить демонстрацию"), "demoCabin"),
            tr("Су-27УБ · приборы переключаются сами"));
     connect(m_openCabin, &QPushButton::clicked, this, &MainWindow::onLoadJson);
@@ -694,6 +703,8 @@ QWidget* MainWindow::filesPage()
     m_showPaths->setObjectName("showPaths");
     m_showPaths->setCursor(Qt::PointingHandCursor);
     heading->addWidget(m_showPaths);
+    heading->addWidget(m_saveCabin = button(tr("Сохранить кабину…"), "saveCabin"));
+    connect(m_saveCabin, &QPushButton::clicked, this, &MainWindow::saveCabinAs);
     connect(m_showPaths, &QCheckBox::toggled, this, &MainWindow::updateProject);
 
     auto* columns = new QHBoxLayout;
@@ -759,7 +770,7 @@ QWidget* MainWindow::filesPage()
         tr("Укажите общую с Конструктором папку ComponentLibrary. В ней хранятся приборы."));
     connect(m_libraryFile.browse, &QPushButton::clicked, this, &MainWindow::selectComponentLibrary);
     connect(&m_library, &ComponentLibrarySettings::libraryPathChanged, this, &MainWindow::updateProject);
-    file(scene, m_sceneFile, tr("Сцена кабины"), tr("Открыть сцену"), "chooseScene",
+    file(scene, m_sceneFile, tr("Сцена кабины"), tr("Открыть…"), "chooseScene",
         tr("Выберите JSON из Конструктора. Viewer автоматически откроет соседний файл привязок."));
     m_sceneFile.path->setObjectName("scenePath");
     connect(m_sceneFile.browse, &QPushButton::clicked, this, &MainWindow::onLoadJson);
@@ -794,8 +805,10 @@ QWidget* MainWindow::filesPage()
     connect(m_mapFile.browse, &QPushButton::clicked, this, [this] {
         const auto files = QFileDialog::getOpenFileNames(this, tr("Выберите одну или несколько карт"),
             QFileInfo(m_loadedRmpPaths.value(0)).absolutePath(), tr("Карты РАНЕТ (*.rmp)"));
-        if (!files.isEmpty())
+        if (!files.isEmpty()) {
+            m_projectFile.clear();
             loadMaps(files);
+        }
     });
     file(signalsCard, m_bindingFile, tr("Привязки приборов"), tr("Открыть JSON"), "chooseBindings",
         tr("Выберите файл .bindings.json, который связывает приборы с ячейками РАНЕТ."));
@@ -928,17 +941,24 @@ void MainWindow::updateProject()
     m_exportBindings->setEnabled(!activeBindings()->currentFilePath().isEmpty() || unsaved);
     if (unsaved)
         m_bindingFile.name->setText(m_bindingFile.name->text() + tr("  ·  изменения не сохранены"));
-    m_sceneFile.browse->setEnabled(!library.isEmpty() && !m_connecting && !m_connected);
+    m_sceneFile.browse->setEnabled(!m_loading && !m_connecting && !m_connected);
+    m_saveCabin->setEnabled(loaded && !m_loading && !m_connecting && m_constructorSession.isEmpty());
+    m_saveCabin->setToolTip(m_constructorSession.isEmpty()
+        ? tr("Сохранить состав кабины, расположение окон и ссылки на файлы. Сами файлы остаются на месте.")
+        : tr("Откройте сохранённую сцену в самостоятельном Viewer, чтобы собрать кабину."));
     m_bindingFile.browse->setEnabled(loaded);
     styleFlag(m_libraryFile.browse, "primary", library.isEmpty());
     styleFlag(m_sceneFile.browse, "primary", !library.isEmpty() && !loaded);
     const bool active = m_bridge->operatingMode() == Mode::Simulation;
-    m_projectHint->setText(library.isEmpty() ? tr("Сначала укажите папку с приборами из Конструктора.")
+    m_projectHint->setText(library.isEmpty() ? tr("Откройте файл кабины или укажите папку с приборами из Конструктора.")
         : !loaded ? tr("Откройте сцену кабины. Для демонстрации больше ничего не потребуется.")
         : m_issues ? tr("Проверьте ошибки в «Диагностике». Демонстрация доступна без подключения.")
         : !mapped ? tr("Можно запустить демонстрацию. Для обмена с РАНЕТ добавьте карту сигналов.")
         : !hasBindings ? tr("Для обмена с РАНЕТ откройте файл привязок или создайте связи в разделе «Привязки».")
         : tr("Файлы загружены. Запустите демонстрацию без стенда или выберите режим обмена с РАНЕТ."));
+    if (!m_projectFile.isEmpty())
+        m_projectHint->setText((paths ? QDir::toNativeSeparators(m_projectFile) : QFileInfo(m_projectFile).fileName())
+            + "   ·   " + m_projectHint->text());
     const auto summary = tr("Сигналов %1   ·   Привязок %2").arg(snapshot.sourceCount()).arg(activeBindings()->bindings().size());
     QStringList names = snapshot.ambiguousNames().values();
     m_catalogStatus->setText(m_loading ? tr("Проверяем карты…")

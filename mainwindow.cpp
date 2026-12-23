@@ -236,6 +236,12 @@ MainWindow::MainWindow(QWidget* parent, const Simulation& simulation)
     if (!m_isolatedLaunch) {
         restoreSession();
         showPage(m_cabView->scenePath().isEmpty() && m_panels.isEmpty() ? Home : Panel);
+    } else if (simulation.scene.endsWith(".cabin", Qt::CaseInsensitive) && simulation.session.isEmpty()) {
+        const auto error = loadCabinProject(simulation.scene);
+        if (!error.isEmpty()) {
+            showPage(Files);
+            QMessageBox::warning(this, tr("Открытие кабины"), error);
+        }
     } else {
         // Only the original --simulate-su27 shortcut uses the built-in scene name.
         const auto scene = simulation.scene.isEmpty()
@@ -650,8 +656,8 @@ void MainWindow::updateStatus()
     m_settings->setEnabled(canNavigate);
     m_cabins->setVisible(!expanded && panel && !m_isolatedLaunch && available);
     const bool multiple = !m_panels.isEmpty();
-    m_cabins->setEnabled(!m_loading && !multiple);
-    m_cabins->setToolTip(multiple ? tr("Сначала закройте дополнительные панели или верните основную в Viewer")
+    m_cabins->setEnabled(!m_loading && !scenario);
+    m_cabins->setToolTip(multiple ? tr("Открыть другой проект кабины (.cabin) во всех окнах")
                                    : tr("Открыть другую кабину или недавний проект"));
     if (home)
         updateHome();
@@ -1062,6 +1068,7 @@ void MainWindow::loadBindingsManually()
         showBindingsError(tr("Не удалось открыть привязки."), fileName);
         return;
     }
+    m_projectFile.clear();
     settings.setValue("lastBindingsDir", QFileInfo(fileName).absolutePath());
     rebuildComponents();
 }
@@ -1084,6 +1091,7 @@ void MainWindow::exportBindingsAs()
     const bool ok = copy ? activeBindings()->exportCopy(fileName) : activeBindings()->saveToJson(fileName);
 
     if (ok) {
+        if (!copy) m_projectFile.clear();
         settings.setValue("lastBindingsDir", QFileInfo(fileName).absolutePath());
         qDebug() << "Bindings saved as:" << fileName;
     } else {
@@ -1145,38 +1153,47 @@ SceneWindow* MainWindow::createPanelWindow(const QString& scenePath, bool transf
     for (auto* panel : m_panels)
         if (QFileInfo(panel->scenePath()) == QFileInfo(scenePath))
             return panel;
-    QString viewName = QString("External View %1").arg(m_externalSceneCounter + 1);
+    auto* window = preparePanel(scenePath, transfer ? m_cabView->componentLibraryPath()
+        : libraryForScene(QFileInfo(scenePath), m_library.libraryPath()), {}, transfer);
+    if (!window)
+        return nullptr;
+    const auto key = QString::fromUtf8(scenePath.toUtf8().toBase64());
+    const auto geometry = viewerSettings().value("panelWindows/" + key + "/geometry").toByteArray();
+    if (!geometry.isEmpty())
+        window->restoreGeometry(geometry);
+    m_projectFile.clear();
+    attachPanel(window);
+    return window;
+}
 
-    auto* window = new SceneWindow(viewName);
+SceneWindow* MainWindow::preparePanel(const QString& scene, const QString& library,
+                                      const QString& bindings, bool transfer)
+{
+    auto* window = new SceneWindow(QString("External View %1").arg(++m_externalSceneCounter));
     window->setPalette(palette());
     window->setStyleSheet(styleSheet());
     window->setAttribute(Qt::WA_DeleteOnClose);
     window->setBridge(m_bridge);
     bindViewSettings(window->cabView());
-    window->cabView()->setComponentLibraryPath(transfer ? m_cabView->componentLibraryPath()
-        : libraryForScene(QFileInfo(scenePath), m_library.libraryPath()));
-
-    QString safeKey = QString::fromUtf8(scenePath.toUtf8().toBase64());
-
-    auto settings = viewerSettings();
-    QByteArray geometry = settings.value("panelWindows/" + safeKey + "/geometry").toByteArray();
-
-    if (!geometry.isEmpty()) {
-        window->restoreGeometry(geometry);
-    }
-
-    const bool ok = window->loadScene(scenePath, transfer ? m_bridge->bindingsForView(m_cabView) : nullptr);
-
+    window->cabView()->setComponentLibraryPath(library);
+    const bool ok = transfer ? window->loadScene(scene, m_bridge->bindingsForView(m_cabView))
+        : window->cabView()->loadJsonScene(scene, window->bindingManager(), bindings);
     if (!ok) {
-        qDebug() << "Failed to load scene into SceneWindow:" << scenePath;
         delete window;
         return nullptr;
     }
-    ++m_externalSceneCounter;
-    m_panels.append(window);
-    connect(window, &QObject::destroyed, this, [this, window] { m_panels.removeOne(window); });
+    return window;
+}
 
-    m_bridge->addCabView(window->cabView(), viewName, window->bindingManager());
+void MainWindow::attachPanel(SceneWindow* window)
+{
+    m_panels.append(window);
+    connect(window, &QObject::destroyed, this, [this, window] {
+        if (m_panels.removeOne(window))
+            m_projectFile.clear();
+    });
+
+    m_bridge->addCabView(window->cabView(), window->viewName(), window->bindingManager());
 
     connect(window, &SceneWindow::returnRequested, this, [this, window] { returnPanel(window); });
     connect(
@@ -1191,8 +1208,6 @@ SceneWindow* MainWindow::createPanelWindow(const QString& scenePath, bool transf
     window->installEventFilter(this);
     window->setAttribute(Qt::WA_QuitOnClose, false);
     window->show();
-
-    return window;
 }
 
 void MainWindow::openCurrentSceneAsPanelWindow()
@@ -1252,8 +1267,26 @@ void MainWindow::updateHome()
     }
 }
 
+void MainWindow::rememberCabin(const QString& path)
+{
+    if (m_isolatedLaunch) return;
+    const QFileInfo file(path);
+    auto recent = recentScenes();
+    recent.removeAll(file.absoluteFilePath());
+    recent.prepend(file.absoluteFilePath());
+    auto settings = viewerSettings();
+    settings.setValue(kRecentScenes, recent.mid(0, m_recent.size()));
+    settings.setValue("lastSceneDir", file.absolutePath());
+}
+
 void MainWindow::openCabin(const QString& path)
 {
+    if (path.endsWith(".cabin", Qt::CaseInsensitive)) {
+        const auto error = loadCabinProject(path);
+        if (!error.isEmpty())
+            QMessageBox::warning(this, tr("Открытие кабины"), error);
+        return;
+    }
     if (m_isolatedLaunch || m_connected || m_connecting || m_loading || !m_panels.isEmpty())
         return;
     const QFileInfo scene(path);
@@ -1299,12 +1332,13 @@ void MainWindow::onLoadJson()
     QString lastDir = settings.value("lastSceneDir", "").toString();
 
     QString fileName = QFileDialog::getOpenFileName(
-        this, "Открыть сцену", lastDir, "JSON files (*.json);;All files (*.*)");
+        this, tr("Открыть кабину или сцену"), lastDir,
+        tr("Кабины и сцены (*.cabin *.json);;Кабины Viewer (*.cabin);;Сцены Constructor (*.json)"));
 
     if (fileName.isEmpty())
         return;
 
-    if (m_pages->currentIndex() == Home) {
+    if (m_pages->currentIndex() == Home || fileName.endsWith(".cabin", Qt::CaseInsensitive)) {
         openCabin(fileName);
     } else if (mayLeavePreview() && loadScene(fileName)) {
         showPage(Files);
@@ -1325,15 +1359,8 @@ bool MainWindow::loadScene(const QString& filePath)
         return false;
 
     m_scenario->reset();
-    if (!m_isolatedLaunch) {
-        const QFileInfo scene(filePath);
-        auto recent = recentScenes();
-        recent.removeAll(scene.absoluteFilePath());
-        recent.prepend(scene.absoluteFilePath());
-        auto settings = viewerSettings();
-        settings.setValue(kRecentScenes, recent.mid(0, m_recent.size()));
-        settings.setValue("lastSceneDir", scene.absolutePath());
-    }
+    m_projectFile.clear();
+    rememberCabin(filePath);
     m_viewName = "Main View";
     if (m_bridge->bindingsForView(m_cabView)->bindings().isEmpty() && testSource())
         m_separateModel->setChecked(true);
@@ -1368,6 +1395,7 @@ void MainWindow::saveSession()
         return;
     auto settings = viewerSettings();
 
+    settings.setValue("session/cabinProject", m_projectFile);
     settings.setValue("session/rmpPaths", m_loadedRmpPaths);
     settings.setValue("session/mainScenePath", m_cabView->scenePath());
     QStringList panelPaths;
@@ -1419,6 +1447,13 @@ void MainWindow::restoreSession()
 
     auto settings = viewerSettings();
 
+    const auto project = settings.value("session/cabinProject").toString();
+    if (!project.isEmpty()) {
+        const auto error = loadCabinProject(project);
+        if (!error.isEmpty())
+            QMessageBox::warning(this, tr("Восстановление кабины"), error);
+        return;
+    }
     const auto paths = settings.value("session/rmpPaths").toStringList();
     QString mainScenePath = settings.value("session/mainScenePath").toString();
     QStringList panelScenePaths = settings.value("session/panelScenePaths").toStringList();
@@ -1472,6 +1507,7 @@ void MainWindow::selectComponentLibrary()
             tr("Выберите папку ComponentLibrary с каталогами common_qml и elements. Проверьте доступ к настройкам."));
         return;
     }
+    m_projectFile.clear();
     // Re-selecting the shared library after a local override emits no libraryPathChanged.
     m_cabView->setComponentLibraryPath(m_library.libraryPath());
     updateProject();
