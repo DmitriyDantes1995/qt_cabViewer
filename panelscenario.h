@@ -32,7 +32,7 @@ public:
     void move(int row, int target);
     void remove(int row);
     void reset();
-    QString load(const QString& path);
+    QString load(const QString& path, Step* invalid = nullptr);
     QString save(const QString& path);
     bool start(bool record);
     void stop();
@@ -41,6 +41,7 @@ public:
 
 signals:
     void stateChanged();
+    void stepApplied(int index);
 
 private:
     SimplifiedCabView* const m_view;

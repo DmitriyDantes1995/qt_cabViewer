@@ -1,5 +1,10 @@
 #include "selfcheckwidget.h"
 #include <QButtonGroup>
+#include <QDateTime>
+#include <QFileDialog>
+#include <QJsonDocument>
+#include <QMenu>
+#include <QMessageBox>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
@@ -10,7 +15,7 @@
 #include <algorithm>
 
 namespace {
-enum Filter { All, Scenarios, Errors, Incomplete };
+enum Filter { All, Scenarios, Errors, Incomplete, Changes };
 }
 
 SelfCheckWidget::SelfCheckWidget(ModelDataBridge* bridge)
@@ -23,10 +28,37 @@ SelfCheckWidget::SelfCheckWidget(ModelDataBridge* bridge)
     auto* title = new QLabel(tr("Самопроверка"));
     title->setObjectName("heading");
     head->addWidget(title);
-    auto* note = new QLabel(tr("Копия сцены  ·  отдельная тестовая память  ·  без стенда"));
-    note->setObjectName("muted");
-    head->addWidget(note);
     head->addStretch();
+    const auto action = [head](const QString& text, const char* name) {
+        auto* button = new QPushButton(text);
+        button->setObjectName(name);
+        head->addWidget(button);
+        return button;
+    };
+    m_pick = action(tr("+ Сценарии…"), "checkFiles");
+    m_clear = action(tr("Убрать"), "checkClearFiles");
+    m_clear->setToolTip(tr("Убрать файлы из прогона. Сами файлы останутся на диске."));
+    m_compare = action(tr("Сравнить с JSON…"), "checkCompare");
+    m_export = action(tr("Отчёт"), "checkExport");
+    auto* menu = new QMenu(m_export);
+    menu->addAction(tr("Сохранить HTML для просмотра…"), this, [this] { exportReport(true); });
+    menu->addAction(tr("Сохранить JSON для сравнения…"), this, [this] { exportReport(false); });
+    m_export->setMenu(menu);
+    connect(m_pick, &QPushButton::clicked, this, [this] {
+        const auto files = QFileDialog::getOpenFileNames(this, tr("Выберите один или несколько сценариев"),
+            m_files.value(0), tr("Сценарии Viewer (*.scenario.json)"));
+        if (!files.isEmpty())
+            setScenarioFiles(files);
+    });
+    connect(m_clear, &QPushButton::clicked, this, [this] { setScenarioFiles({}); });
+    connect(m_compare, &QPushButton::clicked, this, [this] {
+        const auto path = QFileDialog::getOpenFileName(this, tr("Сравнить с завершённым прогоном"), {},
+            tr("Отчёт Viewer (*.check.json)"));
+        if (path.isEmpty())
+            return;
+        if (const auto error = compareWith(path); !error.isEmpty())
+            QMessageBox::warning(this, tr("Не удалось сравнить"), error);
+    });
     m_start = new QPushButton;
     m_start->setObjectName("runSelfCheck");
     m_start->setProperty("primary", true);
@@ -49,6 +81,11 @@ SelfCheckWidget::SelfCheckWidget(ModelDataBridge* bridge)
     m_progress->setObjectName("checkProgress");
     info->addWidget(m_summary);
     info->addWidget(m_hint);
+    m_delta = new QLabel;
+    m_delta->setObjectName("checkDelta");
+    m_delta->setTextFormat(Qt::PlainText);
+    m_delta->setWordWrap(true);
+    info->addWidget(m_delta);
     info->addWidget(m_progress);
     layout->addWidget(card);
 
@@ -65,6 +102,7 @@ SelfCheckWidget::SelfCheckWidget(ModelDataBridge* bridge)
     add(Scenarios, "checkScenarios", tr("Сценарии"));
     add(Errors, "checkErrors", tr("Ошибки"));
     add(Incomplete, "checkMissing", tr("Без проверки связи"));
+    add(Changes, "checkChanges", tr("Изменения"));
     m_filters->button(All)->setChecked(true);
     filters->addStretch();
     m_search = new QLineEdit;
@@ -74,9 +112,9 @@ SelfCheckWidget::SelfCheckWidget(ModelDataBridge* bridge)
     m_search->setMinimumWidth(280);
     filters->addWidget(m_search);
     layout->addLayout(filters);
-    m_table = new QTableWidget(0, 4);
+    m_table = new QTableWidget(0, 5);
     m_table->setObjectName("checkReport");
-    m_table->setHorizontalHeaderLabels({tr("Статус"), tr("Прибор / сценарий"), tr("Сигнал"), tr("Результат")});
+    m_table->setHorizontalHeaderLabels({tr("Статус"), tr("Прибор / сценарий"), tr("Сигнал"), tr("Результат"), tr("Изменение")});
     m_table->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     m_table->verticalHeader()->hide();
     m_table->verticalHeader()->setDefaultSectionSize(34);
@@ -88,6 +126,7 @@ SelfCheckWidget::SelfCheckWidget(ModelDataBridge* bridge)
     m_table->setWordWrap(false);
     m_table->setColumnWidth(0, 148);
     m_table->setColumnWidth(2, 185);
+    m_table->setColumnWidth(4, 146);
     m_table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
     m_table->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Stretch);
     layout->addWidget(m_table, 1);
@@ -134,11 +173,18 @@ SelfCheckWidget::SelfCheckWidget(ModelDataBridge* bridge)
 
 void SelfCheckWidget::setContext(SimplifiedCabView* panel, int index, bool offline)
 {
+    const auto path = panel ? panel->scenePath() : QString();
+    const bool changedScene = path != m_scenePath;
+    if (changedScene) {
+        m_scenePath = path;
+        m_lastRun = {};
+        m_files.clear();
+    }
     const auto& frame = m_bridge->latestSnapshot();
     offline = offline && !frame.hasData();
     if (!frame.sourceCount() || !frame.matchesModel(index))
         index = -1;
-    if (m_panel == panel && m_index == index && m_offline == offline
+    if (!changedScene && m_panel == panel && m_index == index && m_offline == offline
         && (!offline || m_catalog.sharesCatalog(frame)))
         return;
     m_panel = panel;
@@ -158,16 +204,84 @@ void SelfCheckWidget::reset()
     m_search->clear();
     m_progress->hide();
     const bool ready = m_offline && m_panel && !m_panel->getSceneItems().isEmpty();
+    m_delta->hide();
+    m_compare->hide();
+    m_export->setEnabled(false);
+    m_pick->setEnabled(ready);
+    m_clear->setVisible(!m_files.isEmpty());
+    m_clear->setEnabled(true);
+    m_pick->setText(m_files.isEmpty() ? tr("+ Сценарии…") : tr("Файлов %1…").arg(m_files.size()));
+    QStringList names;
+    for (const auto& file : std::as_const(m_files))
+        names << QFileInfo(file).fileName();
+    m_pick->setToolTip(names.isEmpty() ? tr("Дополнить проверку файлами из редактора сценариев") : names.join("\n"));
     m_start->setEnabled(ready);
     m_start->setText(tr("Запустить проверку"));
-    m_summary->setText(ready ? tr("Проверьте панель перед подключением") : tr("Проверка недоступна"));
+    m_summary->setText(ready ? tr("Проверка без стенда  ·  копия сцены и отдельная память") : tr("Проверка недоступна"));
     m_hint->setText(!m_offline ? tr("Отключите обмен на вкладке «РАНЕТ» и дождитесь окончания загрузки.")
         : !ready ? tr("Откройте сцену на вкладке «Проект».")
         : m_index >= 0 ? tr("Проверка не меняет файлы, рабочую панель и журнал команд.")
         : tr("Без подходящей карты RMP можно проверить только положения и шкалы."));
     m_empty->setText(tr("1. Проверим загрузку компонентов, положения, шкалы и привязки.\n\n"
-                        "2. С картой ModelKab проверим отклик приборов на действия в кабине."));
+                        "2. С картой ModelKab проверим отклик приборов на действия в кабине.\n\n")
+        + (names.isEmpty() ? tr("3. Для пакетного прогона добавьте файлы кнопкой «+ Сценарии».")
+            : tr("3. Воспроизведём файлы по очереди и сверим каждый шаг с показанием прибора.\n")
+              + names.mid(0, 3).join("   ·   ") + (names.size() > 3 ? tr("   …") : QString())));
     filter();
+}
+
+void SelfCheckWidget::setScenarioFiles(const QStringList& files)
+{
+    if (m_run || files == m_files)
+        return;
+    m_files = files;
+    m_files.removeDuplicates();
+    reset();
+}
+
+QString SelfCheckWidget::saveReport(const QString& path) const
+{
+    return m_report.save(path);
+}
+
+QString SelfCheckWidget::compareWith(const QString& path)
+{
+    if (m_run || m_report.rows.isEmpty())
+        return tr("Сначала завершите проверку.");
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return file.errorString();
+    if (file.size() > 64 * 1024 * 1024)
+        return tr("Отчёт больше 64 МБ.");
+    const auto error = m_report.compare(QJsonDocument::fromJson(file.readAll()).object());
+    if (error.isEmpty()) {
+        m_filters->button(All)->setChecked(true);
+        m_search->clear();
+        display();
+    }
+    return error;
+}
+
+void SelfCheckWidget::exportReport(bool html)
+{
+    const auto suffix = html ? QStringLiteral(".html") : QStringLiteral(".check.json");
+    const auto name = QFileInfo(m_report.scene).completeBaseName() + "-"
+        + QDateTime::fromString(m_report.completed, Qt::ISODateWithMs).toLocalTime().toString("yyyyMMdd-HHmmss");
+    auto path = QFileDialog::getSaveFileName(this, tr("Сохранить отчёт"), name + suffix,
+        html ? tr("Отчёт HTML (*.html)") : tr("Отчёт JSON (*.check.json)"));
+    if (path.isEmpty())
+        return;
+    if (!path.endsWith(suffix, Qt::CaseInsensitive)) {
+        if (!html && path.endsWith(".json", Qt::CaseInsensitive))
+            path.chop(5);
+        path += suffix;
+        if (QFileInfo::exists(path) && QMessageBox::question(this, tr("Заменить отчёт?"),
+            tr("Файл «%1» уже существует. Заменить его?").arg(path),
+            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes)
+            return;
+    }
+    if (const auto error = saveReport(path); !error.isEmpty())
+        QMessageBox::warning(this, tr("Не удалось сохранить отчёт"), error);
 }
 
 void SelfCheckWidget::stop()
@@ -183,6 +297,8 @@ void SelfCheckWidget::start()
     if (!m_offline || !m_panel || m_bridge->latestSnapshot().hasData())
         return;
     reset();
+    m_pick->setEnabled(false);
+    m_clear->setEnabled(false);
     m_start->setText(tr("Остановить"));
     m_summary->setText(tr("Проверка панели"));
     m_hint->setText(tr("Создаём копию открытой сцены"));
@@ -198,19 +314,26 @@ void SelfCheckWidget::start()
         m_report = m_run->report();
         m_run->deleteLater();
         m_run = nullptr;
+        if (m_report.error.isEmpty()) {
+            if (!m_lastRun.isEmpty())
+                m_report.compare(m_lastRun);
+            m_lastRun = m_report.json(true);
+        }
         display();
     });
     QTimer::singleShot(0, m_run, [this] {
         auto* doc = m_bridge->bindingsForView(m_panel);
         if (!m_panel || !doc)
             return reset();
-        m_run->start(*m_panel, *doc, m_index);
+        m_run->start(*m_panel, *doc, m_index, m_files);
     });
 }
 
 void SelfCheckWidget::display()
 {
     m_progress->hide();
+    m_pick->setEnabled(true);
+    m_clear->setEnabled(true);
     m_start->setText(tr("Повторить"));
     if (!m_report.error.isEmpty()) {
         m_report.rows.clear();
@@ -219,35 +342,31 @@ void SelfCheckWidget::display()
         m_empty->setText(m_report.error);
         return;
     }
+    m_export->setEnabled(true);
+    m_compare->show();
+    m_delta->setText(m_report.differences());
+    m_delta->setToolTip(m_report.removed.join("\n"));
+    m_delta->setVisible(!m_report.comparedTo.isEmpty());
+    m_table->setColumnHidden(4, m_report.comparedTo.isEmpty());
     auto& rows = m_report.rows;
     std::stable_sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) {
         if ((a.status == PanelCheck::Failed) != (b.status == PanelCheck::Failed))
             return a.status == PanelCheck::Failed;
         return a.scenario && !b.scenario;
     });
-    int errors = 0, missing = 0, unchecked = 0, scenarios = 0, passed = 0, commands = 0;
     m_table->setRowCount(rows.size());
-    const QStringList labels{tr("Пройдено"), tr("Без привязки"), tr("Не проверено"), tr("Ошибка")};
     for (int i = 0; i < rows.size(); ++i) {
         const auto& r = rows.at(i);
-        errors += r.status == PanelCheck::Failed;
-        missing += r.status == PanelCheck::Missing;
-        unchecked += r.status == PanelCheck::Unchecked;
-        scenarios += r.scenario;
-        passed += r.scenario && r.status == PanelCheck::Passed;
-        commands += !r.scenario && r.status == PanelCheck::Passed && r.verifiedWrites > 0;
-        const QStringList cells{labels.at(r.status), r.title, r.source, r.result};
+        const QStringList cells{r.statusLabel(), r.title, r.file.isEmpty() ? r.source : tr("Локальный сценарий"),
+                                r.result, r.changeLabel()};
         for (int j = 0; j < cells.size(); ++j) {
             auto* cell = new QTableWidgetItem(cells.at(j));
             cell->setToolTip(j == 0 ? r.detail : cells.at(j));
             m_table->setItem(i, j, cell);
         }
     }
-    m_summary->setText(tr("Ошибок %1   ·   Сценарии %2/%3   ·   Без привязки %4   ·   Не проверено %5")
-        .arg(errors).arg(passed).arg(scenarios).arg(missing).arg(unchecked));
-    m_hint->setText(tr("Объектов %1   ·   Приборов %2   ·   Свойств %3   ·   Привязок %4   ·   Проверено команд %5")
-        .arg(m_report.objects).arg(m_report.instruments).arg(m_report.properties)
-        .arg(m_report.bindings).arg(commands));
+    m_summary->setText(m_report.summary());
+    m_hint->setText(m_report.coverage());
     setAppearance(m_colors);
     filter();
 }
@@ -256,8 +375,12 @@ void SelfCheckWidget::setAppearance(const QVariantMap& colors)
 {
     m_colors = colors;
     const QStringList keys{"simulation", "write", "muted", "error"};
-    for (int i = 0; i < m_table->rowCount(); ++i)
+    for (int i = 0; i < m_table->rowCount(); ++i) {
         m_table->item(i, 0)->setForeground(QColor(colors.value(keys.at(m_report.rows.at(i).status)).toString()));
+        const auto change = m_report.rows.at(i).change;
+        m_table->item(i, 4)->setForeground(QColor(colors.value(change == "regression" ? "error"
+            : change == "fixed" ? "simulation" : "write").toString()));
+    }
 }
 
 void SelfCheckWidget::filter()
@@ -268,6 +391,7 @@ void SelfCheckWidget::filter()
     for (int i = 0; i < m_report.rows.size(); ++i) {
         const auto& r = m_report.rows.at(i);
         const bool category = id == All || (id == Errors && r.status == PanelCheck::Failed)
+            || (id == Changes && !r.change.isEmpty())
             || (id == Scenarios && r.scenario)
             || (id == Incomplete && (r.status == PanelCheck::Missing || r.status == PanelCheck::Unchecked));
         const bool visible = category && (text.isEmpty()
@@ -279,10 +403,17 @@ void SelfCheckWidget::filter()
     const bool ready = !m_report.rows.isEmpty();
     for (auto* button : m_filters->buttons())
         button->setVisible(ready);
+    m_filters->button(Changes)->setVisible(ready && !m_report.comparedTo.isEmpty());
     m_search->setVisible(ready);
     m_empty->setVisible(first < 0);
-    if (ready && first < 0)
-        m_empty->setText(id == Errors && text.isEmpty() ? tr("Ошибок не обнаружено.") : tr("Нет строк по этому фильтру."));
+    if (ready && first < 0) {
+        const auto missing = m_report.removed;
+        m_empty->setText(id == Errors && text.isEmpty() ? tr("Ошибок не обнаружено.")
+            : id == Changes && text.isEmpty() && !missing.isEmpty()
+                ? tr("Нет в текущем прогоне · %1").arg(missing.mid(0, 5).join(", "))
+                  + (missing.size() > 5 ? tr(" … Полный список в отчёте.") : QString())
+                : tr("Нет строк по этому фильтру."));
+    }
     m_table->setVisible(first >= 0);
     m_table->setCurrentCell(first, 0);
     select();

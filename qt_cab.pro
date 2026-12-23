@@ -16,7 +16,7 @@ SOURCES += \
     modeldatabridge.cpp \
     commandlogmodel.cpp \
     panelinspectormodel.cpp \
-    panelinspectorwidget.cpp panelcheck.cpp selfcheckwidget.cpp \
+    panelinspectorwidget.cpp panelcheck.cpp panelcheckreport.cpp selfcheckwidget.cpp \
     scenewindow.cpp \
     simplifielcabview.cpp \
     $$sharedDir/componentlibrarysettings.cpp

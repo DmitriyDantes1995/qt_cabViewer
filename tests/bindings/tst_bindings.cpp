@@ -31,6 +31,7 @@
 #include "bindingeditorwidget.h"
 #include "mainwindow.h"
 #include "panelscenario.h"
+#include "selfcheckwidget.h"
 
 namespace {
 bool writeFile(const QString& path, const QByteArray& bytes)
@@ -233,6 +234,9 @@ private slots:
     void componentNavigation();
     void projectGuidesFirstRun();
     void operatorModes();
+    void regressionReplaysFilesAndComparesReports();
+    void regressionCombinesModelAndEditor();
+    void regressionKeepsLastCompleteRun();
     void selfCheckExercisesFullPanel();
     void selfCheckHandlesMissingSignals();
     void selfCheckRejectsWrongFeedback();
@@ -562,6 +566,233 @@ void BindingsTest::projectGuidesFirstRun()
     QVERIFY(window.findChild<QLabel*>("emptyInspector")->isVisible());
 }
 
+void BindingsTest::regressionReplaysFilesAndComparesReports()
+{
+    IsolatedSettings isolated;
+    QVERIFY(isolated.valid());
+    QTemporaryDir dir;
+    QVERIFY(writeSceneFixture(dir, "Check.json", 1,
+        "elements/Controls/Su30/Su30LandingGear/Su30LandingGear.qml"));
+    MainWindow window(nullptr, {dir.filePath("Check.json"), QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary"), {}});
+    window.resize(1024, 710);
+    window.show();
+    const auto button = [&](const char* name) { return window.findChild<QPushButton*>(name); };
+    auto* check = window.findChild<SelfCheckWidget*>();
+    auto* bridge = window.findChild<ModelDataBridge*>();
+    auto* view = window.findChild<SimplifiedCabView*>();
+    QVERIFY(check && bridge && view);
+    bridge->setSimulationPaused(true);
+    const auto original = view->objectById("lamp")->property("value");
+    PanelScenario editor(view, bridge, &window);
+    const auto first = dir.filePath("01 A&B.scenario.json");
+    const auto second = dir.filePath("02 Шасси.scenario.json");
+    QVERIFY(editor.setStep(0, {"lamp", "value", 0, 0}).isEmpty());
+    QVERIFY(editor.setStep(1, {"lamp", "value", 1, 120}).isEmpty());
+    QVERIFY(editor.save(first).isEmpty());
+    QVERIFY(editor.save(second).isEmpty());
+    const auto valid = readFile(first);
+    const auto json = dir.filePath("result.check.json");
+    const auto html = dir.filePath("result.html");
+    auto* table = window.findChild<QTableWidget*>("checkReport");
+    button("navSelfCheck")->click();
+    check->setScenarioFiles({first, second});
+    auto* run = button("runSelfCheck");
+    auto* save = button("checkExport");
+    const auto execute = [&] {
+        run->click();
+        QTRY_VERIFY_WITH_TIMEOUT(save->isEnabled(), 6000);
+        QCOMPARE(table->rowCount(), 3);
+        QCOMPARE(check->saveReport(json), QString());
+    };
+    execute();
+    const auto baseline = readFile(json);
+    const auto root = QJsonDocument::fromJson(baseline).object();
+    QCOMPARE(root["format"].toString(), "cabina.check");
+    QCOMPARE(root["scene"].toString(), "Check.json");
+    const auto results = root["rows"].toArray();
+    QCOMPARE(results.size(), 3);
+    const auto row = [](const QJsonArray& rows, const QString& file) {
+        for (const auto& entry : rows)
+            if (entry.toObject()["file"].toString() == file)
+                return entry.toObject();
+        return QJsonObject{};
+    };
+    auto replay = row(results, QFileInfo(second).fileName());
+    QCOMPARE(replay["status"].toString(), "passed");
+    const auto observed = replay["observations"].toArray();
+    QCOMPARE(observed.size(), 2);
+    QCOMPARE(observed.first().toObject()["actual"].toInt(-1), 0);
+    QCOMPARE(observed.last().toObject()["expected"].toInt(-1), 1);
+    QCOMPARE(observed.last().toObject()["actual"].toInt(-1), 1);
+    QCOMPARE(observed.last().toObject()["delayMs"].toInt(), 120);
+    QCOMPARE(check->saveReport(html), QString());
+    QVERIFY(readFile(html).contains("01 A&amp;B.scenario.json"));
+    QVERIFY(!readFile(html).contains("01 A&B.scenario.json"));
+    QVERIFY(!check->saveReport(first).isEmpty());
+    QCOMPARE(readFile(first), valid);
+    // Cancel with an active delay. A late timer must neither publish results nor replace the baseline.
+    QVERIFY(editor.setStep(0, {"lamp", "value", 1, 2000}).isEmpty());
+    QCOMPARE(editor.save(first), QString());
+    run->click();
+    QTRY_VERIFY(window.findChild<QLabel*>("checkCoverage")->text().contains("01 A&B"));
+    QVERIFY(!button("checkFiles")->isEnabled());
+    run->click();
+    QVERIFY(!save->isEnabled());
+    QVERIFY(!check->saveReport(json).isEmpty());
+    QCOMPARE(readFile(json), baseline);
+    QVERIFY(editor.setStep(0, {"lamp", "value", 1, 0}).isEmpty());
+    QCOMPARE(editor.save(first), QString());
+    execute();
+    const auto edited = QJsonDocument::fromJson(readFile(json)).object()["rows"].toArray();
+    QCOMPARE(row(edited, QFileInfo(first).fileName())["change"].toString(), "changed");
+    QCOMPARE(row(edited, QFileInfo(second).fileName())["change"].toString(), QString());
+    QVERIFY(writeFile(first, "bad"));
+    execute();
+    const auto broken = readFile(json);
+    const auto badRows = QJsonDocument::fromJson(broken).object()["rows"].toArray();
+    QCOMPARE(row(badRows, QFileInfo(first).fileName())["change"].toString(), "regression");
+    QCOMPARE(row(badRows, QFileInfo(second).fileName())["status"].toString(), "passed");
+    button("checkChanges")->click();
+    QCOMPARE(table->item(table->currentRow(), 0)->text(), "Ошибка");
+    QVERIFY(!button("checkPanel")->isEnabled());
+    QVERIFY(writeFile(first, valid));
+    execute();
+    const auto fixed = QJsonDocument::fromJson(readFile(json)).object()["rows"].toArray();
+    QCOMPARE(row(fixed, QFileInfo(first).fileName())["change"].toString(), "fixed");
+    const auto ref = dir.filePath("old.check.json");
+    QVERIFY(writeFile(ref, baseline));
+    QCOMPARE(check->compareWith(ref), QString());
+    auto* delta = window.findChild<QLabel*>("checkDelta");
+    QVERIFY(delta->text().contains("Без изменений"));
+    auto other = root;
+    other["scene"] = "Other.json";
+    QVERIFY(writeFile(ref, QJsonDocument(other).toJson()));
+    QVERIFY(!check->compareWith(ref).isEmpty());
+    QVERIFY(!check->compareWith(second).isEmpty());
+    QVERIFY(delta->text().contains("Без изменений"));
+    QVERIFY(writeFile(ref, broken));
+    QCOMPARE(check->compareWith(ref), QString());
+    button("checkChanges")->click();
+    QVERIFY(button("checkPanel")->isEnabled());
+    const auto out = qEnvironmentVariable("PANEL_TEST_OUTPUT");
+    if (!out.isEmpty()) {
+        QTest::qWait(100);
+        QVERIFY(window.grab().save(out + "/fixed.png"));
+    }
+    QCOMPARE(view->objectById("lamp")->property("value"), original);
+    QCOMPARE(bridge->commandLog()->rowCount(), 0);
+    QVERIFY(bridge->simulationPaused());
+    button("checkPanel")->click();
+    QCOMPARE(view->highlightedObjectId(), QString("lamp"));
+    button("navSelfCheck")->click();
+    button("checkClearFiles")->click();
+    run->click();
+    QTRY_VERIFY(save->isEnabled());
+    QCOMPARE(table->rowCount(), 1);
+    QCOMPARE(check->saveReport(json), QString());
+    QCOMPARE(QJsonDocument::fromJson(readFile(json)).object()["removed"].toArray().size(), 2);
+}
+
+void BindingsTest::regressionCombinesModelAndEditor()
+{
+    IsolatedSettings isolated;
+    QVERIFY(isolated.valid());
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString scene = QStringLiteral(TEST_WORKSPACE_ROOT "/confJson/Su27.json");
+    MainWindow window(nullptr, {scene, QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary"),
+                                ":/debug/import/ModelKab.rmp"});
+    window.resize(1360, 850);
+    window.show();
+    const auto button = [&](const char* name) { return window.findChild<QPushButton*>(name); };
+    auto* check = window.findChild<SelfCheckWidget*>();
+    auto* bridge = window.findChild<ModelDataBridge*>();
+    auto* view = window.findChild<SimplifiedCabView*>();
+    QVERIFY(check && bridge && view);
+    QTRY_VERIFY(bridge->latestSnapshot().hasSource("tbl_gears"));
+    bridge->setSimulationPaused(true);
+    const auto elapsed = bridge->simulationMs();
+    QSignalSpy writes(view, &SimplifiedCabView::userPropertyChanged);
+    PanelScenario editor(view, bridge, &window);
+    const auto sweep = dir.filePath("Все приборы.scenario.json");
+    const auto gear = dir.filePath("Рычаг шасси.scenario.json");
+    for (const auto& ch : view->channels().dynamic()) {
+        const auto value = ch.positions.isEmpty() ? QVariant(ch.maximum) : ch.positions.last().value;
+        const auto error = editor.setStep(editor.steps().size(), {ch.id, ch.key, value, 0});
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+    }
+    QCOMPARE(editor.save(sweep), QString());
+    editor.reset();
+    QCOMPARE(editor.setStep(0, {"Su30LandingGear_1", "value", 0, 100}), QString());
+    QCOMPARE(editor.setStep(1, {"Su30LandingGear_1", "value", 1, 150}), QString());
+    QCOMPARE(editor.save(gear), QString());
+    button("navSelfCheck")->click();
+    check->setScenarioFiles({sweep, gear});
+    button("runSelfCheck")->click();
+    QTRY_VERIFY_WITH_TIMEOUT(button("checkExport")->isEnabled(), 24000);
+    auto* table = window.findChild<QTableWidget*>("checkReport");
+    QCOMPARE(table->rowCount(), 155);
+    const auto qa = qEnvironmentVariable("PANEL_TEST_OUTPUT");
+    const auto output = qa.isEmpty() ? dir.path() : qa;
+    const auto report = output + "/Su27-batch.check.json";
+    QCOMPARE(check->saveReport(report), QString());
+    QCOMPARE(check->saveReport(output + "/Su27-batch.html"), QString());
+    const auto rows = QJsonDocument::fromJson(readFile(report)).object()["rows"].toArray();
+    int feedback = 0, local = 0, steps = 0, commands = 0;
+    for (const auto& value : rows) {
+        const auto row = value.toObject();
+        QVERIFY2(row["status"] != "failed", qPrintable(row["result"].toString()));
+        if (row["kind"] == "file") {
+            ++local;
+            steps += row["observations"].toArray().size();
+            QCOMPARE(row["verifiedWrites"].toInt(), 0);
+        } else if (row["kind"] == "model")
+            ++feedback;
+        else if (row["verifiedWrites"].toInt() > 0)
+            ++commands;
+    }
+    QCOMPARE(feedback, 6);
+    QCOMPARE(local, 2);
+    QCOMPARE(steps, 149);
+    QCOMPARE(commands, 20);
+    QCOMPARE(writes.count(), 0);
+    QCOMPARE(bridge->commandLog()->rowCount(), 0);
+    QVERIFY(!bridge->latestSnapshot().hasData());
+    QCOMPARE(bridge->simulationMs(), elapsed);
+    QVERIFY(bridge->simulationPaused());
+    button("checkScenarios")->click();
+    QTest::qWait(100);
+    if (!qa.isEmpty())
+        QVERIFY(window.grab().save(qa + "/batch.png"));
+}
+
+void BindingsTest::regressionKeepsLastCompleteRun()
+{
+    IsolatedSettings isolated;
+    QVERIFY(isolated.valid());
+    QTemporaryDir dir;
+    QVERIFY(writeSceneFixture(dir, "Check.json", 1,
+        "elements/Controls/Su30/Su30LandingGear/Su30LandingGear.qml"));
+    MainWindow window(nullptr, {dir.filePath("Check.json"), QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary"), {}});
+    window.show();
+    const auto button = [&](const char* name) { return window.findChild<QPushButton*>(name); };
+    button("navSelfCheck")->click();
+    auto* pick = button("checkFiles");
+    auto* save = button("checkExport");
+    auto* run = button("runSelfCheck");
+    QVERIFY(pick && pick->isEnabled() && save && !save->isEnabled());
+    run->click();
+    QTRY_VERIFY(save->isEnabled());
+    run->click();
+    QVERIFY(!save->isEnabled());
+    run->click();
+    QVERIFY(!save->isEnabled());
+    run->click();
+    QTRY_VERIFY(save->isEnabled());
+    auto* delta = window.findChild<QLabel*>("checkDelta");
+    QVERIFY(delta && delta->isVisible() && delta->text().contains("Без изменений"));
+}
+
 void BindingsTest::selfCheckExercisesFullPanel()
 {
     IsolatedSettings isolated;
@@ -621,6 +852,34 @@ void BindingsTest::selfCheckExercisesFullPanel()
             qWarning() << "Check failed" << report->item(i, 1)->text() << report->item(i, 2)->text()
                        << report->item(i, 3)->text() << report->item(i, 0)->toolTip();
     QCOMPARE(report->rowCount(), 147 + 6);
+    auto* check = window.findChild<SelfCheckWidget*>();
+    QTemporaryDir dest;
+    const auto jsonReport = dest.filePath("Su27.check.json");
+    QVERIFY(check && dest.isValid());
+    QCOMPARE(check->saveReport(jsonReport), QString());
+    const auto complete = QJsonDocument::fromJson(readFile(jsonReport)).object();
+    QCOMPARE(complete["properties"].toInt(), 147);
+    QCOMPARE(complete["rows"].toArray().size(), 153);
+    bool sawWire = false, sawResponse = false, sawLamp = false;
+    for (const auto& entry : complete["rows"].toArray()) {
+        const auto row = entry.toObject();
+        if (row["kind"] != "model" || row["source"] != "tbl_gears")
+            continue;
+        for (const auto& value : row["observations"].toArray()) {
+            const auto o = value.toObject();
+            if (o["stage"] == "cell" && o["source"] == "tbl_gears") sawWire = true;
+            if (o["stage"] == "response" && o["source"] == "lmp_ip_gear_lh") sawResponse = true;
+            if (o["stage"] == "indicator" && o["source"] == "lmp_ip_gear_lh") sawLamp = true;
+            QVERIFY(o.contains("expected") && o.contains("actual"));
+        }
+    }
+    QVERIFY(sawWire && sawResponse && sawLamp);
+    const auto qa = qEnvironmentVariable("PANEL_TEST_OUTPUT");
+    if (!qa.isEmpty()) {
+        QCOMPARE(check->saveReport(qa + "/Su27.check.json"), QString());
+        QCOMPARE(check->saveReport(qa + "/Su27.html"), QString());
+    }
+
     QCOMPARE(summary->text(), "Ошибок 0   ·   Сценарии 6/6   ·   Без привязки 65   ·   Не проверено 0");
     auto* coverage = window.findChild<QLabel*>("checkCoverage");
     QVERIFY(coverage);
@@ -770,6 +1029,11 @@ void BindingsTest::selfCheckRejectsWrongFeedback()
     if (!out.isEmpty()) QVERIFY(window.grab().save(out + "/viewer-check-failures.png"));
     QVERIFY(doc->hasUnsavedChanges());
     QCOMPARE(bridge->commandLog()->rowCount(), 0);
+    if (!out.isEmpty())
+        QCOMPARE(window.findChild<SelfCheckWidget*>()->saveReport(out + "/faults.html"), QString());
+    window.findChild<QLineEdit*>("checkSearch")->setText("lmp_ip_le_flap_lh");
+    button("checkPanel")->click();
+    QCOMPARE(window.findChild<SimplifiedCabView*>()->highlightedObjectId(), QString("WingConfigurationFace_2"));
 }
 
 void BindingsTest::separateModelCoversUnmappedChannels()

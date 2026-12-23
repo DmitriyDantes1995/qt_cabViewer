@@ -1,7 +1,9 @@
 #pragma once
 
 #include "modeldatabridge.h"
+#include "panelscenario.h"
 #include <QElapsedTimer>
+#include <QJsonArray>
 
 // One disposable run. Only this object's private reader can be used by its bridge.
 class PanelCheck final : public QObject {
@@ -13,15 +15,32 @@ public:
         Status status = Passed;
         bool scenario = false;
         int verifiedWrites = 0;
+        QString file, change, faultId, faultKey;
+        QJsonArray observations;
+        void observe(const QString& stage, const QVariant& expected, const QVariant& actual,
+                     const QString& signal = {}, const QString& target = {}, int delay = -1);
+        QString changeLabel() const;
+        QString statusLabel() const;
     };
     struct Report {
         QList<Row> rows;
         int objects = 0, instruments = 0, properties = 0, bindings = 0;
         QString error;
+        QString scene, completed, comparedTo;
+        int model = -1;
+        QStringList removed;
+        QJsonObject json(bool summaryOnly = false) const;
+        QString compare(const QJsonObject& previous);
+        QString summary() const;
+        QString coverage() const;
+        QString differences() const;
+        QString save(const QString& path) const;
+        QByteArray html() const;
     };
 
     PanelCheck(const ReadRanet::Snapshot& catalog, QObject* parent);
-    void start(const SimplifiedCabView& source, const BindingManager& document, int index);
+    void start(const SimplifiedCabView& source, const BindingManager& document, int index,
+               const QStringList& files = {});
     const Report& report() const { return m_report; }
 
 signals:
@@ -43,6 +62,8 @@ private:
     void planScenarios();
     void sendStep();
     void verifyStep();
+    void startBatch();
+    void nextFile();
     QString checkFeedback(const Step& step);
     void finish(const QString& error = {});
     void fail(int row, const QString& reason);
@@ -50,6 +71,9 @@ private:
     BindingManager m_bindings;
     ReadRanet m_reader;
     ModelDataBridge m_bridge;
+    PanelScenario m_replay;
+    QStringList m_files;
+    int m_fileIndex = 0;
     Report m_report;
     QHash<QString, QList<PropertyBinding>> m_bySignal;
     QHash<QString, QStringList> m_responses;

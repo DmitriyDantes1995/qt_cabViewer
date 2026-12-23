@@ -1,4 +1,6 @@
 #include "panelcheck.h"
+#include <QDateTime>
+#include <QFileInfo>
 #include <QMouseEvent>
 #include <QQuickItem>
 #include <QTimer>
@@ -36,7 +38,8 @@ QVariant actualValue(const SimplifiedCabView& view, const QString& id, const QSt
 }
 
 PanelCheck::PanelCheck(const ReadRanet::Snapshot& catalog, QObject* parent)
-    : QObject(parent), m_reader(catalog), m_bridge(&m_reader, &m_panel, &m_bindings)
+    : QObject(parent), m_reader(catalog), m_bridge(&m_reader, &m_panel, &m_bindings),
+      m_replay(&m_panel, &m_bridge, this)
 {
     m_panel.setAttribute(Qt::WA_DontShowOnScreen);
     m_panel.setAttribute(Qt::WA_QuitOnClose, false);
@@ -54,17 +57,50 @@ PanelCheck::PanelCheck(const ReadRanet::Snapshot& catalog, QObject* parent)
             if (!m_active)
                 return;
             const auto& step = m_steps.at(m_next);
-            const auto& row = m_report.rows.at(step.row);
+            auto& row = m_report.rows[step.row];
+            row.observe("command", step.code, code, name);
             if (name != row.source || !sameValue(code, step.code) || result != ReadRanet::WriteResult::Written)
                 fail(step.row, tr("Ожидалась запись %1 = %2, получено %3 = %4.").arg(row.source)
                      .arg(step.code).arg(name, code.toString()));
             else
                 m_written = true;
         });
+    connect(&m_replay, &PanelScenario::stepApplied, this, [this](int index) {
+        const auto& step = m_replay.steps().at(index);
+        auto& row = m_report.rows.last();
+        const auto actual = actualValue(m_panel, step.id, step.key);
+        row.observe("replay", step.value, actual, {}, step.id + "." + step.key, step.delayMs);
+        if (row.status != Failed && !sameValue(actual, step.value)) {
+            row.id = step.id;
+            row.key = step.key;
+            fail(m_report.rows.size() - 1, tr("Шаг %1 · ожидалось %2, на приборе %3")
+                .arg(index + 1).arg(step.value.toString(), actual.toString()));
+        }
+        emit progress(80 + 20 * (m_fileIndex - 1) / m_files.size(),
+            tr("%1 · шаг %2/%3").arg(row.file).arg(index + 1).arg(m_replay.steps().size()));
+    });
+    connect(&m_replay, &PanelScenario::stateChanged, this, [this] {
+        if (m_replay.state() != PanelScenario::Finished)
+            return;
+        auto& row = m_report.rows.last();
+        if (m_replay.played() < m_replay.steps().size()) {
+            const auto& step = m_replay.steps().at(m_replay.played());
+            row.id = step.id;
+            row.key = step.key;
+            fail(m_report.rows.size() - 1, m_replay.progress());
+        } else if (row.status == Passed) {
+            row.result = tr("Проверено шагов %1/%1").arg(m_replay.played());
+        }
+        QTimer::singleShot(0, this, &PanelCheck::nextFile);
+    });
 }
 
-void PanelCheck::start(const SimplifiedCabView& source, const BindingManager& document, int index)
+void PanelCheck::start(const SimplifiedCabView& source, const BindingManager& document, int index,
+                       const QStringList& files)
 {
+    m_files = files;
+    m_report.scene = QFileInfo(source.scenePath()).fileName();
+    m_report.model = index;
     if (!m_panel.loadSceneCopy(source))
         return finish(m_panel.restorationErrors().join("\n"));
     m_panel.resize(1360, 850);
@@ -114,6 +150,7 @@ void PanelCheck::probe(int index)
         for (const auto& value : samples) {
             const bool set = m_panel.setObjectCustomProperty(ch.id, ch.key, value);
             const auto actual = actualValue(m_panel, ch.id, ch.key);
+            rows[i].observe("position", value, actual);
             if (!set || !sameValue(actual, value)) {
                 fail(i, tr("Ожидалось %1, на приборе %2").arg(value.toString(), actual.toString()));
                 break;
@@ -168,7 +205,7 @@ void PanelCheck::probe(int index)
     if (rows.isEmpty())
         return finish(tr("В сцене нет динамических свойств или привязок для проверки."));
     if (!frame.hasData() || !frame.simulated() || !frame.writable())
-        return finish();
+        return startBatch();
     m_panel.setWritableProperties(writable);
     if (index == MODEL_INDEX_KAB)
         planScenarios();
@@ -185,6 +222,7 @@ void PanelCheck::checkBinding(const PropertyBinding& link, const QList<QVariant>
     const auto raw = frame.readValue(link.sourceName);
     const auto expected = link.toComponent(raw);
     const auto actual = actualValue(m_panel, link.objectId, link.propertyName);
+    m_report.rows[i].observe("read", expected, actual, link.sourceName);
     if (!sameValue(actual, expected))
         return fail(i, tr("Чтение · ожидалось %1, получено %2").arg(expected.toString(), actual.toString()));
     auto& row = m_report.rows[i];
@@ -281,10 +319,10 @@ void PanelCheck::planScenarios()
 void PanelCheck::sendStep()
 {
     if (m_next == m_steps.size())
-        return finish();
+        return startBatch();
     const auto& step = m_steps.at(m_next);
     const auto& row = m_report.rows.at(step.row);
-    emit progress(22 + 77 * m_next / m_steps.size(),
+    emit progress(22 + (m_files.isEmpty() ? 77 : 57) * m_next / m_steps.size(),
         (row.scenario ? tr("Сценарий · ") : tr("Запись · ")) + row.title);
     m_written = false;
     m_active = true;
@@ -321,26 +359,38 @@ void PanelCheck::sendStep()
 QString PanelCheck::checkFeedback(const Step& step)
 {
     const auto& frame = m_bridge.latestSnapshot();
-    const auto responses = m_responses.value(m_report.rows.at(step.row).source);
+    auto& row = m_report.rows[step.row];
+    const auto responses = m_responses.value(row.source);
     for (const auto& name : responses) {
         const auto raw = frame.readValue(name);
         if (name == "time" || name == "time_sec") {
             if (step.response == 2 && step.gesture == Press)
                 m_clock = raw.toDouble();
+            row.observe("response", step.response == 1
+                ? QVariant(step.gesture == Press ? tr("Пуск") : tr("Больше 0 с"))
+                : QVariant(step.response == 2 ? m_clock : 0.), raw, name);
             if ((step.response == 1 && step.gesture == Release && !(raw.toDouble() > 0))
                 || (step.response == 2 && (!(m_clock > 0) || !sameValue(raw, m_clock)))
                 || (step.response == 0 && !sameValue(raw, 0)))
                 return tr("Неверное показание часов %1 · %2 с").arg(name, raw.toString());
-        } else if (!sameValue(raw, step.response)) {
-            return tr("%1 · ожидалось %2, получено %3").arg(name).arg(step.response).arg(raw.toString());
+        } else {
+            row.observe("response", step.response, raw, name);
+            if (!sameValue(raw, step.response))
+                return tr("%1 · ожидалось %2, получено %3").arg(name).arg(step.response).arg(raw.toString());
         }
         const auto outputs = m_bySignal.value(name);
         for (const auto& link : outputs) {
             // The six ModelKab scenarios use direct lamps, pressure units and seconds.
             // Comparing with the configured mapping here would accept an inverted lamp.
             const auto actual = actualValue(m_panel, link.objectId, link.propertyName);
-            if (!sameValue(actual, raw))
+            row.observe("indicator", raw, actual, name, link.objectId + "." + link.propertyName);
+            if (!sameValue(actual, raw)) {
+                if (row.status != Failed) {
+                    row.faultId = link.objectId;
+                    row.faultKey = link.propertyName;
+                }
                 return tr("%1 · ожидалось %2, на приборе %3").arg(name, raw.toString(), actual.toString());
+            }
         }
     }
     return {};
@@ -361,6 +411,8 @@ void PanelCheck::verifyStep()
     m_active = false;
     const auto raw = frame.readValue(row.source);
     const auto actual = actualValue(m_panel, row.id, row.key);
+    row.observe("cell", step.code, raw, row.source);
+    row.observe("control", step.position, actual, row.source, row.id + "." + row.key);
     if (!m_written)
         fail(step.row, tr("Нет подтверждения записи %1 = %2").arg(row.source).arg(step.code));
     else if (!frame.simulated() || !sameValue(raw, step.code))
@@ -375,12 +427,63 @@ void PanelCheck::verifyStep()
     QTimer::singleShot(0, this, &PanelCheck::sendStep);
 }
 
+void PanelCheck::startBatch()
+{
+    if (m_files.isEmpty())
+        return finish();
+    // Drop the isolated writer before replaying local property changes.
+    m_bridge.setOperatingMode(ModelDataBridge::OperatingMode::Read);
+    m_reader.disconnectFromRanet();
+    m_panel.setWritableProperties({});
+    m_bridge.setOperatingMode(ModelDataBridge::OperatingMode::Simulation);
+    m_bridge.setSimulationPaused(true);
+    nextFile();
+}
+
+void PanelCheck::nextFile()
+{
+    m_replay.stop();
+    if (m_fileIndex == m_files.size())
+        return finish();
+    const auto path = m_files.at(m_fileIndex++);
+    Row& row = m_report.rows.emplaceBack();
+    row.scenario = true;
+    row.file = QFileInfo(path).fileName();
+    row.title = row.file;
+    row.detail = tr("Локальная имитация · сверка каждого шага с показанием прибора без обмена с моделью.");
+    emit progress(80 + 20 * (m_fileIndex - 1) / m_files.size(),
+                  tr("Файл %1/%2 · %3").arg(m_fileIndex).arg(m_files.size()).arg(row.file));
+    PanelScenario::Step invalid;
+    auto error = m_replay.load(path, &invalid);
+    if (error.isEmpty() && m_replay.steps().isEmpty())
+        error = tr("Сценарий не содержит действий.");
+    if (error.isEmpty()) {
+        const auto& first = m_replay.steps().first();
+        row.id = first.id;
+        row.key = first.key;
+        if (m_replay.start(false))
+            return;
+        error = tr("Не удалось запустить имитацию.");
+    } else {
+        row.id = invalid.id;
+        row.key = invalid.key;
+    }
+    fail(m_report.rows.size() - 1, error);
+    QTimer::singleShot(0, this, &PanelCheck::nextFile);
+}
+
 void PanelCheck::finish(const QString& error)
 {
     m_active = false;
-    for (auto& row : m_report.rows)
+    for (auto& row : m_report.rows) {
+        if (!row.faultId.isEmpty()) {
+            row.id = row.faultId;
+            row.key = row.faultKey;
+        }
         if (!row.scenario && row.verifiedWrites && row.status == Passed)
             row.result += tr(" · запись %1").arg(row.verifiedWrites);
+    }
     m_report.error = error;
+    m_report.completed = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
     emit finished();
 }

@@ -85,7 +85,7 @@ void PanelScenario::reset()
     m_dirty = false;
 }
 
-QString PanelScenario::load(const QString& path)
+QString PanelScenario::load(const QString& path, Step* invalid)
 {
     if (active())
         return tr("Сначала остановите сценарий.");
@@ -104,8 +104,11 @@ QString PanelScenario::load(const QString& path)
     for (const auto& item : steps) {
         const auto obj = item.toObject();
         Step step{obj["id"].toString(), obj["key"].toString(), obj["value"].toVariant(), obj["delayMs"].toInt(-1)};
-        if (const auto error = validate(step); !error.isEmpty())
+        if (const auto error = validate(step); !error.isEmpty()) {
+            if (invalid)
+                *invalid = step;
             return tr("Шаг %1. %2").arg(parsed.size() + 1).arg(error);
+        }
         parsed.append(step);
     }
     m_steps = std::move(parsed);
@@ -210,6 +213,7 @@ void PanelScenario::advance()
         setState(Finished);
         return;
     }
+    emit stepApplied(m_next);
     if (++m_next == m_steps.size()) {
         setState(Finished);
         return;
