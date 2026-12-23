@@ -5,6 +5,8 @@
 #include "scenefile.h"
 #include <QApplication>
 #include <QAction>
+#include <QActionGroup>
+#include <QMenu>
 #include "simplifielcabview.h"
 #include "bindingeditorwidget.h"
 #include <QFileDialog>
@@ -122,12 +124,12 @@ void MainWindow::bindViewSettings(SimplifiedCabView* view)
         view->setComponentLibraryPath(m_library.libraryPath());
     };
     const auto applyLanguage = [this, view] {
-        view->setCockpitLanguage(m_cockpitLanguage->currentData().toString());
+        view->setCockpitLanguage(m_cockpitLanguage->checkedAction()->data().toString());
     };
     applyLibrary();
     applyLanguage();
     connect(&m_library, &ComponentLibrarySettings::libraryPathChanged, view, applyLibrary);
-    connect(m_cockpitLanguage, &QComboBox::currentIndexChanged, view, applyLanguage);
+    connect(m_cockpitLanguage, &QActionGroup::triggered, view, applyLanguage);
 }
 
 MainWindow::MainWindow(QWidget* parent, const Simulation& simulation)
@@ -314,11 +316,11 @@ void MainWindow::setupRanet()
                 return;
             using Result = ReadRanet::WriteResult;
             if (result == Result::Written) {
-                m_feedback->setText(m_settings->isChecked() ? tr("Записано   ·   %1  ←  %2").arg(name, value.toString())
+                m_feedback->setText(m_engineering->isChecked() ? tr("Записано   ·   %1  ←  %2").arg(name, value.toString())
                                                           : tr("Последняя команда записана в память"));
             } else if (result == Result::Rejected || result == Result::Timeout || result == Result::TargetChanged) {
                 requestMode(Mode::Read);
-                m_feedback->setText(m_settings->isChecked() ? tr("Запись отклонена   ·   %1").arg(name)
+                m_feedback->setText(m_engineering->isChecked() ? tr("Запись отклонена   ·   %1").arg(name)
                                                           : tr("Команда отклонена. Включено чтение."));
             }
         });
@@ -454,14 +456,10 @@ void MainWindow::showPage(Page page)
     if (page != Panel && m_bridge->operatingMode() == Mode::Write) {
         requestMode(Mode::Read);
     }
-    if (page == Home) {
-        m_settings->setChecked(false);
-    } else if (page != Panel && (page != Network || !testSource() || !m_connectionError.isEmpty()))
-        m_settings->setChecked(true);
     if (page == Files)
         updatePreview();
     if (page == Diagnostics) {
-        m_inspector->setView(activeView(), m_views->count() > 1);
+        m_inspector->setView(activeView(), m_views->actions().size() > 1);
         // After repairing a binding, keep the list of remaining problems.
         if (m_pages->currentIndex() == Panel)
             m_inspector->selectProperty(m_id, m_key);
@@ -473,6 +471,7 @@ void MainWindow::showPage(Page page)
         m_nav[i]->setChecked(i == page);
     if (page == Bindings)
         m_bindingEditor->edit(m_viewName, m_id, m_key);
+    updateConstructorBar();
     updateStatus();
     if (page == Panel)
         refreshValues();
@@ -506,12 +505,13 @@ void MainWindow::updateAccess()
         const auto saved = manager->bindings().size();
         m_linked += saved;
         const auto bindings = manager->frameBindings(*view, snapshot);
-        const int row = m_views->findData(item.toMap()["name"].toString());
-        if (row >= 0) {
+        for (auto* entry : m_views->actions()) {
+            if (entry->data() != item.toMap()["name"])
+                continue;
             const auto info = tr("%1   ·   привязок %2").arg(QFileInfo(view->scenePath()).fileName()).arg(saved)
                 + (bindings.size() > saved ? tr("   ·   SIM %1").arg(bindings.size() - saved) : QString());
-            m_views->setItemText(row, info);
-            m_views->setItemData(row, QDir::toNativeSeparators(view->scenePath()), Qt::ToolTipRole);
+            entry->setText(info);
+            break;
         }
         QHash<QString, QStringList> commands;
         for (const auto& b : bindings) {
@@ -565,7 +565,8 @@ void MainWindow::updateConstructorBar()
     if (m_constructorSession.isEmpty()) return;
     const bool pending = previewPending();
     const auto* links = activeBindings();
-    m_constructorStatus->parentWidget()->setVisible(m_settings->isChecked() || pending
+    m_constructorStatus->parentWidget()->setVisible(m_pages->currentIndex() == Bindings
+        || m_engineering->isChecked() || pending
         || links->hasUnsavedChanges() || !m_applyMessage.isEmpty());
     const auto& frame = m_bridge->latestSnapshot();
     const bool preview = activeView()->scenePath() == m_previewScene
@@ -620,7 +621,7 @@ void MainWindow::applyToConstructor()
 
 void MainWindow::updateStatus()
 {
-    const bool expanded = m_settings->isChecked();
+    const bool expanded = m_engineering->isChecked();
     const bool panel = m_pages->currentIndex() == Panel;
     const auto mode = m_bridge->operatingMode();
     const bool sim = mode == Mode::Simulation;
@@ -634,7 +635,7 @@ void MainWindow::updateStatus()
     const bool interrupted = snap.link() == ReadRanet::Link::Interrupted;
     const bool blocked = m_connected && !m_connecting && !sim && !snap.writable();
     const auto reason = snap.linkMessage();
-    m_interrupt->setVisible((expanded || interrupted) && m_connected && snap.simulated() && !sim && panel);
+    m_interrupt->setVisible(m_connected && snap.simulated() && !sim && panel);
     m_interrupt->setEnabled(!m_connecting);
     m_interrupt->setText(interrupted ? tr("Возобновить чтение") : tr("Имитировать обрыв"));
     const bool scenario = m_scenario->active();
@@ -642,10 +643,14 @@ void MainWindow::updateStatus()
     const bool paused = m_scenario->state() == PanelScenario::Paused;
     const bool finished = m_scenario->state() == PanelScenario::Finished;
     const bool canNavigate = !scenario && (!m_connecting || m_target != Mode::Write);
+    const bool several = m_views->actions().size() > 1;
+    m_views->menuAction()->setVisible(several);
     m_views->setEnabled(!scenario);
-    m_windowBar->setVisible(m_views->count() > 1 && m_pages->currentIndex() != Home && m_pages->currentIndex() != Bindings);
-    m_windowSummary->setText(tr("Панелей %1   ·   Всего привязок %2   ·   Общий режим")
-        .arg(m_views->count()).arg(m_linked));
+    m_showPanel->setVisible(several);
+    m_showPanel->setEnabled(canNavigate);
+    m_panelsButton->setToolTip(several
+        ? tr("Панелей %1   ·   Всего привязок %2   ·   Общий режим").arg(m_views->actions().size()).arg(m_linked)
+        : tr("Добавить панель, вынести в окно или открыть сценарии"));
     m_addPanel->setEnabled(available && !scenario && loaded);
     m_addPanel->setToolTip(!available ? tr("Для добавления панели отключите обмен")
         : tr("Открыть сцены Constructor в отдельных окнах с общим режимом кабины"));
@@ -655,33 +660,35 @@ void MainWindow::updateStatus()
     m_externalButton->setEnabled(m_panelButton->isEnabled());
     m_bind->setEnabled(!scenario && !m_id.isEmpty());
     const bool home = m_pages->currentIndex() == Home;
-    m_settings->setVisible(loaded || home || expanded);
+    m_sections->setEnabled(canNavigate);
     m_settings->setEnabled(canNavigate);
-    m_cabins->setVisible(!expanded && panel && !m_isolatedLaunch && available);
+    m_cabins->setVisible(!home && !m_isolatedLaunch && available);
     const bool multiple = !m_panels.isEmpty();
     m_cabins->setEnabled(!m_loading && !scenario);
     m_cabins->setToolTip(multiple ? tr("Открыть другой проект кабины (.cabin) во всех окнах")
                                    : tr("Открыть другую кабину или недавний проект"));
     if (home)
         updateHome();
-    m_disconnect->setVisible(!expanded && m_connected);
+    const bool choosing = !m_connected && m_pages->currentIndex() == Network && m_target != Mode::Simulation;
+    // Drop the previous page's controls before adding the next ones to the same row.
+    m_disconnect->setVisible(m_connected && panel && !sim);
     m_disconnect->setEnabled(!m_connecting);
+    m_cycle->setVisible(sim && panel);
+    m_modeLabel->setVisible(loaded && choosing);
     m_bind->setVisible(expanded);
     m_source->setVisible(expanded);
-    for (int page = 0; page < m_nav.size(); ++page) {
-        m_nav[page]->setVisible(expanded || (loaded && !panel && page == Panel));
+    for (int page = 0; page < m_nav.size(); ++page)
         m_nav[page]->setEnabled(canNavigate && (loaded || page == Files || page == Network));
-    }
     m_nav[Network]->setText(m_connecting ? tr("Подключение…") : tr("Подключение"));
-    m_panelTools->setVisible(panel);
+    m_viewButton->setVisible(panel);
+    m_panelsButton->setVisible(panel || (several && !home && m_pages->currentIndex() != Bindings));
+    m_toggle->setVisible(panel);
     if (m_pages->currentIndex() == Diagnostics)
         m_selfCheck->setContext(activeView(), m_ranetModelIndexSpinBox->value(), available && !m_loading);
     const bool project = m_pages->currentIndex() == Files;
-    m_modeRail->setVisible(loaded && (panel || m_pages->currentIndex() == Network));
-    m_footer->setVisible(expanded && !project && !(multiple && m_pages->currentIndex() == Diagnostics));
+    m_modeButton->setVisible(loaded && (panel || m_pages->currentIndex() == Network));
+    m_footer->setVisible(!home && !project && (!panel || expanded) && !(multiple && m_pages->currentIndex() == Diagnostics));
     updateProject();
-    const bool choosing = !m_connected && m_pages->currentIndex() == Network && m_target != Mode::Simulation;
-    m_modeLabel->setText(choosing ? tr("После подключения") : tr("Режим кабины"));
     const auto selectedMode = choosing ? m_target : mode;
     const bool selected = choosing || sim || m_connected;
     m_modeButton->setEnabled(!scenario && !m_connecting);
@@ -692,11 +699,10 @@ void MainWindow::updateStatus()
         m_modes[i]->setEnabled(m_modeButton->isEnabled()
             && (i != int(Mode::Write) || (!m_connected ? !choosing || isolated : snap.writable() && m_writable > 0)));
     }
-    m_cycle->setVisible(sim && panel);
     m_speed->setVisible(!scenario);
     m_pause->setVisible(!scenario);
     m_step->setVisible(!scenario);
-    m_openScenario->setVisible(expanded && !scenario);
+    m_openScenario->setVisible(panel && sim && !scenario);
     m_openScenario->setEnabled(available && activeView() == m_cabView && !m_cabView->channels().dynamic().isEmpty());
     m_pauseScenario->setVisible(scenario && !recording && !finished);
     m_pauseScenario->setText(paused ? tr("▶  Продолжить") : tr("Ⅱ  Пауза"));
@@ -709,7 +715,7 @@ void MainWindow::updateStatus()
     const bool initial = m_bridge->simulationMs() == 0;
     m_pause->setText(!m_bridge->simulationPaused() ? tr("Ⅱ  Пауза")
         : initial ? tr("▶  Запустить") : tr("▶  Продолжить"));
-    m_help->setText(recording ? tr("Управляйте приборами в оранжевой рамке. «Стоп» откроет список действий.")
+    const auto hint = recording ? tr("Управляйте приборами в оранжевой рамке. «Стоп» откроет список действий.")
             : finished ? tr("Показан последний кадр. Вернитесь к сценарию для правки или повтора.")
             : scenario ? tr("Локальный повтор действий. Пауза позволяет пройти по одному шагу.")
             : blocked ? reason
@@ -722,7 +728,8 @@ void MainWindow::updateStatus()
             : sim ? tr("Показания меняются автоматически на всех панелях.")
             : !m_connected ? tr("Выберите «Имитация» для проверки без стенда.")
             : mode == Mode::Read ? tr("Панель показывает поступающие сигналы. Нажатия только выбирают прибор.")
-                                 : tr("Команды доступны для приборов в оранжевой рамке (%1).").arg(m_writable));
+                                 : tr("Команды доступны для приборов в оранжевой рамке (%1).").arg(m_writable);
+    m_modeButton->setToolTip(tr("Режим всей кабины") + "\n" + hint);
     const auto role = recording ? "error" : blocked ? (snap.hasData() ? "warning" : "error")
         : choosing ? "muted" : sim ? "simulation" : mode == Mode::Write ? "write" : m_connected ? "read" : "muted";
     const auto statusStyle = QString("color:%1; font-weight:600;").arg(m_colors.value(role).toString());
@@ -730,7 +737,7 @@ void MainWindow::updateStatus()
         m_status->setStyleSheet(statusStyle);
     const auto source = snap.modelPid() ? tr("CabinaModel · тест")
         : isolated ? tr("Тестовая память") : tr("Стенд РАНЕТ");
-    m_status->setText(home && !loaded ? QString()
+    const auto status = home && !loaded ? QString()
             : recording ? tr("●  Запись действий · без стенда")
             : scenario ? (finished ? tr("Сценарий остановлен") : paused ? tr("Сценарий · пауза") : tr("▶  Повтор без стенда"))
             : m_connecting ? source + tr(" · подключение…")
@@ -740,8 +747,9 @@ void MainWindow::updateStatus()
             : blocked ? source + tr(" · запись отключена")
             : sim ? (m_bridge->simulationPaused() ? tr("Ⅱ  Имитация · пауза") : tr("●  Имитация · без стенда"))
             : !m_connected ? tr("○  Нет подключения")
-                           : source + (mode == Mode::Write ? tr(" · запись") : tr(" · чтение")));
-    m_status->setToolTip(reason);
+                           : source + (mode == Mode::Write ? tr(" · запись") : tr(" · чтение"));
+    m_status->setText(panel && sim && !scenario && !m_connecting ? QString() : status);
+    m_status->setToolTip(reason.isEmpty() ? status : reason);
     const auto bindingPath = activeBindings()->currentFilePath();
     const auto file = QFileInfo(bindingPath).fileName();
     const bool temporary = !m_previewScene.isEmpty() && bindingPath == SceneFile::bindingsPath(QFileInfo(m_previewScene));
@@ -756,28 +764,33 @@ void MainWindow::updateStatus()
     const auto context = preview ? tr(" · КОПИЯ ИЗ CONSTRUCTOR") : QString();
     setWindowTitle(home ? tr("Cabina Viewer — Выберите кабину")
         : (loaded ? "Cabina Viewer — " + m_title->text() : QStringLiteral("Cabina Viewer"))
-          + context + " · " + m_status->text().toUpper());
+          + context + " · " + status.toUpper());
     for (auto* window : m_panels)
-        window->setCabinStatus(m_status->text(), m_cabView->scenePath().isEmpty() && !scenario);
+        window->setCabinStatus(status, m_cabView->scenePath().isEmpty() && !scenario);
 }
 
 void MainWindow::rebuildComponents()
 {
     m_views->clear();
+    QAction* selected = nullptr;
     for (const auto& item : m_bridge->cabViewsForUi()) {
         const auto info = item.toMap();
-        if (info["scenePath"].toString().isEmpty())
+        const auto path = info["scenePath"].toString();
+        if (path.isEmpty())
             continue;
-        const auto name = info["name"].toString();
-        m_views->addItem((name == "Main View" ? tr("Панель") : tr("Окно")) + " · "
-                + QFileInfo(info["scenePath"].toString()).fileName(),
-            name);
+        auto* entry = m_views->addAction(QFileInfo(path).fileName());
+        entry->setToolTip(QDir::toNativeSeparators(path));
+        entry->setData(info["name"]);
+        entry->setCheckable(true);
+        if (!selected || entry->data().toString() == m_viewName)
+            selected = entry;
     }
-    m_views->setCurrentIndex(qMax(0, m_views->findData(m_viewName)));
-    m_viewName = m_views->count() ? m_views->currentData().toString() : "Main View";
+    if (selected)
+        selected->setChecked(true);
+    m_viewName = selected ? selected->data().toString() : QStringLiteral("Main View");
     auto* view = activeView();
     if (m_pages->currentIndex() == Diagnostics)
-        m_inspector->setView(view, m_views->count() > 1);
+        m_inspector->setView(view, m_views->actions().size() > 1);
     const bool empty = m_cabView->scenePath().isEmpty();
     m_return->setVisible(empty && !m_panels.isEmpty());
     updateZoomLabel();
@@ -839,7 +852,7 @@ void MainWindow::filterComponents()
         const bool match = (!m_commandsOnly->isChecked() || write)
             && terms.contains(query, Qt::CaseInsensitive);
         const auto title = view->componentTitle(id);
-        item->setToolTip(m_settings->isChecked() ? terms : title);
+        item->setToolTip(m_engineering->isChecked() ? terms : title);
         item->setText(write ? "●  " + title : title);
         item->setForeground(write ? QBrush(QColor(m_colors["write"].toString())) : QBrush());
         m_components->setRowHidden(i, !match);
@@ -934,7 +947,7 @@ void MainWindow::refreshValues()
             }
         }
     } else if (m_bridge->operatingMode() == Mode::Simulation) {
-        m_feedback->setText(m_settings->isChecked()
+        m_feedback->setText(m_engineering->isChecked()
             ? tr("Шаг %1   ·   %2   ·   Ctrl + колесо для масштаба")
                 .arg(m_bridge->simulationMs() / 1000 + 1)
                 .arg(m_bridge->simulationPaused() ? tr("пауза") : tr("автоматически")) : QString());
@@ -942,7 +955,7 @@ void MainWindow::refreshValues()
     const auto& snapshot = m_bridge->latestSnapshot();
     const bool stale = m_connected && !snapshot.hasData() && m_bridge->operatingMode() != Mode::Simulation;
     const auto* channel = view->channels().find(m_id, m_key);
-    const bool expanded = m_settings->isChecked();
+    const bool expanded = m_engineering->isChecked();
     m_selection->setToolTip(expanded ? m_id : m_selection->text());
     m_property->setToolTip(expanded ? m_key : m_property->currentText());
     if (!m_side->isHidden())
@@ -1250,7 +1263,7 @@ void MainWindow::updateHome()
     const QFileInfo demoFile(demoScene());
     const bool demo = demoFile.isFile();
     m_homeHint->setText(!ready ? tr("Подождите, пока Viewer подготовит файлы.")
-        : !demo ? tr("Для имитации выберите библиотеку с комплектной сценой Су-27УБ в настройках.")
+        : !demo ? tr("Для имитации выберите библиотеку с комплектной сценой Су-27УБ в разделе «Проект».")
                 : tr("Для первого знакомства подключение к стенду не требуется."));
     m_demo->setEnabled(ready && demo);
     m_openCabin->setEnabled(ready);

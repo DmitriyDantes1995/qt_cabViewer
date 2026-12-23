@@ -4,12 +4,10 @@ QWidget {
     selection-background-color: @accent@; selection-color: white;
 }
 QMainWindow, QDialog, QWidget#base { background: @workspace@; }
-QFrame#header, QFrame#rail, QFrame#footer, QToolBar {
+QFrame#header, QFrame#footer, QToolBar {
     background: @surface@; border: 0; border-bottom: 1px solid @outline@;
 }
 QFrame#footer { border-bottom: 0; border-top: 1px solid @outline@; }
-QFrame#windows { background: @surface@; border-bottom: 1px solid @outline@; }
-QComboBox#activePanel { border-color: @links@; }
 QLabel#panelMode { color: @network@; font-weight: 600; }
 QStatusBar { background: @surface@; border-top: 1px solid @outline@; }
 QStatusBar::item { border: 0; }
@@ -44,7 +42,6 @@ QPushButton, QToolButton, QComboBox, QLineEdit, QSpinBox, QDoubleSpinBox {
     padding: 4px 10px; min-height: 22px;
 }
 QComboBox, QLineEdit, QSpinBox, QDoubleSpinBox { background: @base@; padding-left: 9px; }
-QPushButton#openScenario:enabled { color: @simulation@; border-color: @simulation@; font-weight: 600; }
 QPushButton#stopScenario:enabled, QPushButton#recordScenario:enabled { color: @error@; border-color: @error@; font-weight: 600; }
 QLineEdit { placeholder-text-color: @muted@; }
 QComboBox { padding-right: 22px; }
@@ -55,7 +52,7 @@ QSpinBox::up-button, QDoubleSpinBox::up-button, QSpinBox::down-button, QDoubleSp
     background: @button@; border: 1px solid @outline@; width: 22px;
 }
 QSpinBox::up-button:hover, QDoubleSpinBox::up-button:hover, QSpinBox::down-button:hover, QDoubleSpinBox::down-button:hover { background: @hover@; }
-QPushButton[nav="true"], QFrame#board QPushButton, QToolButton {
+QFrame#board QPushButton, QToolButton {
     background: transparent; border-color: transparent;
 }
 QFrame#board QPushButton { padding: 3px 8px; }
@@ -95,46 +92,32 @@ QToolTip { color: @foreground@; background: @surface@; border: 1px solid @outlin
 QLabel#sceneName { font-size: 15pt; font-weight: 700; }
 QLabel#state { font-size: 10pt; padding: 2px 6px; }
 QFrame#header QPushButton { font-size: 10pt; padding: 5px 7px; min-height: 24px; border-radius: 7px; font-weight: 600; }
-QFrame#header QPushButton[nav="true"] { padding: 5px; }
 QFrame#header QPushButton#disconnectPanel { color: @error@; }
 QFrame#header QPushButton:hover { background: @hover@; }
-QFrame#header QPushButton#navFiles { color: @read@; background: rgba(67,145,250,0.10); }
-QFrame#header QPushButton#navPanel { color: @simulation@; background: rgba(26,186,141,0.10); }
-QFrame#header QPushButton#navBindings { color: @links@; background: rgba(161,117,242,0.11); }
-QFrame#header QPushButton#navInspector { color: @write@; background: rgba(241,164,45,0.10); }
-QFrame#header QPushButton#navInspector[invalid="true"]:!checked { color: @error@; border: 1px solid @error@; }
-QFrame#header QPushButton#navNetwork { color: @network@; background: rgba(35,181,223,0.11); border: 1px solid rgba(35,181,223,0.4); }
-QFrame#header QPushButton#navFiles:checked { background: @readFill@; border-color: @readFill@; color: white; }
-QFrame#header QPushButton#navPanel:checked { background: @simulationFill@; border-color: @simulationFill@; color: white; }
-QFrame#header QPushButton#navBindings:checked { background: @linksFill@; border-color: @linksFill@; color: white; }
-QFrame#header QPushButton#navInspector:checked { background: @writeFill@; border-color: @writeFill@; color: white; }
-QFrame#header QPushButton#navNetwork:checked { background: @networkFill@; border-color: @networkFill@; color: white; }
-QFrame#header QPushButton#navPanel:disabled, QFrame#header QPushButton#navBindings:disabled,
-QFrame#header QPushButton#navInspector:disabled, QFrame#header QPushButton#navNetwork:disabled,
-QFrame#header QPushButton#navFiles:disabled { background: transparent; color: @muted@; border-color: transparent; }
-QFrame#header QPushButton[nav="true"]:hover,
-QFrame#header QPushButton[nav="true"]:focus { border-color: @link@; }
-QFrame#rail QLabel#hint { font-size: 10pt; }
 QFrame#header QPushButton#viewButton, QFrame#header QPushButton#panelsButton,
-QToolBar QPushButton#viewButton, QFrame#rail QPushButton#cabinMode {
-    padding-right: 28px; padding-left: 12px; font-weight: 600;
+QFrame#header QPushButton#sectionsButton, QToolBar QPushButton#viewButton, QFrame#header QPushButton#cabinMode {
+    padding-right: 22px; padding-left: 9px; font-weight: 600;
 }
+QFrame#header QPushButton#settingsButton { padding: 5px; }
+QFrame#header QPushButton#settingsButton::menu-indicator { image: none; width: 0px; }
+QLabel#settingsHeading { padding: 6px 12px; color: @muted@; font-size: 9pt; }
+QFrame#header QComboBox#cycleSpeed { padding: 5px 16px 5px 6px; min-height: 24px; }
 QPushButton::menu-indicator {
     image: url(:/icons/chevron-down.svg); width: 12px; height: 10px;
     subcontrol-position: center right; subcontrol-origin: padding; right: 8px;
 }
 QPushButton#cabinMode { text-align: left; min-height: 24px; }
-QPushButton#pauseSimulation:enabled {
+QFrame#header QPushButton#pauseSimulation:enabled {
     background: @simulationFill@; border-color: @simulationFill@; color: white; font-weight: 600;
 }
-QPushButton#pauseSimulation:hover { border-color: @simulation@; }
+QFrame#header QPushButton#pauseSimulation:hover { border-color: @simulation@; }
 QMenu { padding: 5px; border-radius: 6px; }
 QMenu::item { padding: 8px 18px 8px 32px; border-radius: 4px; }
 QMenu::item:disabled { color: @muted@; }
 QMenu::separator { height: 1px; background: @outline@; margin: 4px 8px; }
 QMenu#modeMenu::item { min-width: 130px; }
-QMenu#modeMenu::item:checked { color: @link@; font-weight: 600; background: @card@; }
-QMenu#modeMenu::item:checked:selected { background: @accent@; color: white; }
+QMenu::item:checked { color: @link@; font-weight: 600; background: @card@; }
+QMenu::item:checked:selected { background: @accent@; color: white; }
 QLabel#pageTitle { font-size: 20pt; font-weight: 700; }
 QLabel#projectHint { font-size: 11pt; color: @muted@; }
 QCheckBox#showPaths { font-size: 10pt; spacing: 8px; }

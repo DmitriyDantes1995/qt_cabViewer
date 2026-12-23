@@ -27,6 +27,8 @@
 #include <QStackedWidget>
 #include <QShortcut>
 #include <QMenu>
+#include <QActionGroup>
+#include <QWidgetAction>
 #include <QScrollArea>
 #include <QFile>
 #include <QFrame>
@@ -176,6 +178,11 @@ void MainWindow::setupUi()
     auto* nav = row("header");
     nav->setContentsMargins(12, 8, 12, 8);
     nav->setSpacing(4);
+    m_sections = button(tr("Разделы"), "sectionsButton");
+    auto* sections = new QMenu(m_sections);
+    sections->setObjectName("sectionsMenu");
+    sections->setToolTipsVisible(true);
+    m_sections->setMenu(sections);
     const QStringList pages { tr("Проект"), tr("Панель"), tr("Привязки"), tr("Диагностика"), tr("Подключение") };
     const QStringList tips {
         tr("Открыть сцену, проверить файлы и выбрать режим работы"),
@@ -186,14 +193,14 @@ void MainWindow::setupUi()
     };
     const char* names[] = { "navFiles", "navPanel", "navBindings", "navInspector", "navNetwork" };
     for (int i = 0; i < pages.size(); ++i) {
-        auto* b = button(pages[i], names[i]);
-        b->setCheckable(true);
-        b->setProperty("nav", true);
-        b->setIconSize(QSize(19, 19));
-        b->setToolTip(tips[i]);
-        b->setAccessibleDescription(tips[i]);
-        m_nav << b;
-        connect(b, &QPushButton::clicked, this, [this, i] {
+        if (i == Network)
+            sections->addSeparator();
+        auto* item = sections->addAction(pages[i]);
+        item->setObjectName(names[i]);
+        item->setCheckable(true);
+        item->setToolTip(tips[i]);
+        m_nav << item;
+        connect(item, &QAction::triggered, this, [this, i] {
             if (i == Network)
                 m_target = Mode::Read;
             showPage(Page(i));
@@ -212,8 +219,10 @@ void MainWindow::setupUi()
     separator->setFixedSize(1, 21);
     nav->addWidget(separator);
     nav->addSpacing(4);
-    nav->addWidget(m_cabins = button(tr("Кабины"), "cabins"));
-    connect(m_cabins, &QPushButton::clicked, this, [this] {
+    nav->addWidget(m_sections);
+    m_cabins = sections->addAction(tr("Кабины…"));
+    m_cabins->setObjectName("cabins");
+    connect(m_cabins, &QAction::triggered, this, [this] {
         if (m_panels.isEmpty()) {
             showPage(Home);
             return;
@@ -223,48 +232,19 @@ void MainWindow::setupUi()
         if (!file.isEmpty())
             openCabin(file);
     });
-    for (int page = Files; page < Network; ++page)
-        nav->addWidget(m_nav[page]);
-    nav->addWidget(m_status = label({}, "state"), 1);
-    m_status->setWordWrap(true);
-    m_status->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    nav->addSpacing(4);
-    nav->addWidget(m_nav[Network]);
-    nav->addWidget(m_disconnect = button(tr("Отключить"), "disconnectPanel"));
-    connect(m_disconnect, &QPushButton::clicked, this, [this] {
-        if (m_connected && !m_connecting)
-            changeConnection();
-    });
-    nav->addWidget(m_settings = button(tr("Настройки"), "engineeringMode"));
-    m_settings->setCheckable(true);
-    const auto describeSettings = [this](bool expanded) {
-        m_settings->setText(expanded ? tr("Готово") : tr("Настройки"));
-        m_settings->setToolTip(expanded ? tr("Вернуться к панели и скрыть инженерные инструменты")
-                                        : tr("Проект, привязки, диагностика и подключение"));
-    };
-    describeSettings(false);
-    connect(m_settings, &QPushButton::toggled, this, describeSettings);
-    connect(m_settings, &QPushButton::clicked, this, [this](bool expanded) {
-        if (expanded && m_bridge->operatingMode() == Mode::Write)
-            requestMode(Mode::Read);
-        const auto page = Page(m_pages->currentIndex());
-        showPage(expanded ? (page == Home ? Files : page)
-                          : (activeView()->scenePath().isEmpty() ? Home : Panel));
-    });
-
-    auto* modes = row("rail");
-    m_modeRail = modes->parentWidget();
-    modes->setContentsMargins(18, 8, 18, 8);
-    modes->addWidget(m_modeLabel = label({}, "name"));
+    auto* panelTools = new QHBoxLayout;
+    panelTools->setSpacing(4);
+    nav->addLayout(panelTools);
+    nav->addSpacing(8);
+    nav->addWidget(m_modeLabel = label(tr("После подключения"), "name"));
     m_modeButton = button({}, "cabinMode");
     m_modeButton->setAccessibleName(tr("Режим кабины"));
-    m_modeButton->setToolTip(tr("Выбранный режим действует во всех окнах кабины"));
-    m_modeButton->setMinimumWidth(146);
+    m_modeButton->setMinimumWidth(124);
     auto* menu = new QMenu(m_modeButton);
     menu->setObjectName("modeMenu");
     menu->setToolTipsVisible(true);
     m_modeButton->setMenu(menu);
-    modes->addWidget(m_modeButton);
+    nav->addWidget(m_modeButton);
     m_modes.resize(3);
     const auto addMode = [this, menu](Mode mode, const char* name, const QString& text, const QString& tip) {
         auto* action = menu->addAction(text);
@@ -277,10 +257,11 @@ void MainWindow::setupUi()
     addMode(Mode::Simulation, "modeSimulation", tr("Имитация"), tr("Проверять приборы без подключения к РАНЕТ"));
     addMode(Mode::Read, "modeRead", tr("Чтение"), tr("Получать показания без отправки команд"));
     addMode(Mode::Write, "modeWrite", tr("Запись"), tr("Отправлять команды с доступных органов управления"));
-    modes->addSpacing(6);
-    m_interrupt = button(tr("Имитировать обрыв"), "interruptTestFrames");
+    menu->addSeparator();
+    m_interrupt = menu->addAction(tr("Имитировать обрыв"));
+    m_interrupt->setObjectName("interruptTestFrames");
     m_interrupt->setToolTip(tr("Приостановить тестовые кадры и сбросить запись. После восстановления доступно только чтение."));
-    connect(m_interrupt, &QPushButton::clicked, this, [this] {
+    connect(m_interrupt, &QAction::triggered, this, [this] {
         const auto& frame = m_bridge->latestSnapshot();
         if (!frame.simulated() || m_connecting)
             return;
@@ -308,12 +289,9 @@ void MainWindow::setupUi()
     controls->addWidget(m_speed);
     m_scenario = new PanelScenario(m_cabView, m_bridge, this);
     m_scenarioEditor = new ScenarioEditor(m_scenario, m_cabView, this);
-    controls->addWidget(m_openScenario = button(tr("Сценарии"), "openScenario"));
-    m_openScenario->setToolTip(tr("Составьте сценарий или запишите действия мышью на основной панели без РАНЕТ"));
     controls->addWidget(m_pauseScenario = button({}, "pauseScenario"));
     controls->addWidget(m_stepScenario = button(tr("Шаг"), "stepScenario"));
     controls->addWidget(m_stopScenario = button(tr("■  Стоп"), "stopScenario"));
-    connect(m_openScenario, &QPushButton::clicked, this, [this] { m_scenarioEditor->edit(m_id, m_key); });
     connect(m_pauseScenario, &QPushButton::clicked, m_scenario, &PanelScenario::togglePause);
     connect(m_stepScenario, &QPushButton::clicked, m_scenario, &PanelScenario::advance);
     connect(m_stopScenario, &QPushButton::clicked, this, [this] {
@@ -323,12 +301,52 @@ void MainWindow::setupUi()
     m_pause->setToolTip(tr("Остановить или продолжить автоматическую смену положений"));
     m_step->setToolTip(tr("Поставить имитацию на паузу и показать следующее положение"));
     m_speed->setToolTip(tr("Скорость автоматической смены положений"));
-    modes->addWidget(m_cycle);
-    modes->addWidget(m_interrupt);
-    modes->addSpacing(6);
-    modes->addWidget(m_help = label({}, "hint"), 1);
-    m_help->setWordWrap(true);
-    m_help->setMinimumWidth(110);
+    nav->addWidget(m_cycle);
+    nav->addWidget(m_status = label({}, "state"), 1);
+    m_status->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    m_status->setWordWrap(true);
+    m_status->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    nav->addWidget(m_disconnect = button(tr("Отключить"), "disconnectPanel"));
+    connect(m_disconnect, &QPushButton::clicked, this, [this] {
+        if (m_connected && !m_connecting)
+            changeConnection();
+    });
+
+    m_settings = button({}, "settingsButton");
+    m_settings->setAccessibleName(tr("Настройки"));
+    m_settings->setToolTip(tr("Настройки · язык приборов и инженерный вид"));
+    m_settings->setIconSize(QSize(20, 20));
+    m_settings->setFixedWidth(36);
+    auto* settings = new QMenu(m_settings);
+    settings->setObjectName("settingsMenu");
+    settings->setToolTipsVisible(true);
+    m_settings->setMenu(settings);
+    nav->addWidget(m_settings);
+    auto* heading = new QWidgetAction(settings);
+    heading->setDefaultWidget(label(tr("Язык приборов"), "settingsHeading"));
+    settings->addAction(heading);
+    m_cockpitLanguage = new QActionGroup(settings);
+    const auto language = [this, settings](const QString& name, const QString& code) {
+        auto* action = settings->addAction(name);
+        action->setData(code);
+        action->setObjectName("language_" + code);
+        action->setCheckable(true);
+        m_cockpitLanguage->addAction(action);
+        return action;
+    };
+    auto* ru = language(tr("Русский"), "ru");
+    auto* en = language("English", "en");
+    (viewerSettings().value("cockpitLanguage") == "en" ? en : ru)->setChecked(true);
+    connect(m_cockpitLanguage, &QActionGroup::triggered, this, [this](QAction* selected) {
+        if (!m_isolatedLaunch)
+            viewerSettings().setValue("cockpitLanguage", selected->data());
+    });
+    settings->addSeparator();
+    m_engineering = settings->addAction(tr("Инженерный вид"));
+    m_engineering->setObjectName("engineeringMode");
+    m_engineering->setCheckable(true);
+    m_engineering->setToolTip(tr("Показывать адреса, сигналы и привязки в списке приборов"));
+
     connect(m_speed, &QComboBox::currentIndexChanged, this,
         [this] { m_bridge->setSimulationRate(m_speed->currentData().toDouble()); });
     connect(m_pause, &QPushButton::clicked, this, [this] {
@@ -342,32 +360,6 @@ void MainWindow::setupUi()
         refreshValues();
     });
 
-    auto* windows = row("windows");
-    m_windowBar = windows->parentWidget();
-    windows->addWidget(label(tr("Приборы и связи"), "fileTitle"));
-    m_views = new QComboBox;
-    m_views->setObjectName("activePanel");
-    m_views->setAccessibleName(tr("Панель для просмотра приборов и привязок"));
-    m_views->setMinimumWidth(210);
-    m_views->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    windows->addWidget(m_views, 1);
-    windows->addWidget(m_windowSummary = label({}, "purpose"));
-    auto* show = button(tr("Показать окно"), "showPanelWindow");
-    windows->addWidget(show);
-    connect(show, &QPushButton::clicked, this, [this] {
-        showPage(Panel);
-        auto* window = activeView()->window();
-        if (window->isMinimized()) window->showNormal();
-        window->raise();
-        window->activateWindow();
-    });
-    connect(m_views, &QComboBox::activated, this, [this] {
-        if (m_pages->currentIndex() == Diagnostics)
-            m_inspector->limitToPanel();
-        m_viewName = m_views->currentData().toString();
-        m_search->clear();
-        rebuildComponents();
-    });
     m_pages = new QStackedWidget;
     layout->addWidget(m_pages, 1);
     const auto addForm = [this](QWidget* form) {
@@ -386,7 +378,7 @@ void MainWindow::setupUi()
         m_pages->addWidget(scroll);
     };
     addForm(filesPage());
-    m_pages->addWidget(panelPage(nav));
+    m_pages->addWidget(panelPage(panelTools));
     addForm(m_bindingEditor = new BindingEditorWidget(m_bridge, this));
     m_selfCheck = new SelfCheckWidget(m_bridge);
     m_pages->addWidget(m_inspector = new PanelInspectorWidget(m_bridge, m_pages, m_selfCheck));
@@ -439,14 +431,9 @@ QWidget* MainWindow::panelPage(QHBoxLayout* header)
     box->addWidget(board, 1);
     auto* main = new QVBoxLayout(board);
     main->setContentsMargins(10, 8, 10, 5);
-    m_panelTools = new QWidget;
-    auto* controls = new QHBoxLayout(m_panelTools);
-    controls->setContentsMargins(0, 0, 0, 0);
-    controls->setSpacing(4);
-    header->insertWidget(header->indexOf(m_nav[Files]), m_panelTools, 0, Qt::AlignLeft);
-    const auto action = [controls](const QString& text, const char* name) {
+    const auto action = [header](const QString& text, const char* name) {
         auto* b = button(text, name);
-        controls->addWidget(b);
+        header->addWidget(b);
         return b;
     };
     m_viewButton = action(tr("Вид"), "viewButton");
@@ -461,13 +448,37 @@ QWidget* MainWindow::panelPage(QHBoxLayout* header)
     m_mark->setCheckable(true);
     connect(m_mark, &QAction::toggled, this, [this](bool on) { activeView()->setMarkers(on); });
 
-    auto* panels = action(tr("Панели"), "panelsButton");
-    auto* panelMenu = new QMenu(panels);
-    panels->setMenu(panelMenu);
+    m_panelsButton = action(tr("Панели"), "panelsButton");
+    auto* panelMenu = new QMenu(m_panelsButton);
+    panelMenu->setObjectName("panelsMenu");
+    m_panelsButton->setMenu(panelMenu);
+    m_views = panelMenu->addMenu(tr("Выбрать панель"));
+    m_views->setObjectName("activePanel");
+    m_views->setToolTipsVisible(true);
+    connect(m_views, &QMenu::triggered, this, [this](QAction* item) {
+        if (m_pages->currentIndex() == Diagnostics)
+            m_inspector->limitToPanel();
+        m_viewName = item->data().toString();
+        m_search->clear();
+        rebuildComponents();
+    });
+    m_showPanel = panelMenu->addAction(tr("Показать окно"), this, [this] {
+        showPage(Panel);
+        auto* window = activeView()->window();
+        if (window->isMinimized()) window->showNormal();
+        window->raise();
+        window->activateWindow();
+    });
+    m_showPanel->setObjectName("showPanelWindow");
+    panelMenu->addSeparator();
     m_addPanel = panelMenu->addAction(tr("Добавить панель…"), this, &MainWindow::choosePanels);
     m_addPanel->setObjectName("addPanel");
     m_panelButton = panelMenu->addAction(tr("Вынести в отдельное окно"), this, &MainWindow::openCurrentSceneAsPanelWindow);
     m_panelButton->setObjectName("openPanel");
+    panelMenu->addSeparator();
+    m_openScenario = panelMenu->addAction(tr("Сценарии…"), this, [this] { m_scenarioEditor->edit(m_id, m_key); });
+    m_openScenario->setObjectName("openScenario");
+    m_openScenario->setToolTip(tr("Составьте сценарий или запишите действия мышью на основной панели без РАНЕТ"));
     m_toggle = action(tr("Приборы"), "toggleSidebar");
     m_toggle->setToolTip(tr("Показать или скрыть список приборов · Ctrl+F для поиска"));
     m_toggle->setCheckable(true);
@@ -585,14 +596,9 @@ QWidget* MainWindow::panelPage(QHBoxLayout* header)
     engineering->addWidget(m_bind = button(tr("Открыть привязку  →"), "editComponent"));
     card->setFixedHeight(78);
     connect(m_bind, &QPushButton::clicked, this, &MainWindow::openBindingEditor);
-    // Keep a single set of zoom controls and shortcuts in both layouts.
-    connect(m_settings, &QPushButton::toggled, this, [this, header, main, card, sidebar, details](bool expanded) {
-        // Do not let both toolbars contribute to the window's minimum width during the move.
-        m_panelTools->hide();
-        if (expanded)
-            main->insertWidget(0, m_panelTools);
-        else
-            header->insertWidget(header->indexOf(m_nav[Files]), m_panelTools, 0, Qt::AlignLeft);
+    connect(m_engineering, &QAction::toggled, this, [this, main, card, sidebar, details](bool expanded) {
+        if (expanded && m_bridge->operatingMode() == Mode::Write)
+            requestMode(Mode::Read);
         card->hide();
         details->setDirection(expanded ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
         details->setSpacing(expanded ? 5 : 12);
@@ -610,6 +616,8 @@ QWidget* MainWindow::panelPage(QHBoxLayout* header)
         m_toggle->setChecked(expanded);
         filterComponents();
         updateConstructorBar();
+        updateStatus();
+        refreshValues();
     });
     return page;
 }
@@ -759,20 +767,6 @@ QWidget* MainWindow::filesPage()
     auto* tools = new QHBoxLayout;
     tools->setSpacing(10);
     scene->addLayout(tools);
-    tools->addWidget(label(tr("Язык приборов"), "fileTitle"));
-    m_cockpitLanguage = new QComboBox;
-    m_cockpitLanguage->setAccessibleName(tr("Язык приборов"));
-    m_cockpitLanguage->addItem("Русский", "ru");
-    m_cockpitLanguage->addItem("English", "en");
-    auto settings = viewerSettings();
-    m_cockpitLanguage->setCurrentIndex(
-        qMax(0, m_cockpitLanguage->findData(settings.value("cockpitLanguage", "ru"))));
-    connect(m_cockpitLanguage, &QComboBox::currentIndexChanged, this, [this] {
-        if (!m_isolatedLaunch)
-            viewerSettings().setValue("cockpitLanguage", m_cockpitLanguage->currentData());
-    });
-    tools->addWidget(m_cockpitLanguage);
-    tools->addStretch();
     m_addProjectPanel = button(tr("+ Добавить панель"), "addProjectPanel");
     tools->addWidget(m_addProjectPanel);
     connect(m_addProjectPanel, &QPushButton::clicked, this, &MainWindow::choosePanels);
@@ -917,7 +911,6 @@ void MainWindow::updateProject()
     m_sceneFile.display({ scene }, paths, loaded, tr("Откройте JSON из Конструктора"));
     m_mapFile.display(m_loadedRmpPaths, paths, mapped, tr("Выберите файл .rmp"));
     m_nav[Diagnostics]->setText(m_issues ? tr("Диагностика · %1").arg(m_issues) : tr("Диагностика"));
-    styleFlag(m_nav[Diagnostics], "invalid", m_issues > 0);
     m_bindingFile.display({ activeBindings()->currentFilePath() }, paths, hasBindings && !m_issues,
                           tr("Загрузятся вместе со сценой"));
     const bool unsaved = activeBindings()->hasUnsavedChanges();
@@ -1026,8 +1019,8 @@ void MainWindow::updateConnectionSummary()
     m_separateModel->setEnabled(test && editable);
     m_ranetMemoryNameEdit->setEnabled(editable && !test);
     m_ranetModelIndexSpinBox->setEnabled(editable);
-    m_connectionInputs->setVisible(m_settings->isChecked() || !test || (mapped && !matches));
-    m_fixConnection->setVisible(editable && (!loaded || !mapped || noBindings || m_settings->isChecked()));
+    m_connectionInputs->setVisible(m_engineering->isChecked() || !test || (mapped && !matches));
+    m_fixConnection->setVisible(editable && (!loaded || !mapped || noBindings || m_engineering->isChecked()));
     m_reviewBindings->setVisible(editable && loaded && mapped && (m_issues || noBindings || (write && !commands)));
     m_connectionTitle->setText(m_connected ? tr("Источник данных") : tr("1   Выберите источник данных"));
     m_connectionNote->setText(!test
