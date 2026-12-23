@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 
 Item {
@@ -13,21 +14,41 @@ Item {
     signal backgroundLoadFailed(string source)
     property var markers: []
     property bool operatorView: false
-    property color selectionColor: palette.link
+    property color markerColor: palette.link
 
-    Rectangle {
+    Item {
+        id: selection
         objectName: "selectionFrame"
         enabled: false
         visible: false
         z: 10001
-        color: Qt.rgba(root.selectionColor.r, root.selectionColor.g, root.selectionColor.b, 0.08)
-        border.color: root.selectionColor
-        border.width: 2 / root.scale
-        radius: 3 / root.scale
+        readonly property real pixel: 1 / root.scale
+
+        // Keep both strokes outside the instrument so lamps retain their true colors.
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: -8 * selection.pixel
+            color: "transparent"
+            radius: 6 * selection.pixel
+            border.color: "#101820"
+            border.width: 5 * selection.pixel
+            border.pixelAligned: false
+
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: selection.pixel
+                color: "transparent"
+                radius: parent.radius - selection.pixel
+                border.color: "#ffea35"
+                border.width: 3 * selection.pixel
+                border.pixelAligned: false
+            }
+        }
     }
     Repeater {
         model: root.markers
         Rectangle {
+            id: marker
             required property var modelData
             x: modelData.rect.x - 1
             y: modelData.rect.y - 1
@@ -37,9 +58,9 @@ Item {
             radius: 3 / root.scale
             color: modelData.write ? "#1affb441" : "transparent"
             border.width: (modelData.write ? 2 : 1) / root.scale
-            border.color: modelData.write ? "#ffbd5b" : root.selectionColor
+            border.color: modelData.write ? "#ffbd5b" : root.markerColor
             Rectangle {
-                visible: modelData.write
+                visible: marker.modelData.write
                 width: 7 / root.scale
                 height: width
                 radius: width / 2

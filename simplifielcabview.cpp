@@ -858,12 +858,7 @@ void SimplifiedCabView::updateHighlightGeometry()
     if (!m_highlightedItem || !m_highlightOverlay || !m_rootItem)
         return;
 
-    constexpr qreal margin = 4.0;
-    const QRectF localRect(-margin,
-                           -margin,
-                           m_highlightedItem->width() + 2.0 * margin,
-                           m_highlightedItem->height() + 2.0 * margin);
-    const QRectF rootRect = m_highlightedItem->mapRectToItem(m_rootItem, localRect);
+    const QRectF rootRect = m_highlightedItem->mapRectToItem(m_rootItem, m_highlightedItem->boundingRect());
 
     m_highlightOverlay->setX(rootRect.x());
     m_highlightOverlay->setY(rootRect.y());
@@ -1061,7 +1056,7 @@ void SimplifiedCabView::setDisplayTestEnabled(bool enabled)
 void SimplifiedCabView::setAppearance(const QVariantMap& colors)
 {
     m_quickWidget->setClearColor(QColor(colors["workspace"].toString()));
-    m_rootItem->setProperty("selectionColor", QColor(colors["link"].toString()));
+    m_rootItem->setProperty("markerColor", QColor(colors["link"].toString()));
 }
 
 void SimplifiedCabView::setOperatorView(bool enabled)
