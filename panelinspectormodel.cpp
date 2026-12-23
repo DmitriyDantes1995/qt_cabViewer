@@ -85,10 +85,10 @@ void PanelInspectorModel::setView(SimplifiedCabView* view)
 
 void PanelInspectorModel::setAudit(bool enabled)
 {
-    if (m_audit == enabled)
-        return;
-    m_audit = enabled;
-    m_dirty = true;
+    if (m_audit != enabled) {
+        m_audit = enabled;
+        m_dirty = true;
+    }
     refresh();
 }
 

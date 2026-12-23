@@ -1,5 +1,7 @@
 #include "panelinspectorwidget.h"
 #include "panelinspectormodel.h"
+#include "selfcheckwidget.h"
+#include <QStackedWidget>
 #include "modeldatabridge.h"
 #include <QSortFilterProxyModel>
 #include <QVBoxLayout>
@@ -11,20 +13,45 @@
 #include <QTableView>
 #include <QTimer>
 
-PanelInspectorWidget::PanelInspectorWidget(ModelDataBridge* bridge, QWidget* parent)
+PanelInspectorWidget::PanelInspectorWidget(ModelDataBridge* bridge, QWidget* parent, SelfCheckWidget* checks)
     : QWidget(parent)
     , m_model(new PanelInspectorModel(bridge, this))
+    , m_checks(checks)
     , m_log(bridge->commandLog())
 {
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(22, 16, 22, 18);
     root->setSpacing(10);
+    auto* navigation = new QHBoxLayout;
+    root->addLayout(navigation);
+    auto* group = new QButtonGroup(this);
+    const auto tab = [navigation, group](const QString& name, const char* id) {
+        auto* b = new QPushButton(name);
+        b->setObjectName(id);
+        b->setCheckable(true);
+        b->setProperty("diagnosticTab", true);
+        b->setCursor(Qt::PointingHandCursor);
+        navigation->addWidget(b);
+        group->addButton(b);
+        return b;
+    };
+    m_signals = tab(tr("Сигналы"), "inspectSignals");
+    m_signals->setChecked(true);
+    auto* audit = tab(tr("Аудит РАНЕТ"), "inspectAudit");
+    audit->setToolTip(tr("Проверить адреса по карте RMP без временных ячеек SIM и тестовой записи"));
+    if (m_checks)
+        tab(tr("Самопроверка и отчёты"), "navSelfCheck");
+    m_journal = tab(tr("Журнал команд"), "inspectCommands");
+    navigation->addStretch();
+    auto* pages = new QStackedWidget;
+    root->addWidget(pages, 1);
+    auto* inspector = new QWidget;
+    pages->addWidget(inspector);
+    auto* layout = new QVBoxLayout(inspector);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(8);
     auto* head = new QHBoxLayout;
-    head->setSpacing(12);
-    root->addLayout(head);
-    auto* title = new QLabel(tr("Инспектор"));
-    title->setObjectName("heading");
-    head->addWidget(title);
+    layout->addLayout(head);
     m_summary = new QLabel;
     m_summary->setObjectName("muted");
     head->addWidget(m_summary);
@@ -43,23 +70,13 @@ PanelInspectorWidget::PanelInspectorWidget(ModelDataBridge* bridge, QWidget* par
     m_commandSearch->setClearButtonEnabled(true);
     m_commandSearch->setMinimumWidth(225);
     m_commandSearch->hide();
-    head->addWidget(m_commandSearch);
-    m_journal = new QPushButton;
-    m_journal->setObjectName("inspectCommands");
-    m_journal->setProperty("category", "write");
-    m_journal->setCheckable(true);
-    head->addWidget(m_journal);
-    auto* inspector = new QWidget;
-    auto* layout = new QVBoxLayout(inspector);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(8);
-    root->addWidget(inspector, 1);
+    navigation->addWidget(m_commandSearch);
     auto* filters = new QHBoxLayout;
     filters->setSpacing(8);
     layout->addLayout(filters);
     m_filters = new QButtonGroup(this);
     m_filters->setObjectName("inspectFilters");
-    const QStringList names { tr("Все"), tr("С привязкой"), tr("Без привязки"), tr("Запись"), tr("Ошибки"), tr("Диагностика") };
+    const QStringList names { tr("Все"), tr("С привязкой"), tr("Без привязки"), tr("Запись"), tr("Ошибки"), tr("Требуют внимания") };
     const char* styles[] = { "all", "linked", "missing", "write", "errors", "diagnostics" };
     for (int i = 0; i < names.size(); ++i) {
         auto* button = new QPushButton(names[i]);
@@ -78,13 +95,6 @@ PanelInspectorWidget::PanelInspectorWidget(ModelDataBridge* bridge, QWidget* par
     }
     m_filters->button(0)->setChecked(true);
     filters->addStretch();
-    auto* audit = new QPushButton(tr("Аудит РАНЕТ"));
-    audit->setObjectName("inspectAudit");
-    audit->setProperty("category", "linked");
-    audit->setCheckable(true);
-    audit->setToolTip(tr("Сверить сохранённые привязки с картой RMP. Исключить временные ячейки SIM и тестовую запись."));
-    filters->addWidget(audit);
-    connect(audit, &QPushButton::toggled, m_model, &PanelInspectorModel::setAudit);
     m_help = new QLabel;
     m_help->setObjectName("purpose");
     m_help->setWordWrap(true);
@@ -162,24 +172,28 @@ PanelInspectorWidget::PanelInspectorWidget(ModelDataBridge* bridge, QWidget* par
     m_timer->setInterval(300);
     connect(m_timer, &QTimer::timeout, m_model, &PanelInspectorModel::refresh);
     auto* journal = new QWidget;
-    journal->hide();
     auto* page = new QVBoxLayout(journal);
     page->setContentsMargins(0, 0, 0, 0);
     page->setSpacing(8);
     setupJournal(page);
-    root->addWidget(journal, 1);
-    connect(m_journal, &QPushButton::toggled, this, [this, inspector, journal, title](bool log) {
-        title->setText(log ? tr("Журнал команд") : tr("Инспектор"));
-        inspector->setVisible(!log);
-        m_search->setVisible(!log);
-        m_summary->setVisible(!log);
-        journal->setVisible(log);
-        m_commandSearch->setVisible(log);
-        if (log)
-            m_timer->stop();
-        else {
-            m_model->refresh();
-            m_timer->start();
+    pages->addWidget(journal);
+    if (m_checks)
+        pages->addWidget(m_checks);
+    connect(group, &QButtonGroup::buttonToggled, this, [this, audit, inspector, journal, pages](QAbstractButton* tab, bool active) {
+        if (!active)
+            return;
+        const bool signalsPage = tab == m_signals || tab == audit;
+        if (m_checks && pages->currentWidget() == m_checks)
+            m_checks->stop();
+        m_timer->stop();
+        m_commandSearch->setVisible(tab == m_journal);
+        if (signalsPage) {
+            m_model->setAudit(tab == audit);
+            pages->setCurrentWidget(inspector);
+            if (isVisible())
+                m_timer->start();
+        } else {
+            pages->setCurrentWidget(tab == m_journal ? journal : m_checks);
         }
     });
     updateSummary();
@@ -187,6 +201,8 @@ PanelInspectorWidget::PanelInspectorWidget(ModelDataBridge* bridge, QWidget* par
 
 QLineEdit* PanelInspectorWidget::searchField() const
 {
+    if (m_checks && !m_checks->isHidden())
+        return m_checks->searchField();
     return m_journal->isChecked() ? m_commandSearch : m_search;
 }
 
@@ -205,7 +221,7 @@ void PanelInspectorWidget::setupJournal(QVBoxLayout* page)
     connect(clear, &QPushButton::clicked, m_log, &CommandLogModel::clear);
 
     auto* empty = new QLabel;
-    empty->setObjectName("emptyInspector");
+    empty->setObjectName("emptyJournal");
     empty->setAlignment(Qt::AlignCenter);
     empty->setWordWrap(true);
     page->addWidget(empty, 1);
@@ -247,10 +263,9 @@ void PanelInspectorWidget::setupJournal(QVBoxLayout* page)
         empty->setText(count ? tr("Совпадений нет. Измените запрос.")
             : tr("Команд пока нет. В режиме «Управление» нажмите на выделенный прибор.\n"
                  "Наблюдение и демонстрация не отправляют команды."));
-        m_journal->setText(m_journal->isChecked() ? tr("← К сигналам") : tr("Журнал команд   %1").arg(count));
+        m_journal->setText(tr("Журнал команд   %1").arg(count));
         details->setText(table->currentIndex().data(Qt::ToolTipRole).toString().replace('\n', "   ·   "));
     };
-    connect(m_journal, &QPushButton::toggled, this, refresh);
     connect(proxy, &QAbstractItemModel::rowsInserted, this, refresh);
     connect(proxy, &QAbstractItemModel::rowsRemoved, this, refresh);
     connect(proxy, &QAbstractItemModel::modelReset, this, refresh);
@@ -262,7 +277,7 @@ void PanelInspectorWidget::setupJournal(QVBoxLayout* page)
 void PanelInspectorWidget::showEvent(QShowEvent* event)
 {
     QWidget::showEvent(event);
-    if (m_journal->isChecked())
+    if (m_journal->isChecked() || (m_checks && !m_checks->isHidden()))
         return;
     m_model->refresh();
     m_timer->start();
@@ -331,10 +346,26 @@ void PanelInspectorWidget::updateSummary()
 
 void PanelInspectorWidget::selectProperty(const QString& id, const QString& key)
 {
-    m_journal->setChecked(false);
-    const int row = m_model->rowFor(id, key);
+    m_signals->setChecked(true);
+    if (id.isEmpty() || key.isEmpty())
+        return;
+    int row = m_model->rowFor(id, key);
+    if (row < 0 && !m_search->text().isEmpty()) {
+        m_search->clear();
+        row = m_model->rowFor(id, key);
+    }
     if (row >= 0)
         selectRow(row);
+}
+
+void PanelInspectorWidget::showProblems()
+{
+    m_signals->setChecked(true);
+    m_search->clear();
+    const auto filter = m_model->count(PanelInspectorModel::Errors) ? PanelInspectorModel::Errors
+        : m_model->count(PanelInspectorModel::Diagnostics) ? PanelInspectorModel::Diagnostics
+        : PanelInspectorModel::All;
+    m_filters->button(filter)->click();
 }
 
 void PanelInspectorWidget::selectRow(int row)

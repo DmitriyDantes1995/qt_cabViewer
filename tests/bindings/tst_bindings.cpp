@@ -253,6 +253,7 @@ private slots:
     void projectGuidesFirstRun();
     void operatorModes();
     void simpleInterface();
+    void connectionAndDiagnostics();
     void startScreenAndRecentCabins();
     void regressionReplaysFilesAndComparesReports();
     void regressionCombinesModelAndEditor();
@@ -365,8 +366,8 @@ void BindingsTest::constructorPreviewUsesItsOwnSceneAndLibrary()
         QTRY_VERIFY(bridge->latestSnapshot().sourceCount() > 0);
         QTRY_VERIFY(bridge->simulationMs() > 0);
         QVERIFY(!bridge->latestSnapshot().hasData());
-        auto *lock = window.findChild<QCheckBox*>("isolated");
-        QVERIFY(lock && lock->isChecked() && !lock->isEnabled());
+        auto *lock = window.findChild<QPushButton*>("sourceTest");
+        QVERIFY(lock && lock->isChecked() && !window.findChild<QPushButton*>("sourceStand")->isEnabled());
         QVERIFY(window.windowTitle().contains("Моя панель.2"));
         window.close();
     }
@@ -625,6 +626,7 @@ void BindingsTest::regressionReplaysFilesAndComparesReports()
     const auto json = dir.filePath("result.check.json");
     const auto html = dir.filePath("result.html");
     auto* table = window.findChild<QTableWidget*>("checkReport");
+    button("navInspector")->click();
     button("navSelfCheck")->click();
     check->setScenarioFiles({first, second});
     auto* run = button("runSelfCheck");
@@ -715,6 +717,7 @@ void BindingsTest::regressionReplaysFilesAndComparesReports()
     QVERIFY(bridge->simulationPaused());
     button("checkPanel")->click();
     QCOMPARE(view->highlightedObjectId(), QString("lamp"));
+    button("navInspector")->click();
     button("navSelfCheck")->click();
     button("checkClearFiles")->click();
     run->click();
@@ -758,6 +761,7 @@ void BindingsTest::regressionCombinesModelAndEditor()
     QCOMPARE(editor.setStep(0, {"Su30LandingGear_1", "value", 0, 100}), QString());
     QCOMPARE(editor.setStep(1, {"Su30LandingGear_1", "value", 1, 150}), QString());
     QCOMPARE(editor.save(gear), QString());
+    button("navInspector")->click();
     button("navSelfCheck")->click();
     check->setScenarioFiles({sweep, gear});
     button("runSelfCheck")->click();
@@ -809,6 +813,7 @@ void BindingsTest::regressionKeepsLastCompleteRun()
     window.show();
     window.findChild<QPushButton*>("engineeringMode")->click();
     const auto button = [&](const char* name) { return window.findChild<QPushButton*>(name); };
+    button("navInspector")->click();
     button("navSelfCheck")->click();
     auto* pick = button("checkFiles");
     auto* save = button("checkExport");
@@ -861,6 +866,7 @@ void BindingsTest::selfCheckExercisesFullPanel()
         QTest::qWait(100);
         QVERIFY(window.grab().save(out + "/viewer-check-" + name + ".png"));
     };
+    button("navInspector")->click();
     nav->click();
     QVERIFY(run->isVisible() && run->isEnabled());
     capture("ready");
@@ -873,6 +879,7 @@ void BindingsTest::selfCheckExercisesFullPanel()
     QCOMPARE(report->rowCount(), 0);
     run->click();
     button("navPanel")->click();
+    button("navInspector")->click();
     nav->click();
     QVERIFY(summary->text().contains("Остановлено"));
     run->click();
@@ -962,6 +969,7 @@ void BindingsTest::selfCheckExercisesFullPanel()
     search->clear();
     button("checkPanel")->click();
     QVERIFY(button("navPanel")->isChecked());
+    button("navInspector")->click();
     nav->click();
     QCOMPARE(report->rowCount(), 153);
     QVERIFY(document->removeBinding("Su30LandingGear_1", "value"));
@@ -971,6 +979,7 @@ void BindingsTest::selfCheckExercisesFullPanel()
     QTRY_VERIFY(button("ranetConnection")->isEnabled());
     button("ranetConnection")->click();
     QTRY_VERIFY(bridge->latestSnapshot().hasData());
+    button("navInspector")->click();
     nav->click();
     QVERIFY(!run->isEnabled());
 }
@@ -995,6 +1004,7 @@ void BindingsTest::selfCheckHandlesMissingSignals()
     QVERIFY(!originalFile.isEmpty());
     // Changing the file on disk must not replace the scene currently being tested.
     QVERIFY(writeFile(scene, "invalid scene"));
+    button("navInspector")->click();
     nav->click();
     QVERIFY(window.findChild<QLabel*>("checkCoverage")->text().contains("RMP"));
     run->click();
@@ -1045,6 +1055,7 @@ void BindingsTest::selfCheckRejectsWrongFeedback()
     auto* run = button("runSelfCheck");
     auto* report = window.findChild<QTableWidget*>("checkReport");
     QVERIFY(nav && run && report);
+    button("navInspector")->click();
     nav->click();
     run->click();
     QTRY_VERIFY_WITH_TIMEOUT(run->text().contains("Повторить"), 20000);
@@ -1255,7 +1266,7 @@ void BindingsTest::separateModelCoversUnmappedChannels()
     const int chute = inspector->rowFor("FaultAnnunciator_22", "m_value");
     QVERIFY(inspector->index(chute, 0).data(PanelInspectorModel::AdviceRole).toString().contains("FaultAnnunciator_23"));
     capture("audit");
-    audit->click();
+    button("inspectSignals")->click();
     QCOMPARE(inspector->count(PanelInspectorModel::Writable), 81);
     button("navPanel")->click();
     button("modeWrite")->click();
@@ -1359,7 +1370,7 @@ void BindingsTest::sustainedPanelExchange()
             button("inspectAudit")->click();
             QCOMPARE(inspector->count(PanelInspectorModel::Unlinked), 65);
             QCOMPARE(inspector->count(PanelInspectorModel::Writable), 7);
-            button("inspectAudit")->click();
+            button("inspectSignals")->click();
             QCOMPARE(inspector->count(PanelInspectorModel::Writable), 81);
             QCOMPARE(inspector->rowCount(), 147);
             QCOMPARE(inspector->count(PanelInspectorModel::Errors), 0);
@@ -1397,12 +1408,19 @@ void BindingsTest::operatorMustRearmAfterLostHeartbeat()
     const auto& frame = bridge->latestSnapshot();
     QTRY_VERIFY(frame.hasSource("tbl_gears"));
     button("navNetwork")->click();
-    auto* isolatedBox = window.findChild<QCheckBox*>("isolated");
-    isolatedBox->setChecked(false);
+    auto* stand = button("sourceStand");
+    QVERIFY(stand && stand->isEnabled());
+    stand->click();
+    QVERIFY(stand->isChecked());
+    QVERIFY(button("modeRead")->isChecked() && !button("modeWrite")->isEnabled());
     // This exercises the ordinary consumer, but only on a fresh, test-owned mapping.
     auto* name = window.findChild<QLineEdit*>("ranetMemoryName");
     QVERIFY(name && name->isEnabled());
     QCOMPARE(name->text(), memory.name);
+    name->clear();
+    QVERIFY(!button("ranetConnection")->isEnabled());
+    QVERIFY(window.findChild<QLabel*>("connectionHint")->text().contains("имя"));
+    name->setText(memory.name);
     QVERIFY(button("ranetConnection")->isEnabled());
     button("ranetConnection")->click();
     QTRY_COMPARE(frame.link(), ReadRanet::Link::Waiting);
@@ -1548,6 +1566,79 @@ void BindingsTest::startScreenAndRecentCabins()
     QCOMPARE(QSettings("CabinaTools","Shared").value("componentLibraryPath").toString(), library);
 }
 
+void BindingsTest::connectionAndDiagnostics()
+{
+    IsolatedSettings isolated;
+    QVERIFY(isolated.valid());
+    using Mode = ModelDataBridge::OperatingMode;
+    MainWindow window(nullptr, {{}, QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary"),
+                                QStringLiteral(TEST_MODEL_KAB)});
+    window.resize(1024, 710);
+    window.show();
+    const auto button = [&](const char* name) { return window.findChild<QPushButton*>(name); };
+    const auto capture = [&](const QString& name) {
+        const auto dir = qEnvironmentVariable("PANEL_TEST_OUTPUT");
+        QTest::qWait(120);
+        if (!dir.isEmpty()) QVERIFY(window.grab().save(dir + "/" + name + ".png"));
+    };
+    auto* bridge = window.findChild<ModelDataBridge*>();
+    auto* index = window.findChild<QSpinBox*>("modelIndex");
+    auto* hint = window.findChild<QLabel*>("connectionHint");
+    QVERIFY(bridge && index && hint);
+    QTRY_VERIFY(bridge->latestSnapshot().hasSource("tbl_gears"));
+    button("modeWrite")->click();
+    auto* test = button("sourceTest");
+    auto* stand = button("sourceStand");
+    auto* demo = button("sourceDemo");
+    auto* go = button("ranetConnection");
+    QVERIFY(test && stand && demo && go);
+    QVERIFY(test->isChecked() && test->isVisible() && !stand->isEnabled());
+    QVERIFY(go->isEnabled() && !bridge->latestSnapshot().hasData());
+    capture("sources");
+    demo->click();
+    QCOMPARE(bridge->operatingMode(), Mode::Simulation);
+    QVERIFY(button("modeSimulation")->isChecked() && !go->isVisible());
+    button("engineeringMode")->click();
+    button("navNetwork")->click();
+    index->setValue(15);
+    QVERIFY(!go->isEnabled() && hint->text().contains("8"));
+    capture("source-issue");
+    index->setValue(8);
+    QVERIFY(go->isEnabled() && test->isChecked());
+    go->click();
+    QTRY_VERIFY(bridge->latestSnapshot().simulated() && bridge->latestSnapshot().writable());
+    QVERIFY(!test->isEnabled() && !stand->isEnabled());
+    auto* diagnostics = button("navInspector");
+    QVERIFY(diagnostics->text().contains("Диагностика"));
+    diagnostics->click();
+    QVERIFY(button("inspectSignals") && button("inspectSignals")->isChecked());
+    auto* checks = button("navSelfCheck");
+    QVERIFY(checks->isVisible() && button("inspectCommands")->isVisible() && button("inspectAudit")->isVisible());
+    button("inspectAudit")->click();
+    QVERIFY(window.findChild<PanelInspectorModel*>()->audit());
+    capture("audit");
+    checks->click();
+    QVERIFY(!button("runSelfCheck")->isEnabled());
+    QVERIFY(!window.findChild<QTableView*>("signalTable")->isVisible());
+    button("inspectCommands")->click();
+    QTest::keyClick(&window, Qt::Key_F, Qt::ControlModifier);
+    QTRY_VERIFY(window.findChild<QLineEdit*>("commandSearch")->hasFocus());
+    button("inspectSignals")->click();
+    QVERIFY(!window.findChild<PanelInspectorModel*>()->audit());
+    button("inspectDiagnostics")->click();
+    capture("issues");
+    QCOMPARE(window.width(), 1024);
+    QVERIFY(button("inspectPanel")->isEnabled());
+    button("inspectPanel")->click();
+    QVERIFY(button("navPanel")->isChecked());
+    button("modeSimulation")->click();
+    QTRY_VERIFY(!bridge->latestSnapshot().hasData());
+    diagnostics->click();
+    checks->click();
+    QTRY_VERIFY(button("runSelfCheck")->isEnabled());
+    capture("checks");
+}
+
 void BindingsTest::simpleInterface()
 {
     IsolatedSettings isolated;
@@ -1616,9 +1707,10 @@ void BindingsTest::simpleInterface()
     QVERIFY(instruments && !instruments->item(0, 0)->toolTip().contains("tbl_gears"));
     capture("simple-list");
     QTest::mouseClick(settings, Qt::LeftButton);
-    for (auto name : {"navFiles", "navBindings", "navInspector", "navSelfCheck", "navNetwork",
+    for (auto name : {"navFiles", "navBindings", "navInspector", "navNetwork",
                       "openPanel", "openScenario", "editComponent"})
         QVERIFY2(button(name)->isVisible(), name);
+    QVERIFY(!button("navSelfCheck")->isVisible());
     QCOMPARE(window.width(), 1024);
     capture("engineer");
     QVERIFY(instruments->item(0, 0)->toolTip().contains("tbl_gears"));
@@ -1634,7 +1726,7 @@ void BindingsTest::simpleInterface()
     window.resize(1390, 880);
     button("modeRead")->click();
     QVERIFY(button("ranetConnection")->isVisible());
-    QVERIFY(window.findChild<QCheckBox*>("isolated")->isChecked());
+    QVERIFY(window.findChild<QPushButton*>("sourceTest")->isChecked());
     capture("simple-connect");
     QCOMPARE(window.width(), 1390);
     button("navPanel")->click();
@@ -1996,8 +2088,8 @@ void BindingsTest::simulationStartsInIsolationAndRestarts()
         QTest::qWait(120);
         QVERIFY(window.grab().save(dir + "/viewer-" + name + ".png"));
     };
-    auto* isolatedOnly = window.findChild<QCheckBox*>("isolated");
-    QVERIFY(isolatedOnly && !isolatedOnly->isEnabled() && isolatedOnly->isChecked());
+    auto* isolatedOnly = window.findChild<QPushButton*>("sourceTest");
+    QVERIFY(isolatedOnly && isolatedOnly->isChecked() && !action("sourceStand")->isEnabled());
     QTRY_VERIFY(bridge->latestSnapshot().sourceCount() > 0);
     QCOMPARE(bridge->latestSnapshot().ambiguousNames(),
              QSet<QString>({"rst_ctrl_press", "rk_startup_vc", "lmp_cso", "ekran_code"}));
@@ -2133,7 +2225,10 @@ void BindingsTest::simulationStartsInIsolationAndRestarts()
     capture("test-links");
     auto* inspectorPage = window.findChild<PanelInspectorWidget*>();
     QVERIFY(inspectorPage);
+    inspectorPage->searchField()->setText("149");
+    QCOMPARE(inspector->rowFor("Su30LandingGear_1", "value"), -1);
     inspectorPage->selectProperty("Su30LandingGear_1", "value");
+    QCOMPARE(inspectorTable->currentIndex().data(Qt::UserRole).toString(), "Su30LandingGear_1");
     filter->button(PanelInspectorModel::All)->click();
     QCOMPARE(inspectorTable->currentIndex().data(Qt::UserRole).toString(), "Su30LandingGear_1");
     QVERIFY(inspectorTable->viewport()->rect().contains(
@@ -2383,7 +2478,7 @@ void BindingsTest::simulationStartsInIsolationAndRestarts()
     QVERIFY(clearLog);
     clearLog->click();
     QCOMPARE(records->rowCount(), 0);
-    journal->click();
+    action("inspectSignals")->click();
     action("navPanel")->click();
     action("openPanel")->click();
     QTRY_VERIFY(view->scenePath().isEmpty());
@@ -3362,7 +3457,12 @@ void BindingsTest::diagnosticsOpenAndRepairBrokenBinding()
     auto* bridge = window.findChild<ModelDataBridge*>();
     QTRY_VERIFY(bridge->latestSnapshot().hasSource("tbl_gears"));
     const auto button = [&](const char* name) { return window.findChild<QPushButton*>(name); };
-    button("navInspector")->click();
+    button("modeRead")->click();
+    auto* review = button("connectionDiagnostics");
+    QVERIFY(review && review->isVisible());
+    review->click();
+    QVERIFY(button("navInspector")->isChecked());
+    QCOMPARE(window.findChild<QButtonGroup*>("inspectFilters")->checkedId(), int(PanelInspectorModel::Errors));
     button("inspectDiagnostics")->click();
     auto* table = window.findChild<QTableView*>("signalTable");
     auto* model = table->model();

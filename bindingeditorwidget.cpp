@@ -21,7 +21,7 @@ BindingEditorWidget::BindingEditorWidget(ModelDataBridge* bridge, QWidget* paren
     head->itemAt(0)->widget()->setObjectName("heading");
     head->addStretch();
     auto* panel = new QPushButton(tr("Показать на панели"));
-    auto* inspect = new QPushButton(tr("Открыть инспектор"));
+    auto* inspect = new QPushButton(tr("Открыть диагностику"));
     head->addWidget(panel);
     head->addWidget(inspect);
     connect(panel, &QPushButton::clicked, this, &BindingEditorWidget::panelRequested);

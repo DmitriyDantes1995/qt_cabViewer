@@ -22,7 +22,7 @@ SelfCheckWidget::SelfCheckWidget(ModelDataBridge* bridge)
     : m_bridge(bridge)
 {
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(22, 16, 22, 18);
+    layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(12);
     auto* head = new QHBoxLayout;
     auto* title = new QLabel(tr("Самопроверка"));
@@ -218,7 +218,7 @@ void SelfCheckWidget::reset()
     m_start->setEnabled(ready);
     m_start->setText(tr("Запустить проверку"));
     m_summary->setText(ready ? tr("Проверка без стенда  ·  копия сцены и отдельная память") : tr("Проверка недоступна"));
-    m_hint->setText(!m_offline ? tr("Отключите обмен на вкладке «РАНЕТ» и дождитесь окончания загрузки.")
+    m_hint->setText(!m_offline ? tr("Отключите обмен на вкладке «Подключение» и дождитесь окончания загрузки.")
         : !ready ? tr("Откройте сцену на вкладке «Проект».")
         : m_index >= 0 ? tr("Проверка не меняет файлы, рабочую панель и журнал команд.")
         : tr("Без подходящей карты RMP можно проверить только положения и шкалы."));

@@ -192,7 +192,7 @@ MainWindow::MainWindow(QWidget* parent, const Simulation& simulation)
         showPage(Panel);
         activeView()->focusObject(m_id);
     });
-    connect(m_bindingEditor, &BindingEditorWidget::inspectRequested, this, [this] { showPage(Inspector); });
+    connect(m_bindingEditor, &BindingEditorWidget::inspectRequested, this, [this] { showPage(Diagnostics); });
     const auto showInstrument = [this](const QString& id, const QString& key) {
         m_search->clear();
         m_toggle->setChecked(true);
@@ -347,6 +347,8 @@ void MainWindow::requestMode(Mode mode)
             }
         }
     }
+    if (!m_connected && mode == Mode::Write && !testSource())
+        mode = Mode::Read; // Live writes are armed separately, after a fresh frame.
     m_target = mode;
     m_connectionError.clear();
     m_feedback->clear();
@@ -373,11 +375,17 @@ void MainWindow::requestMode(Mode mode)
     showPage(Panel);
 }
 
+bool MainWindow::testSource() const
+{
+    // A copy launched by Constructor must never use the installed stand profile.
+    return m_isolatedLaunch || !m_standSource->isChecked();
+}
+
 void MainWindow::changeConnection()
 {
-    if (m_scenario->active())
+    if (m_scenario->active() || m_connecting || (!m_connected && !m_ranetConnectionButton->isEnabled()))
         return;
-    const bool isolated = m_isolatedLaunch || m_isolated->isChecked();
+    const bool isolated = testSource();
     const auto name = m_ranetMemoryNameEdit->text().trimmed();
     const int index = m_ranetModelIndexSpinBox->value();
     m_connectionError.clear();
@@ -418,21 +426,23 @@ void MainWindow::showPage(Page page)
     }
     if (page == Home) {
         m_settings->setChecked(false);
-    } else if (page != Panel && (page != Network || !m_isolated->isChecked() || !m_connectionError.isEmpty()))
+    } else if (page != Panel && (page != Network || !testSource() || !m_connectionError.isEmpty()))
         m_settings->setChecked(true);
     if (page == Files)
         updatePreview();
-    if (page == Inspector)
+    if (page == Diagnostics) {
         m_inspector->setView(activeView());
-    if (page != SelfCheck)
+        // After repairing a binding, keep the list of remaining problems.
+        if (m_pages->currentIndex() == Panel)
+            m_inspector->selectProperty(m_id, m_key);
+    } else {
         m_selfCheck->stop();
+    }
     m_pages->setCurrentIndex(page);
     for (int i = 0; i < m_nav.size(); ++i)
         m_nav[i]->setChecked(i == page);
     if (page == Bindings)
         m_bindingEditor->edit(m_viewName, m_id, m_key);
-    if (page == Inspector)
-        m_inspector->selectProperty(m_id, m_key);
     updateStatus();
     if (page == Panel)
         refreshValues();
@@ -471,7 +481,7 @@ void MainWindow::updateAccess()
             if (view == activeView()) {
                 if (!valid)
                     ++m_issues;
-                else if (snapshot.sourceCount() && b.canWrite(m_connected ? snapshot.simulated() : m_isolated->isChecked()))
+                else if (snapshot.sourceCount() && b.canWrite(m_connected ? snapshot.simulated() : testSource()))
                     ++m_writable;
             }
             if (write && valid && b.canWrite(snapshot.simulated()))
@@ -526,7 +536,7 @@ void MainWindow::updateConstructorBar()
         : !preview ? tr("Применение доступно только для исходной копии F6.")
         : links->hasUnsavedChanges() ? tr("Сначала сохраните привязку в копии.")
         : !m_applyMessage.isEmpty() ? m_applyMessage
-        : !problems.isEmpty() ? tr("Ошибок %1 · %2. Откройте «Инспектор».").arg(problems.size()).arg(problems.first())
+        : !problems.isEmpty() ? tr("Ошибок %1 · %2. Откройте «Диагностику».").arg(problems.size()).arg(problems.first())
         : !frame.sourceCount() || !m_catalogError.isEmpty() ? tr("Для проверки привязок нужна карта RMP.")
         : pending ? tr("Правки есть только в копии. Примените их к исходному проекту.")
                   : tr("Работаете с копией. Сохраните изменения во вкладке «Привязки»."));
@@ -571,51 +581,19 @@ void MainWindow::updateStatus()
     const bool panel = m_pages->currentIndex() == Panel;
     const auto mode = m_bridge->operatingMode();
     const bool sim = mode == Mode::Simulation;
-    const bool isolated = m_isolatedLaunch || m_isolated->isChecked();
+    const bool isolated = testSource();
     const auto& snap = m_bridge->latestSnapshot();
-    const bool matches = snap.sourceCount() && snap.matchesModel(m_ranetModelIndexSpinBox->value());
     const bool available = !m_connected && !m_connecting;
-    m_isolated->setEnabled(!m_isolatedLaunch && available);
-    const bool separate = isolated && m_separateModel->isChecked();
-    m_separateModel->setEnabled(isolated && available && !m_loading);
-    m_ranetMemoryNameEdit->setEnabled(available && !isolated);
-    m_ranetModelIndexSpinBox->setEnabled(available);
-    m_mapFile.browse->setEnabled(available && !m_loading);
     const bool loaded = !activeView()->scenePath().isEmpty();
-    const bool supported = m_ranetModelIndexSpinBox->value() == MODEL_INDEX_KAB && snap.modelIndices().size() == 1;
-    const auto tests = snap.modelPid() ? snap.testChannels()
-        : separate && loaded ? activeBindings()->testChannels(*activeView()) : QList<ReadRanet::TestChannel>();
-    const int extra = std::count_if(tests.cbegin(), tests.cend(), [](const auto& t) { return t.writable; });
-    const int commands = m_writable + (available ? extra : 0);
-    const bool canConnect = loaded && matches && (!separate || supported) && (isolated || !m_ranetMemoryNameEdit->text().trimmed().isEmpty());
     const bool writeTarget = m_target == Mode::Write && isolated;
-    m_ranetConnectionButton->setEnabled(
-        !m_connecting && !m_loading && (m_connected || (canConnect && (!writeTarget || commands))));
-    m_ranetConnectionButton->setText(m_connecting ? tr("Переключение…")
-            : m_connected                         ? tr("Отключить")
-            : writeTarget                         ? tr("Подключить тестовую память и включить запись")
-            : isolated                            ? tr("Подключить тестовую память для чтения")
-                                                  : tr("Подключить РАНЕТ для чтения"));
-    updateConnectionSummary(!expanded && isolated && canConnect && (!writeTarget || commands),
-                            writeTarget, commands, matches);
+    m_mapFile.browse->setEnabled(available && !m_loading);
+    updateConnectionSummary();
     const bool interrupted = snap.link() == ReadRanet::Link::Interrupted;
     const bool blocked = m_connected && !m_connecting && !sim && !snap.writable();
     const auto reason = snap.linkMessage();
     m_interrupt->setVisible((expanded || interrupted) && m_connected && snap.simulated() && !sim && panel);
     m_interrupt->setEnabled(!m_connecting);
     m_interrupt->setText(interrupted ? tr("Возобновить чтение") : tr("Имитировать обрыв"));
-    m_ranetStatusLabel->setText(!m_connectionError.isEmpty() ? m_connectionError
-            : blocked                                        ? reason
-            : !loaded ? tr("В разделе «Проект» откройте сцену кабины.")
-            : !snap.sourceCount() ? tr("Добавьте карту сигналов в разделе «Проект».")
-            : !matches ? tr("Укажите один из индексов модели, найденных в карте.")
-            : separate && !supported ? tr("Для CabinaModel выберите встроенную карту ModelKab и индекс 8.")
-            : snap.modelPid() ? tr("CabinaModel работает · PID %1 · ячеек SIM %2. При отключении они будут удалены.")
-                                    .arg(snap.modelPid()).arg(tests.size())
-            : separate ? tr("CabinaModel · тестовых ячеек SIM %1, из них для записи %2. "
-                            "Они не входят в карту стенда и исчезнут после отключения.").arg(tests.size()).arg(extra)
-            : isolated ? tr("Viewer использует отдельную тестовую память без связи со стендом.")
-                       : tr("Будет открыта общая память стенда. Сначала доступно только чтение."));
     const bool scenario = m_scenario->active();
     const bool recording = m_scenario->state() == PanelScenario::Recording;
     const bool paused = m_scenario->state() == PanelScenario::Paused;
@@ -644,22 +622,23 @@ void MainWindow::updateStatus()
         m_nav[page]->setVisible(expanded || (loaded && !panel && page == Panel));
         m_nav[page]->setEnabled(canNavigate && (loaded || page == Files || page == Network));
     }
-    m_nav[Network]->setText(m_connecting ? tr("Подключение…") : tr("РАНЕТ"));
+    m_nav[Network]->setText(m_connecting ? tr("Подключение…") : tr("Подключение"));
     m_panelTools->setVisible(panel);
-    if (m_pages->currentIndex() == SelfCheck)
+    if (m_pages->currentIndex() == Diagnostics)
         m_selfCheck->setContext(activeView(), m_ranetModelIndexSpinBox->value(), available && !m_loading);
     const bool project = m_pages->currentIndex() == Files;
     m_modeRail->setVisible(loaded && (panel || m_pages->currentIndex() == Network));
     m_footer->setVisible(expanded && !project);
     updateProject();
     const bool choosing = !m_connected && m_pages->currentIndex() == Network && m_target != Mode::Simulation;
-    m_modeLabel->setText(choosing ? tr("Выберите режим") : tr("Режим"));
-    m_modeLabel->setVisible(choosing && expanded);
+    m_modes[int(Mode::Simulation)]->setVisible(panel);
+    m_modeLabel->setText(tr("После подключения"));
+    m_modeLabel->setVisible(choosing);
     const auto selectedMode = choosing ? m_target : mode;
     for (int i = 0; i < m_modes.size(); ++i) {
         m_modes[i]->setChecked(i == int(selectedMode) && (choosing || sim || m_connected));
         m_modes[i]->setEnabled(
-            !scenario && !m_connecting && (i != int(Mode::Write) || !m_connected || (snap.writable() && m_writable > 0)));
+            !scenario && !m_connecting && (i != int(Mode::Write) || (!m_connected ? !choosing || isolated : snap.writable() && m_writable > 0)));
     }
     m_cycle->setVisible(sim && panel);
     m_speed->setVisible(!scenario);
@@ -740,7 +719,7 @@ void MainWindow::rebuildComponents()
     m_views->setVisible(m_views->count() > 1);
     m_viewName = m_views->count() ? m_views->currentData().toString() : "Main View";
     auto* view = activeView();
-    if (m_pages->currentIndex() == Inspector)
+    if (m_pages->currentIndex() == Diagnostics)
         m_inspector->setView(view);
     if (view != m_cabView)
         m_external = qobject_cast<SceneWindow*>(view->window());
@@ -1224,7 +1203,7 @@ void MainWindow::openCabin(const QString& path)
         maps << map.absoluteFilePath();
     else if (scene == QFileInfo(demoScene()))
         maps << ":/debug/import/ModelKab.rmp";
-    m_isolated->setChecked(true);
+    m_testSource->setChecked(true);
     m_separateModel->setChecked(false);
     loadMaps(maps, true);
     m_bridge->setSimulationPaused(false);

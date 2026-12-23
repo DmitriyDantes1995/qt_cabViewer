@@ -95,17 +95,17 @@ QFrame#header QPushButton[nav="true"] { padding: 5px; }
 QFrame#header QPushButton#disconnectPanel { color: @error@; }
 QFrame#header QPushButton:hover { background: @hover@; }
 QFrame#header QPushButton#navFiles, QFrame#segments QPushButton#modeRead { color: @read@; background: rgba(67,145,250,0.10); }
-QFrame#header QPushButton#navSelfCheck, QFrame#header QPushButton#navPanel, QFrame#segments QPushButton#modeSimulation { color: @simulation@; background: rgba(26,186,141,0.10); }
+QFrame#header QPushButton#navPanel, QFrame#segments QPushButton#modeSimulation { color: @simulation@; background: rgba(26,186,141,0.10); }
 QFrame#header QPushButton#navBindings { color: @links@; background: rgba(161,117,242,0.11); }
 QFrame#header QPushButton#navInspector, QFrame#segments QPushButton#modeWrite { color: @write@; background: rgba(241,164,45,0.10); }
 QFrame#header QPushButton#navInspector[invalid="true"]:!checked { color: @error@; border: 1px solid @error@; }
 QFrame#header QPushButton#navNetwork { color: @network@; background: rgba(35,181,223,0.11); border: 1px solid rgba(35,181,223,0.4); }
 QFrame#header QPushButton#navFiles:checked, QFrame#segments QPushButton#modeRead:checked { background: @readFill@; border-color: @readFill@; color: white; }
-QFrame#header QPushButton#navSelfCheck:checked, QFrame#header QPushButton#navPanel:checked, QFrame#segments QPushButton#modeSimulation:checked { background: @simulationFill@; border-color: @simulationFill@; color: white; }
+QFrame#header QPushButton#navPanel:checked, QFrame#segments QPushButton#modeSimulation:checked { background: @simulationFill@; border-color: @simulationFill@; color: white; }
 QFrame#header QPushButton#navBindings:checked { background: @linksFill@; border-color: @linksFill@; color: white; }
 QFrame#header QPushButton#navInspector:checked, QFrame#segments QPushButton#modeWrite:checked { background: @writeFill@; border-color: @writeFill@; color: white; }
 QFrame#header QPushButton#navNetwork:checked { background: @networkFill@; border-color: @networkFill@; color: white; }
-QFrame#header QPushButton#navSelfCheck:disabled, QFrame#header QPushButton#navPanel:disabled, QFrame#header QPushButton#navBindings:disabled,
+QFrame#header QPushButton#navPanel:disabled, QFrame#header QPushButton#navBindings:disabled,
 QFrame#header QPushButton#navInspector:disabled, QFrame#header QPushButton#navNetwork:disabled,
 QFrame#header QPushButton#navFiles:disabled, QFrame#segments QPushButton#modeWrite:disabled,
 QFrame#segments QPushButton#modeRead:disabled, QFrame#segments QPushButton#modeSimulation:disabled { background: transparent; color: @muted@; border-color: transparent; }
@@ -178,7 +178,7 @@ QPushButton[category="linked"]:checked { background: @simulationFill@; border-co
 QPushButton[category="diagnostics"]:checked { background: @writeFill@; border-color: @writeFill@; color: white; }
 QPushButton[category="write"]:checked { background: @writeFill@; border-color: @writeFill@; }
 QPushButton[category="errors"]:checked { background: #ad3644; border-color: #ad3644; }
-QLabel#emptyInspector { color: @muted@; font-size: 13pt; }
+QLabel#emptyInspector, QLabel#emptyJournal { color: @muted@; font-size: 13pt; }
 
 QLabel#checkSummary { font-size: 12pt; font-weight: 600; }
 QLabel#checkDelta { color: @read@; font-weight: 600; }
@@ -187,3 +187,13 @@ QPushButton#checkExport { min-width: 62px; }
 QPushButton#checkExport:enabled { color: @read@; border-color: @read@; }
 QProgressBar#checkProgress { background: @base@; border: 0; border-radius: 3px; max-height: 6px; }
 QProgressBar#checkProgress::chunk { background: @simulation@; border-radius: 3px; }
+
+QLabel#connectionHint[invalid="true"] { color: @write@; }
+QPushButton[source] { font-size: 12pt; font-weight: 600; min-height: 36px; border-radius: 8px; padding: 6px 12px; }
+QPushButton#sourceDemo:enabled { color: @simulation@; border-color: @simulationFill@; }
+QPushButton#sourceStand:enabled { color: @write@; border-color: @writeFill@; }
+QPushButton#sourceStand:checked { background: @writeFill@; color: white; }
+QPushButton#sourceTest:checked { background: @readFill@; color: white; }
+QPushButton[source]:enabled:hover { border-color: @link@; }
+QPushButton[diagnosticTab="true"] { min-height: 24px; padding: 6px 14px; font-size: 11pt; font-weight: 600; }
+QPushButton[diagnosticTab="true"]:checked { background: @readFill@; color: white; border-color: @readFill@; }

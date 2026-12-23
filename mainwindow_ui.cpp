@@ -19,6 +19,7 @@
 #include <QSpinBox>
 #include <QComboBox>
 #include <QCheckBox>
+#include <QButtonGroup>
 #include "panelinspectorwidget.h"
 #include "selfcheckwidget.h"
 #include <QTableWidget>
@@ -144,8 +145,7 @@ void MainWindow::reloadAppearance()
     m_nav[Files]->setIcon(icon("topbar/folder", "read"));
     m_nav[Panel]->setIcon(icon("cockpit", "simulation"));
     m_nav[Bindings]->setIcon(icon("links", "links"));
-    m_nav[Inspector]->setIcon(icon("inspect", "write"));
-    m_nav[SelfCheck]->setIcon(icon("check", "simulation"));
+    m_nav[Diagnostics]->setIcon(icon("inspect", "write"));
     m_nav[Network]->setIcon(icon("network", "network"));
     m_modes[int(Mode::Simulation)]->setIcon(icon("topbar/play", "simulation"));
     m_modes[int(Mode::Read)]->setIcon(icon("receive", "read"));
@@ -175,16 +175,15 @@ void MainWindow::setupUi()
     auto* nav = row("header");
     nav->setContentsMargins(12, 8, 12, 8);
     nav->setSpacing(4);
-    const QStringList pages { tr("Проект"), tr("Панель"), tr("Привязки"), tr("Инспектор"), tr("Самопроверка"), tr("РАНЕТ") };
+    const QStringList pages { tr("Проект"), tr("Панель"), tr("Привязки"), tr("Диагностика"), tr("Подключение") };
     const QStringList tips {
         tr("Открыть сцену, проверить файлы и выбрать режим работы"),
         tr("Посмотреть кабину, выбрать прибор и управлять режимами"),
         tr("Связать свойство прибора с сигналом РАНЕТ"),
-        tr("Сравнить показания приборов с данными ячеек и найти ошибки"),
-        tr("Проверить приборы, привязки и отклик на команды без стенда"),
+        tr("Сигналы, аудит РАНЕТ, журнал команд и самопроверка с отчётами"),
         tr("Настроить тестовую память или подключение к стенду")
     };
-    const char* names[] = { "navFiles", "navPanel", "navBindings", "navInspector", "navSelfCheck", "navNetwork" };
+    const char* names[] = { "navFiles", "navPanel", "navBindings", "navInspector", "navNetwork" };
     for (int i = 0; i < pages.size(); ++i) {
         auto* b = button(pages[i], names[i]);
         b->setCheckable(true);
@@ -231,7 +230,7 @@ void MainWindow::setupUi()
     const auto describeSettings = [this](bool expanded) {
         m_settings->setText(expanded ? tr("Готово") : tr("Настройки"));
         m_settings->setToolTip(expanded ? tr("Вернуться к панели и скрыть инженерные инструменты")
-                                        : tr("Проект, привязки, инспектор, самопроверка и настройки РАНЕТ"));
+                                        : tr("Проект, привязки, диагностика и подключение"));
     };
     describeSettings(false);
     connect(m_settings, &QPushButton::toggled, this, describeSettings);
@@ -348,8 +347,8 @@ void MainWindow::setupUi()
     addForm(filesPage());
     m_pages->addWidget(panelPage(nav));
     addForm(m_bindingEditor = new BindingEditorWidget(m_bridge, this));
-    m_pages->addWidget(m_inspector = new PanelInspectorWidget(m_bridge));
-    m_pages->addWidget(m_selfCheck = new SelfCheckWidget(m_bridge));
+    m_selfCheck = new SelfCheckWidget(m_bridge);
+    m_pages->addWidget(m_inspector = new PanelInspectorWidget(m_bridge, m_pages, m_selfCheck));
     auto* find = new QShortcut(QKeySequence::Find, this);
     connect(find, &QShortcut::activated, this, [this] {
         QLineEdit* field = nullptr;
@@ -359,8 +358,7 @@ void MainWindow::setupUi()
             field = m_search;
             break;
         case Bindings: field = m_bindingEditor->searchField(); break;
-        case Inspector: field = m_inspector->searchField(); break;
-        case SelfCheck: field = m_selfCheck->searchField(); break;
+        case Diagnostics: field = m_inspector->searchField(); break;
         default: return;
         }
         field->setFocus(Qt::ShortcutFocusReason);
@@ -890,8 +888,8 @@ void MainWindow::updateProject()
     m_libraryFile.display({ library }, paths, !library.isEmpty(), tr("Выберите папку ComponentLibrary"));
     m_sceneFile.display({ scene }, paths, loaded, tr("Откройте JSON из Конструктора"));
     m_mapFile.display(m_loadedRmpPaths, paths, mapped, tr("Выберите файл .rmp"));
-    m_nav[Inspector]->setText(m_issues ? tr("Инспектор · %1").arg(m_issues) : tr("Инспектор"));
-    styleFlag(m_nav[Inspector], "invalid", m_issues > 0);
+    m_nav[Diagnostics]->setText(m_issues ? tr("Диагностика · %1").arg(m_issues) : tr("Диагностика"));
+    styleFlag(m_nav[Diagnostics], "invalid", m_issues > 0);
     m_bindingFile.display({ activeBindings()->currentFilePath() }, paths, hasBindings && !m_issues,
                           tr("Загрузятся вместе со сценой"));
     const bool unsaved = activeBindings()->hasUnsavedChanges();
@@ -905,7 +903,7 @@ void MainWindow::updateProject()
     const bool active = m_bridge->operatingMode() == Mode::Simulation;
     m_projectHint->setText(library.isEmpty() ? tr("Сначала укажите папку с приборами из Конструктора.")
         : !loaded ? tr("Откройте сцену кабины. Для демонстрации больше ничего не потребуется.")
-        : m_issues ? tr("Проверьте ошибки в «Инспекторе». Демонстрация доступна без подключения.")
+        : m_issues ? tr("Проверьте ошибки в «Диагностике». Демонстрация доступна без подключения.")
         : !mapped ? tr("Можно запустить демонстрацию. Для обмена с РАНЕТ добавьте карту сигналов.")
         : !hasBindings ? tr("Для обмена с РАНЕТ откройте файл привязок или создайте связи в разделе «Привязки».")
         : tr("Файлы загружены. Запустите демонстрацию без стенда или выберите режим обмена с РАНЕТ."));
@@ -913,7 +911,7 @@ void MainWindow::updateProject()
     QStringList names = snapshot.ambiguousNames().values();
     m_catalogStatus->setText(m_loading ? tr("Проверяем карты…")
         : !m_catalogError.isEmpty() ? m_catalogError
-        : m_connected ? tr("Чтобы сменить карту, отключитесь в разделе «РАНЕТ».")
+        : m_connected ? tr("Чтобы сменить карту, отключитесь в разделе «Подключение».")
         : !mapped ? tr("Этот раздел можно пропустить для демонстрации.")
         : m_issues ? summary + tr("   ·   Ошибок %1").arg(m_issues)
         : summary + (!names.isEmpty() ? tr("   ·   Имён с разными адресами %1").arg(names.size()) : QString()));
@@ -947,99 +945,179 @@ void MainWindow::updateProject()
     }
 }
 
-void MainWindow::updateConnectionSummary(bool simple, bool writeTarget, int commands, bool matches)
+void MainWindow::updateConnectionSummary()
 {
-    m_connectionInputs->setVisible(!simple);
-    m_connectionNote->setVisible(!simple);
-    m_connectionTitle->parentWidget()->setMaximumWidth(simple ? 620 : formWidth);
-    m_connectionTitle->setText(!simple ? tr("Подключение к РАНЕТ")
-        : writeTarget ? tr("Управление без стенда") : tr("Наблюдение без стенда"));
-    if (simple) {
-        m_check->setText(writeTarget
-            ? tr("Нажатия на выделенные приборы изменят тестовую память. Доступно команд — %1.").arg(commands)
-            : tr("Приборы будут показывать значения из тестовой памяти. Нажатие на прибор покажет его состояние."));
-        return;
-    }
-    const auto& snap = m_bridge->latestSnapshot();
-    QStringList indices;
-    for (int i : snap.modelIndices())
-        indices << QString::number(i);
-    const auto maps = snap.loadedRmpFileNames().join(", ");
-    m_check->setText(tr("<table cellspacing='6'>"
-                    "<tr><td>Карты сигналов</td><td><b>%1</b></td></tr>"
-                    "<tr><td>Индекс модели</td><td><b>%2</b> · %3</td></tr>"
-                    "<tr><td>Сигналы</td><td><b>%4</b></td></tr>"
-                    "<tr><td>Ошибки привязок</td><td><b>%5</b></td></tr>"
-                    "<tr><td>Команды записи</td><td><b>%6</b></td></tr></table>")
-        .arg(maps.isEmpty() ? tr("не выбраны") : maps.toHtmlEscaped(), indices.isEmpty() ? "—" : indices.join(", "),
-            !snap.sourceCount() ? tr("нет карты") : matches ? tr("совпадает") : tr("не совпадает"))
-        .arg(snap.sourceCount())
-        .arg(snap.sourceCount() ? QString::number(m_issues) : "—")
-        .arg(commands));
+    const auto& frame = m_bridge->latestSnapshot();
+    const bool test = testSource();
+    const bool peer = test && m_separateModel->isChecked();
+    const bool write = test && m_target == Mode::Write;
+    const bool editable = !m_loading && !m_connecting && !m_connected;
+    const bool loaded = !activeView()->scenePath().isEmpty();
+    const int index = m_ranetModelIndexSpinBox->value();
+    const bool mapped = frame.sourceCount() > 0;
+    const bool matches = mapped && frame.matchesModel(index);
+    const auto indices = frame.modelIndices();
+    const auto channels = frame.modelPid() ? frame.testChannels()
+        : peer && loaded ? activeBindings()->testChannels(*activeView()) : QList<ReadRanet::TestChannel>();
+    const int extra = std::count_if(channels.cbegin(), channels.cend(), [](const auto& ch) { return ch.writable; });
+    const int commands = m_writable + (editable ? extra : 0);
+    const bool noBindings = activeBindings()->bindings().isEmpty() && channels.isEmpty();
+    QStringList choices;
+    for (int i : indices)
+        choices << QString::number(i);
+
+    // One readiness decision drives both the action and its explanation.
+    QString problem;
+    if (!loaded)
+        problem = tr("Откройте сцену кабины в проекте.");
+    else if (!mapped)
+        problem = tr("Выберите карту сигналов RMP в проекте. Для демонстрации карта не нужна.");
+    else if (!matches)
+        problem = tr("Индекс %1 отсутствует в карте. Доступны индексы %2.").arg(index).arg(choices.join(", "));
+    else if (peer && (index != MODEL_INDEX_KAB || indices.size() != 1))
+        problem = tr("Для CabinaModel нужна карта ModelKab с единственным индексом %1.").arg(MODEL_INDEX_KAB);
+    else if (!test && m_ranetMemoryNameEdit->text().trimmed().isEmpty())
+        problem = tr("Введите имя общей памяти стенда.");
+    else if (noBindings)
+        problem = tr("Нет привязок к сигналам. Откройте диагностику или файл привязок в проекте.");
+    else if (write && !commands)
+        problem = tr("Нет доступных команд. Проверьте привязки или выберите «Наблюдение».");
+
+    m_demoSource->setEnabled(editable && loaded);
+    m_testSource->setEnabled(editable);
+    m_standSource->setEnabled(editable && !m_isolatedLaunch);
+    m_separateModel->setVisible(test);
+    m_separateModel->setEnabled(test && editable);
+    m_ranetMemoryNameEdit->setEnabled(editable && !test);
+    m_ranetModelIndexSpinBox->setEnabled(editable);
+    m_connectionInputs->setVisible(m_settings->isChecked() || !test || (mapped && !matches));
+    m_fixConnection->setVisible(editable && (!loaded || !mapped || noBindings || m_settings->isChecked()));
+    m_reviewBindings->setVisible(editable && loaded && mapped && (m_issues || noBindings || (write && !commands)));
+    m_connectionTitle->setText(m_connected ? tr("Источник данных") : tr("1   Выберите источник данных"));
+    m_connectionNote->setText(!test
+        ? tr("Реальный стенд. Сначала доступно только наблюдение. Для записи потребуется отдельное подтверждение.")
+        : m_isolatedLaunch ? tr("Запуск на копии. Реальный стенд заблокирован.")
+        : tr("Тестовая модель использует отдельную память. Данные стенда не изменяются."));
+    const auto scene = QFileInfo(activeView()->scenePath()).completeBaseName();
+    const auto map = frame.loadedRmpFileNames().join(", ");
+    const auto caption = scene == "Su27" ? tr("Су-27УБ") : scene;
+    m_check->setText(tr("Кабина    %1\nКарта    %2\nСигналов    %3     ·     Команд    %4")
+        .arg(loaded ? caption : tr("не выбрана"), mapped ? map : tr("не выбрана"))
+        .arg(frame.sourceCount()).arg(commands));
+    const bool blocked = m_connected && !frame.writable();
+    const auto hint = m_loading ? tr("Проверяем карты сигналов…")
+        : m_connecting ? tr("Переключение…")
+        : blocked ? frame.linkMessage()
+        : m_connected ? tr("Обмен активен. Чтобы сменить источник, отключитесь.")
+        : !problem.isEmpty() ? problem
+        : !m_connectionError.isEmpty() ? m_connectionError
+        : m_issues ? tr("Ошибок привязок — %1. Доступны только исправные сигналы.").arg(m_issues)
+        : !test ? tr("Параметры заполнены. Наличие связи проверяется при подключении.")
+        : write ? tr("Готово к управлению. Нажатия изменят тестовую память.")
+                : tr("Готово к наблюдению. Показания будут меняться автоматически.");
+    m_ranetStatusLabel->setText(hint);
+    styleFlag(m_ranetStatusLabel, "invalid", !m_connectionError.isEmpty() || blocked
+        || (!m_loading && (!problem.isEmpty() || m_issues)));
+    m_sourceDetails->setText(peer
+        ? tr("CabinaModel · временных ячеек SIM %1, из них для записи %2. После отключения они удаляются.")
+            .arg(channels.size()).arg(extra)
+        : test ? tr("По умолчанию тестовые сигналы создаёт Viewer. Для проверки обмена между программами включите CabinaModel.")
+               : tr("Укажите параметры общей памяти РАНЕТ. До подключения данные стенда не читаются."));
+    m_ranetConnectionButton->setEnabled(!m_connecting && !m_loading && (m_connected || problem.isEmpty()));
+    m_ranetConnectionButton->setText(m_connecting ? tr("Переключение…") : m_connected ? tr("Отключить")
+        : !test ? tr("Подключить стенд для наблюдения")
+        : write ? tr("Подключить тестовую память и включить запись")
+                : tr("Подключить тестовую память для чтения"));
 }
 
 QWidget* MainWindow::networkPage()
 {
     auto* page = new QWidget;
     auto* layout = new QVBoxLayout(page);
-    layout->setContentsMargins(26, 20, 26, 18);
-    layout->setSpacing(16);
-    layout->addWidget(m_connectionTitle = label({}, "pageTitle"));
+    layout->setContentsMargins(26, 22, 26, 18);
+    layout->setSpacing(14);
+    layout->addWidget(m_connectionTitle = label({}, "heading"));
+    auto* sources = new QHBoxLayout;
+    sources->setSpacing(12);
+    layout->addLayout(sources);
+    const auto source = [sources](const QString& name, const char* id, const char* kind) {
+        auto* option = button(name, id);
+        option->setProperty("source", kind);
+        sources->addWidget(option, 1);
+        return option;
+    };
+    m_demoSource = source(tr("▶   Демонстрация"), "sourceDemo", "demo");
+    m_demoSource->setToolTip(tr("Сразу открыть панель без подключения и перебирать положения приборов"));
+    connect(m_demoSource, &QPushButton::clicked, this, [this] { requestMode(Mode::Simulation); });
+    m_testSource = source(tr("Тестовая модель"), "sourceTest", "test");
+    m_standSource = source(tr("Реальный стенд"), "sourceStand", "stand");
+    m_standSource->setToolTip(m_isolatedLaunch ? tr("Доступно только при самостоятельном запуске Viewer")
+                                              : tr("Подключиться к памяти стенда РАНЕТ для наблюдения"));
+    auto* group = new QButtonGroup(this);
+    for (auto* option : {m_testSource, m_standSource}) {
+        option->setCheckable(true);
+        group->addButton(option);
+    }
+    m_testSource->setChecked(true);
+    layout->addWidget(m_connectionNote = label({}, "purpose"));
+    m_connectionNote->setWordWrap(true);
+
     auto* cards = new QHBoxLayout;
     cards->setSpacing(16);
     layout->addLayout(cards);
-    auto* inputs = section(cards, tr("Источник сигнала"));
-    m_connectionInputs = inputs->parentWidget();
-    m_isolated = new QCheckBox(tr("Тестовая память  ·  без стенда"));
-    m_isolated->setObjectName("isolated");
-    m_isolated->setChecked(true);
-    inputs->addWidget(m_isolated);
-    m_separateModel = new QCheckBox(tr("Отдельная программа CabinaModel"));
+    auto* inputs = section(cards, tr("2   Параметры источника"));
+    inputs->addWidget(m_sourceDetails = label({}, "purpose"));
+    m_sourceDetails->setWordWrap(true);
+    m_separateModel = new QCheckBox(tr("Запустить отдельную программу CabinaModel"));
     m_separateModel->setObjectName("separateModel");
-    m_separateModel->setToolTip(tr("Модель запускается автоматически. Ячейки SIM существуют только до отключения."));
     inputs->addWidget(m_separateModel);
-    connect(m_isolated, &QCheckBox::toggled, m_separateModel, &QCheckBox::setVisible);
-    connect(m_separateModel, &QCheckBox::toggled, this, &MainWindow::updateAccess);
+    m_connectionInputs = new QWidget;
+    auto* fields = new QVBoxLayout(m_connectionInputs);
+    fields->setContentsMargins(0, 0, 0, 0);
     auto* memoryName = label(tr("Имя общей памяти стенда"), "purpose");
-    inputs->addWidget(memoryName);
+    fields->addWidget(memoryName);
     m_ranetMemoryNameEdit = new QLineEdit;
     m_ranetMemoryNameEdit->setObjectName("ranetMemoryName");
-    inputs->addWidget(m_ranetMemoryNameEdit);
+    fields->addWidget(m_ranetMemoryNameEdit);
     memoryName->hide();
     m_ranetMemoryNameEdit->hide();
-    connect(m_isolated, &QCheckBox::toggled, memoryName, &QWidget::setHidden);
-    connect(m_isolated, &QCheckBox::toggled, m_ranetMemoryNameEdit, &QWidget::setHidden);
-    inputs->addWidget(label(tr("Индекс модели из карты RMP"), "purpose"));
+    connect(m_standSource, &QPushButton::toggled, memoryName, &QWidget::setVisible);
+    connect(m_standSource, &QPushButton::toggled, m_ranetMemoryNameEdit, &QWidget::setVisible);
+    fields->addWidget(label(tr("Индекс модели из карты RMP"), "purpose"));
     m_ranetModelIndexSpinBox = new QSpinBox;
     m_ranetModelIndexSpinBox->setObjectName("modelIndex");
     m_ranetModelIndexSpinBox->setRange(0, MaxModelCount - 1);
     m_ranetModelIndexSpinBox->setValue(MODEL_INDEX_KAB);
-    inputs->addWidget(m_ranetModelIndexSpinBox);
-    auto* files = button(tr("Выбрать карты и файлы проекта"));
-    inputs->addWidget(files);
+    fields->addWidget(m_ranetModelIndexSpinBox);
+    inputs->addWidget(m_connectionInputs);
+    inputs->addWidget(m_fixConnection = button(tr("Открыть файлы проекта"), "connectionProject"));
+    connect(m_fixConnection, &QPushButton::clicked, this, [this] { showPage(Files); });
     inputs->addStretch();
-    connect(files, &QPushButton::clicked, this, [this] { showPage(Files); });
-    auto* checks = section(cards, tr("Перед подключением"));
-    m_check = label({}, "connectionChecks");
-    m_check->setTextFormat(Qt::RichText);
+    auto* checks = section(cards, tr("3   Проверьте подключение"));
+    checks->addWidget(m_check = label({}, "connectionChecks"));
     m_check->setWordWrap(true);
-    checks->addWidget(m_check);
     checks->addWidget(m_ranetStatusLabel = label({}, "connectionHint"));
-    checks->setAlignment(Qt::AlignTop);
     m_ranetStatusLabel->setWordWrap(true);
-    m_ranetConnectionButton = button({}, "ranetConnection");
+    checks->addWidget(m_reviewBindings = button(tr("Проверить привязки в диагностике"), "connectionDiagnostics"));
+    connect(m_reviewBindings, &QPushButton::clicked, this, [this] {
+        showPage(Diagnostics);
+        m_inspector->showProblems();
+    });
+    checks->addStretch();
+    checks->addWidget(m_ranetConnectionButton = button({}, "ranetConnection"));
     m_ranetConnectionButton->setProperty("primary", true);
-    checks->addWidget(m_ranetConnectionButton);
     connect(m_ranetConnectionButton, &QPushButton::clicked, this, &MainWindow::changeConnection);
+    connect(group, &QButtonGroup::buttonToggled, this, [this](QAbstractButton*, bool checked) {
+        if (!checked)
+            return;
+        if (!testSource())
+            m_target = Mode::Read;
+        m_connectionError.clear();
+        updateAccess();
+    });
+    connect(m_separateModel, &QCheckBox::toggled, this, &MainWindow::updateAccess);
     connect(m_ranetModelIndexSpinBox, &QSpinBox::valueChanged, this, &MainWindow::updateStatus);
     connect(m_ranetMemoryNameEdit, &QLineEdit::textChanged, this, &MainWindow::updateStatus);
-    connect(m_isolated, &QCheckBox::toggled, this, &MainWindow::updateAccess);
-    m_connectionNote = label(!m_isolatedLaunch
-            ? tr("Подключение к стенду доступно только после отключения тестовой памяти. Запись включается "
-                 "отдельно.")
-            : tr("Изолированный запуск. Подключение к настоящему стенду заблокировано."), "purpose");
-    m_connectionNote->setWordWrap(true);
-    layout->addWidget(m_connectionNote);
     layout->addStretch();
     return page;
 }

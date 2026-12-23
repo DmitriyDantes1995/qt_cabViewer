@@ -42,7 +42,7 @@ private slots:
 
 private:
     using Mode = ModelDataBridge::OperatingMode;
-    enum Page { Files, Panel, Bindings, Inspector, SelfCheck, Network, Home };
+    enum Page { Files, Panel, Bindings, Diagnostics, Network, Home };
     const bool m_isolatedLaunch;
     const QString m_previewScene;
     const QString m_constructorSession;
@@ -77,7 +77,7 @@ private:
     QList<QPushButton*> m_recent;
     QLabel *m_recentEmpty, *m_homeHint;
     QWidget *m_panelTools, *m_connectionInputs;
-    QLabel *m_signal, *m_connectionTitle, *m_connectionNote;
+    QLabel *m_signal, *m_connectionTitle, *m_connectionNote, *m_sourceDetails;
     QLabel *m_title, *m_modeLabel, *m_help, *m_status, *m_count, *m_filename, *m_zoom, *m_total;
     struct ProjectFile {
         QLabel *state, *name, *path;
@@ -95,7 +95,8 @@ private:
     QLabel *m_check, *m_ranetStatusLabel, *m_details, *m_value, *m_source, *m_selection, *m_feedback;
     QLineEdit *m_ranetMemoryNameEdit, *m_search;
     QSpinBox* m_ranetModelIndexSpinBox;
-    QCheckBox* m_isolated;
+    QPushButton *m_testSource, *m_standSource, *m_demoSource, *m_fixConnection, *m_reviewBindings;
+    bool testSource() const;
     QCheckBox* m_separateModel;
     QComboBox *m_cockpitLanguage, *m_speed, *m_property, *m_views;
     QPushButton *m_pause, *m_step, *m_interrupt, *m_ranetConnectionButton, *m_panelButton, *m_return, *m_bind,
@@ -129,7 +130,7 @@ private:
     void changeConnection();
     void updateAccess();
     void updateStatus();
-    void updateConnectionSummary(bool simple, bool writeTarget, int commands, bool matches);
+    void updateConnectionSummary();
     void rebuildComponents();
     void selectComponent(const QString& id, const QString& property = {});
     SimplifiedCabView* activeView() const;

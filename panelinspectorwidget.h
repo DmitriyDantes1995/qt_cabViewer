@@ -3,6 +3,7 @@
 #include <QVariantMap>
 
 class ModelDataBridge;
+class SelfCheckWidget;
 class CommandLogModel;
 class PanelInspectorModel;
 class SimplifiedCabView;
@@ -17,9 +18,10 @@ class QVBoxLayout;
 class PanelInspectorWidget final : public QWidget {
     Q_OBJECT
 public:
-    explicit PanelInspectorWidget(ModelDataBridge* bridge, QWidget* parent = nullptr);
+    explicit PanelInspectorWidget(ModelDataBridge* bridge, QWidget* parent = nullptr, SelfCheckWidget* checks = nullptr);
     void setView(SimplifiedCabView* view);
     void selectProperty(const QString& id, const QString& key);
+    void showProblems();
     void setAppearance(const QVariantMap& colors);
     QLineEdit* searchField() const;
 
@@ -38,7 +40,8 @@ private:
     void updateSummary();
     QButtonGroup* m_filters;
     QLineEdit *m_search, *m_commandSearch;
-    QPushButton* m_journal;
+    QPushButton *m_signals, *m_journal;
+    SelfCheckWidget* m_checks;
     CommandLogModel* m_log;
     void setupJournal(QVBoxLayout* page);
     void updateSelection();
