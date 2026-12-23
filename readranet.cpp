@@ -66,7 +66,7 @@ qint64 rmpFieldSize(const QString& valueType, int bitOffset, int bitLength)
         return 8;
     }
 
-    return 0;
+    return -1; // Unknown type, distinct from a known field with zero length.
 }
 }
 
@@ -813,10 +813,10 @@ bool ReadRanet::loadSourcesFromRmp(const QString& filePath, bool append)
 {
     if (!inWorkerThread() || m_partner)
         return false;
-    const bool loaded = loadRmpFile(filePath, append);
+    const auto result = loadRmpFile(filePath, append);
     publishSnapshot();
     emit sourcesChanged();
-    return loaded;
+    return result.hasSources;
 }
 
 void ReadRanet::loadSourcesFromRmpFiles(const QStringList& filePaths, bool newProject)
@@ -839,22 +839,25 @@ void ReadRanet::loadSourcesFromRmpFiles(const QStringList& filePaths, bool newPr
         }
     }
     // Stage a batch on this thread. A broken second file must not replace the first catalog.
+    const auto reject = [&](QString message) {
+        if (newProject)
+            message += tr(" Выберите карту вручную.");
+        else if (!m_sources.isEmpty())
+            message += tr(" Предыдущий набор сохранён.");
+        emit catalogResult(filePaths, message, 0);
+    };
     ReadRanet candidate;
     for (const auto& path : filePaths) {
-        const auto fullPath = QFileInfo(path).absoluteFilePath();
-        if (!candidate.loadRmpFile(path, true) || !candidate.m_rmpLayoutsComplete.value(fullPath)
-            || candidate.m_rmpIndices.value(fullPath, 0) < 0) {
-            emit catalogResult(
-                filePaths, (newProject ? tr("Не удалось открыть карту %1. Выберите карту вручную.")
-                                      : tr("Не удалось прочитать карту %1. Предыдущий набор сохранён.")).arg(path), 0);
-            return;
-        }
+        const auto result = candidate.loadRmpFile(path, true);
+        if (!result.error.isEmpty())
+            return reject(result.error);
+        const int index = candidate.m_rmpIndices.value(QFileInfo(path).absoluteFilePath(), m_modelIndex);
+        if (m_connected && index != m_modelIndex)
+            return reject(tr("%1 — индекс модели %2, подключена модель %3.")
+                .arg(QFileInfo(path).fileName()).arg(index).arg(m_modelIndex));
     }
-    if (candidate.m_sources.isEmpty() || (m_connected && !candidate.matchesModel(m_modelIndex))) {
-        emit catalogResult(
-            filePaths, tr("Нет доступных источников или индекс не совпадает с подключением."), 0);
-        return;
-    }
+    if (candidate.m_sources.isEmpty())
+        return reject(tr("Не выбраны карты RMP."));
     cancelPending();
     m_sources.swap(candidate.m_sources);
     m_rmpIndices.swap(candidate.m_rmpIndices);
@@ -884,32 +887,34 @@ void ReadRanet::clearSources()
     m_rmpLayoutsComplete.clear();
 }
 
-bool ReadRanet::loadRmpFile(const QString& filePath, bool append)
+ReadRanet::RmpLoadResult ReadRanet::loadRmpFile(const QString& filePath, bool append)
 {
     QFile file(filePath);
+    const QFileInfo fileInfo(filePath);
+    const QString rmpFileName = fileInfo.fileName();
+    const QString rmpPath = fileInfo.absoluteFilePath();
 
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        qDebug() << "ReadRanet: failed to open RMP file:" << filePath;
-        return false;
+        qWarning() << "ReadRanet:" << filePath << file.errorString();
+        return {false, tr("Не удалось открыть %1 — %2.").arg(rmpFileName, file.errorString())};
     }
 
     cancelPending();
     if (!append)
         clearSources();
 
-    QFileInfo fileInfo(filePath);
-    QString rmpFileName = fileInfo.fileName();
-    const QString rmpPath = fileInfo.absoluteFilePath();
-
     QTextStream in(&file);
     in.setEncoding(QStringConverter::System);
 
     int loaded = 0;
     int skippedDuplicates = 0;
-    int unknownLayoutTypes = 0;
     int rmpModelSize = 0;
-    bool rmpLayoutComplete = true;
     int lineNumber = 0;
+    QString error;
+    const auto report = [&](const QString& reason) {
+        if (error.isEmpty())
+            error = tr("%1, строка %2 — %3.").arg(rmpFileName, QString::number(lineNumber), reason);
+    };
 
     while (!in.atEnd()) {
         QString line = in.readLine().trimmed();
@@ -923,7 +928,10 @@ bool ReadRanet::loadRmpFile(const QString& filePath, bool append)
 
         if (line.startsWith("Model index=", Qt::CaseInsensitive)) {
             bool valid = false;
-            const int declared = line.section('=', 1).trimmed().toInt(&valid);
+            const auto value = line.section('=', 1).trimmed();
+            const int declared = value.toInt(&valid);
+            if (!valid || declared < 0 || declared >= MaxModelCount)
+                report(tr("индекс модели «%1» вне диапазона 0–%2").arg(value).arg(MaxModelCount - 1));
             m_rmpIndices.insert(rmpPath, valid ? declared : -1);
             continue;
         }
@@ -933,8 +941,7 @@ bool ReadRanet::loadRmpFile(const QString& filePath, bool append)
         QStringList parts = line.split(";");
 
         if (parts.size() < 6) {
-            rmpLayoutComplete = false;
-            qWarning() << "ReadRanet: malformed RMP line:" << rmpFileName << lineNumber;
+            report(tr("полей %1, требуется не менее 6").arg(parts.size()));
             continue;
         }
 
@@ -946,11 +953,16 @@ bool ReadRanet::loadRmpFile(const QString& filePath, bool append)
         const int byteOffset = parts[3].trimmed().toInt(&offsetOk);
         const int bitOffset = parts[4].trimmed().toInt(&bitOffsetOk);
         const int bitLength = parts[5].trimmed().toInt(&bitLengthOk);
-        if (!offsetOk || !bitOffsetOk || !bitLengthOk ||
-            byteOffset < 0 || bitOffset < 0 || bitLength < 0) {
-            rmpLayoutComplete = false;
-            qWarning() << "ReadRanet: invalid RMP offset/length:"
-                       << rmpFileName << "line:" << lineNumber << line;
+        if (!offsetOk || byteOffset < 0) {
+            report(tr("%1, неверное смещение в байтах «%2»").arg(paramId, parts[3]));
+            continue;
+        }
+        if (!bitOffsetOk || bitOffset < 0) {
+            report(tr("%1, неверное смещение в битах «%2»").arg(paramId, parts[4]));
+            continue;
+        }
+        if (!bitLengthOk || bitLength < 0) {
+            report(tr("%1, неверная длина поля «%2»").arg(paramId, parts[5]));
             continue;
         }
 
@@ -958,19 +970,16 @@ bool ReadRanet::loadRmpFile(const QString& filePath, bool append)
         // This is the fixed size requested by MapCommonMemory, not an RMP
         // promise. Accesses are checked again against the successful mapping.
         const qint64 slotSize = sizeof(TCommonModel);
-        if (fieldSize > 0 && byteOffset <= slotSize && fieldSize <= slotSize - byteOffset) {
-            rmpModelSize = qMax(rmpModelSize, int(byteOffset + fieldSize));
-        }
-        else {
-            rmpLayoutComplete = false;
-            ++unknownLayoutTypes;
-            qWarning() << "ReadRanet: unknown or out-of-mapping RMP field:"
-                       << valueType << "offset:" << byteOffset
-                       << "bitOffset:" << bitOffset
-                       << "bitLength:" << bitLength
-                       << "from" << rmpFileName;
+        if (fieldSize <= 0) {
+            report(fieldSize < 0 ? tr("%1, неизвестный тип «%2»").arg(paramId, valueType)
+                                 : tr("%1, длина поля должна быть больше нуля").arg(paramId));
             continue;
         }
+        if (fieldSize > slotSize - byteOffset) {
+            report(tr("%1, поле выходит за пределы памяти модели (%2 байт)").arg(paramId).arg(slotSize));
+            continue;
+        }
+        rmpModelSize = qMax(rmpModelSize, int(byteOffset + fieldSize));
 
         QString type;
 
@@ -984,9 +993,8 @@ bool ReadRanet::loadRmpFile(const QString& filePath, bool append)
             type = "uint16";
         }
         else if (valueType.compare("Bit field", Qt::CaseInsensitive) == 0) {
-            if (bitOffset > 7) {
-                rmpLayoutComplete = false;
-                qWarning() << "ReadRanet: invalid bit offset:" << rmpFileName << lineNumber;
+            if (bitLength > 32) {
+                report(tr("%1, длина %2 бит превышает 32 бита").arg(paramId).arg(bitLength));
                 continue;
             }
             type = "bit";
@@ -1004,6 +1012,12 @@ bool ReadRanet::loadRmpFile(const QString& filePath, bool append)
         info.description = description;
         info.bitOffset = bitOffset;
         info.bitLength = bitLength;
+        // RMP_RegBitField may use a word-relative bit offset. Normalize only
+        // after checking the entire original span against the model slot.
+        if (type == "bit") {
+            info.offset += bitOffset / 8;
+            info.bitOffset = bitOffset % 8;
+        }
         info.rmpPath = rmpPath;
         info.rmpFileName = rmpFileName;
 
@@ -1033,7 +1047,14 @@ bool ReadRanet::loadRmpFile(const QString& filePath, bool append)
         emit connectionFailed(tr("Loaded RMP does not match the connected model."));
     }
     m_rmpModelSizes.insert(rmpPath, rmpModelSize);
-    m_rmpLayoutsComplete.insert(rmpPath, rmpLayoutComplete);
+    if (file.error() != QFileDevice::NoError && error.isEmpty())
+        error = tr("Ошибка чтения %1 — %2.").arg(rmpFileName, file.errorString());
+    const bool hasSources = loaded + skippedDuplicates > 0;
+    if (!hasSources && error.isEmpty())
+        error = tr("%1 — нет доступных сигналов с поддерживаемым типом и именем.").arg(rmpFileName);
+    m_rmpLayoutsComplete.insert(rmpPath, error.isEmpty());
+    if (!error.isEmpty())
+        qWarning().noquote() << "ReadRanet:" << rmpPath << error;
 
     qDebug() << "ReadRanet: loaded RMP sources:"
              << loaded
@@ -1041,14 +1062,12 @@ bool ReadRanet::loadRmpFile(const QString& filePath, bool append)
              << rmpFileName
              << "duplicates skipped:"
              << skippedDuplicates
-             << "unknown layout types:"
-             << unknownLayoutTypes
              << "RMP model size:"
              << rmpModelSize
              << "total:"
              << m_sources.size();
 
-    return loaded + skippedDuplicates > 0;
+    return {hasSources, error};
 }
 
 bool ReadRanet::hasSource(const QString& sourceName) const

@@ -161,7 +161,12 @@ private:
     void updateTestChannels(qint64 elapsed);
     bool inWorkerThread() const;
     void clearSources();
-    bool loadRmpFile(const QString& filePath, bool append);
+    // A partial map can supply read-only samples, but cannot replace a project catalog.
+    struct RmpLoadResult {
+        bool hasSources;
+        QString error;
+    };
+    RmpLoadResult loadRmpFile(const QString& filePath, bool append);
     void publishSnapshot();
     void checkLink();
     bool canWriteNow() const;

@@ -76,6 +76,7 @@ class RanetBoundaryTest : public QObject
 private slots:
     void offlineSimulationCoversScene();
     void rejectedBatchKeepsCatalog();
+    void bitOffsetsRelativeToWord();
     void repeatedNamesRequireAddress();
     void readsPackedIndicatorFields();
     void packedIndicatorsReachIndependentBindings();
@@ -152,12 +153,29 @@ void RanetBoundaryTest::rejectedBatchKeepsCatalog()
     reader.loadSourcesFromRmpFiles({ first });
     QVERIFY(reader.hasSource("old"));
     const auto empty = writeRmp(tmp, "// no signals\n", "empty.rmp");
-    const auto invalid = writeRmp(tmp, "Float;bad;sample;-1;0;32\n", "bad.rmp");
+    const auto invalid = writeRmp(tmp, "Model index=8\nFloat;bad;sample;-1;0;32\n", "bad.rmp");
+    const auto outside = writeRmp(tmp, "Bit field;lamp;sample;65535;8;1\n", "outside.rmp");
+    const auto index = writeRmp(tmp, "Model index=abc\nFloat;value;sample;100;0;32\n", "index.rmp");
     QSignalSpy result(&reader, &ReadRanet::catalogResult);
-    for (const auto& file : { tmp.filePath("missing.rmp"), empty, invalid }) {
+    const QMap<QString, QString> errors {
+        {tmp.filePath("missing.rmp"), "открыть"},
+        {empty, "сигналов"},
+        {invalid, "строка 2"},
+        {outside, "65536"},
+        {index, "индекс"},
+        {writeRmp(tmp, "Float;x;sample;1\n", "short.rmp"), "полей"},
+        {writeRmp(tmp, "Custom;x;sample;1;0;1\n", "unknown.rmp"), "Custom"},
+        {writeRmp(tmp, "Bit field;x;sample;100;-1;1\n", "bit.rmp"), "битах"},
+        {writeRmp(tmp, "Bit field;x;sample;100;0;33\n", "width.rmp"), "33"},
+        {writeRmp(tmp, "Bit field;x;sample;100;2147483647;1\n", "huge.rmp"), "65536"}
+    };
+    for (const auto& [file, reason] : errors.asKeyValueRange()) {
         reader.loadSourcesFromRmpFiles({ second, file });
         QCOMPARE(result.size(), 1);
-        QVERIFY(!result.takeFirst().at(1).toString().isEmpty());
+        const auto error = result.takeFirst().at(1).toString();
+        QVERIFY2(error.contains(QFileInfo(file).fileName()), qPrintable(error));
+        QVERIFY2(error.contains(reason, Qt::CaseInsensitive), qPrintable(error));
+        QVERIFY(error.contains("Предыдущий набор сохранён"));
         QVERIFY(reader.hasSource("old"));
         QVERIFY(!reader.hasSource("new"));
     }
@@ -166,6 +184,45 @@ void RanetBoundaryTest::rejectedBatchKeepsCatalog()
     QVERIFY(result.takeFirst().at(1).toString().isEmpty());
     QVERIFY(reader.hasSource("new"));
     QVERIFY(reader.hasSource("old"));
+    reader.loadSourcesFromRmpFiles({invalid}, true);
+    const auto error = result.takeFirst().at(1).toString();
+    QVERIFY(error.contains("строка 2") && error.contains("bad") && error.contains("-1"));
+    QVERIFY(!error.contains("Предыдущий набор"));
+    QVERIFY(!reader.hasSource("old"));
+}
+
+void RanetBoundaryTest::bitOffsetsRelativeToWord()
+{
+    QTemporaryDir tmp;
+    const auto path = writeRmp(tmp,
+        "Bit field;mode;mode;398;6;3\n"
+        "Bit field;lock;lock;398;9;1\n"
+        "Bit field;laser;laser;398;10;1\n"
+        "Bit field;display;display;398;11;2\n"
+        "Bit field;lock;lock;399;1;1\n");
+    ReadRanet reader;
+    QSignalSpy result(&reader, &ReadRanet::catalogResult);
+    reader.loadSourcesFromRmpFiles({path});
+    QCOMPARE(result.size(), 1);
+    const auto error = result.takeFirst().at(1).toString();
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    Mapping memory;
+    QVERIFY(memory.bytes);
+    reader.connectToRanet(memory.name, 0);
+    memory.bytes[398] = char(0x40);
+    memory.bytes[399] = char(0x13);
+    memory.produce();
+    const auto snapshot = poll(reader);
+    QCOMPARE(snapshot.sourceCount(), 4);
+    QCOMPARE(snapshot.sourceInfo("lock").value("address").toString(), "399.1");
+    QCOMPARE(snapshot.readValue("mode").toUInt(), 5u);
+    QCOMPARE(snapshot.readValue("lock"), QVariant(true));
+    QCOMPARE(snapshot.readValue("laser"), QVariant(false));
+    QCOMPARE(snapshot.readValue("display").toUInt(), 2u);
+    QVERIFY(reader.writeBit("laser", true));
+    QCOMPARE(memory.bytes[398], char(0x40));
+    QCOMPARE(memory.bytes[399], char(0x17));
+    QCOMPARE(reinterpret_cast<TModelHeader*>(memory.bytes)->WriteSize, 400u);
 }
 
 void RanetBoundaryTest::repeatedNamesRequireAddress()

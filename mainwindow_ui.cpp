@@ -818,6 +818,7 @@ QWidget* MainWindow::filesPage()
     m_catalogStatus = label({}, "catalogStatus");
     m_catalogStatus->setMinimumWidth(140);
     m_catalogStatus->setWordWrap(true);
+    m_catalogStatus->setTextInteractionFlags(Qt::TextSelectableByMouse);
     summary->addWidget(m_catalogStatus, 1);
     m_exportBindings = button(tr("Сохранить привязки как…"), "exportBindings");
     summary->addWidget(m_exportBindings);
@@ -959,18 +960,19 @@ void MainWindow::updateProject()
     if (!m_projectFile.isEmpty())
         m_projectHint->setText((paths ? QDir::toNativeSeparators(m_projectFile) : QFileInfo(m_projectFile).fileName())
             + "   ·   " + m_projectHint->text());
-    const auto summary = tr("Сигналов %1   ·   Привязок %2").arg(snapshot.sourceCount()).arg(activeBindings()->bindings().size());
+    const auto summary = tr("Загружено сигналов %1   ·   Привязок %2").arg(snapshot.sourceCount()).arg(activeBindings()->bindings().size());
     QStringList names = snapshot.ambiguousNames().values();
     m_catalogStatus->setText(m_loading ? tr("Проверяем карты…")
         : !m_catalogError.isEmpty() ? m_catalogError
         : m_connected ? tr("Чтобы сменить карту, отключитесь в разделе «Подключение».")
         : !mapped ? tr("Этот раздел можно пропустить для демонстрации.")
-        : m_issues ? summary + tr("   ·   Ошибок %1").arg(m_issues)
+        : m_issues ? summary + tr("\nОшибок в привязках %1. Подробности в «Диагностике».").arg(m_issues)
         : summary + (!names.isEmpty() ? tr("   ·   Имён с разными адресами %1").arg(names.size()) : QString()));
     styleFlag(m_catalogStatus, "invalid", !m_catalogError.isEmpty() || (mapped && m_issues));
     names.sort();
-    m_catalogStatus->setToolTip(names.isEmpty() ? QString()
-        : tr("Для этих сигналов выбирайте конкретный адрес в «Привязках»\n%1").arg(names.join(", ")));
+    if (m_catalogError.isEmpty())
+        m_catalogStatus->setToolTip(names.isEmpty() ? QString()
+            : tr("Для этих сигналов выбирайте конкретный адрес в «Привязках»\n%1").arg(names.join(", ")));
     m_previewTitle->setText(loaded ? m_count->text() : tr("Сцена не выбрана"));
     if (!loaded)
         m_preview->setText(tr("Здесь появится ваша кабина"));

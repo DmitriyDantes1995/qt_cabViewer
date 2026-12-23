@@ -330,6 +330,8 @@ void MainWindow::setupRanet()
                 const auto indices = m_bridge->latestSnapshot().modelIndices();
                 if (indices.size() == 1 && m_isolatedLaunch)
                     m_ranetModelIndexSpinBox->setValue(indices.first());
+            } else {
+                m_catalogStatus->setToolTip(paths.join('\n'));
             }
             updateAccess();
             if (m_pages->currentIndex() == Bindings)
