@@ -2,6 +2,7 @@
 #include "modeldatabridge.h"
 #include "interfaceappearance.h"
 #include <QColor>
+#include <QFileInfo>
 #include <algorithm>
 
 PanelInspectorModel::PanelInspectorModel(ModelDataBridge* bridge, QObject* parent)
@@ -10,7 +11,7 @@ PanelInspectorModel::PanelInspectorModel(ModelDataBridge* bridge, QObject* paren
     , m_colors(CabinaUi::currentColors())
 {
     const auto invalidate = [this](SimplifiedCabView* view) {
-        if (!m_view || m_view == view)
+        if (m_wholeCabin || !m_view || m_view == view)
             m_dirty = true;
     };
     connect(bridge, &ModelDataBridge::viewsChanged, this, invalidate);
@@ -39,7 +40,7 @@ QVariant PanelInspectorModel::headerData(int section, Qt::Orientation orientatio
         if (section == Access) return tr("Доступ к РАНЕТ");
     }
     static const QStringList captions { tr("Компонент"), tr("Свойство"), tr("Сигнал РАНЕТ"), tr("Байт.бит"),
-        tr("В ячейке"), tr("На панели"), tr("Доступ по привязке") };
+        tr("В ячейке"), tr("На панели"), tr("Доступ по привязке"), tr("Панель") };
     return captions.value(section);
 }
 
@@ -52,6 +53,10 @@ QVariant PanelInspectorModel::data(const QModelIndex& index, int role) const
     const auto& text = col == Access && !row.valueIssue.isEmpty() ? row.valueIssue : row.cells[col];
     if (role == Qt::DisplayRole)
         return text.isEmpty() ? QStringLiteral("—") : text;
+    if (role == ViewRole)
+        return row.view ? row.viewName : QString();
+    if (role == Qt::ToolTipRole && col == Panel && row.view)
+        return row.view->scenePath();
     if (role == Qt::ToolTipRole)
         return col == Component ? row.id : col == Property ? row.key : col == Signal ? row.description : text;
     if (role == IdentityRole && (col == Component || col == Property))
@@ -83,6 +88,15 @@ void PanelInspectorModel::setView(SimplifiedCabView* view)
     refresh();
 }
 
+void PanelInspectorModel::setWholeCabin(bool enabled)
+{
+    if (m_wholeCabin == enabled)
+        return;
+    m_wholeCabin = enabled;
+    m_dirty = true;
+    refresh();
+}
+
 void PanelInspectorModel::setAudit(bool enabled)
 {
     if (m_audit != enabled) {
@@ -104,11 +118,12 @@ void PanelInspectorModel::setFilter(int category, const QString& query)
     endResetModel();
 }
 
-int PanelInspectorModel::rowFor(const QString& id, const QString& key) const
+int PanelInspectorModel::rowFor(const QString& id, const QString& key, const QString& viewName) const
 {
     for (int i = 0; i < rowCount(); ++i) {
         const auto& row = m_rows.at(m_visible.at(i));
-        if (row.id == id && row.key == key)
+        if (row.id == id && row.key == key
+            && (viewName.isEmpty() ? row.view == m_view : row.viewName == viewName))
             return i;
     }
     return -1;
@@ -144,36 +159,78 @@ void PanelInspectorModel::rebuild()
     m_rows.clear();
     m_counts.fill(0);
     m_unchecked = 0;
-    m_testCount = 0;
     m_uniqueAddresses = m_testWrites = 0;
-    auto* manager = m_bridge->bindingsForView(m_view);
-    if (!manager)
-        return;
-    QSet<QPair<QString, QString>> assigned;
-    const auto bindings = m_audit ? manager->bindings() : manager->frameBindings(*m_view, m_frame);
+    struct PanelData {
+        SimplifiedCabView* view;
+        BindingManager* manager;
+        QString name, file, title;
+        QList<PropertyBinding> bindings;
+    };
+    QList<PanelData> panels;
     QHash<QString, QStringList> addresses;
+    for (const auto& entry : m_bridge->cabViewsForUi()) {
+        const auto info = entry.toMap();
+        const auto name = info["name"].toString();
+        auto* view = m_bridge->cabViewByName(name);
+        // A cleared scene can still own bindings whose missing targets need repair.
+        if (!view || (!m_wholeCabin && view != m_view))
+            continue;
+        auto* manager = m_bridge->bindingsForView(view);
+        const QFileInfo file(view->scenePath());
+        auto title = file.completeBaseName();
+        // Keep the full file name searchable even for a short caption.
+        const auto words = title.toLower().replace('-', '_').split('_');
+        if (words.contains("left"))
+            title = tr("Левый борт");
+        else if (words.contains("right"))
+            title = tr("Правый борт");
+        else if (title == "Su27")
+            title = tr("Центр");
+        const auto bindings = m_audit ? manager->bindings() : manager->frameBindings(*view, m_frame);
+        panels.append({view, manager, name, file.fileName(), title, bindings});
+    }
+    // Retain distinct names when more than one board has the same orientation.
+    QHash<QString, int> names;
+    for (const auto& panel : std::as_const(panels))
+        ++names[panel.title];
+    for (auto& panel : panels)
+        if (names.value(panel.title) > 1)
+            panel.title = QFileInfo(panel.file).completeBaseName();
+
+    // Count each shared RANET cell once across all the selected panels.
     if (m_audit) {
-        for (const auto& b : bindings) {
-            const auto info = m_frame.sourceInfo(b.sourceName);
-            if (!info.isEmpty() && !info.value("rmpFileName").toString().isEmpty())
-                addresses[info.value("address").toString()] << b.objectId + "." + b.propertyName;
+        for (const auto& panel : panels) {
+            for (const auto& b : panel.bindings) {
+                const auto info = m_frame.sourceInfo(b.sourceName);
+                if (!info.value("rmpFileName").toString().isEmpty()) {
+                    const auto prefix = m_wholeCabin ? panel.file + " / " : QString();
+                    addresses[info.value("address").toString()] << prefix + b.objectId + "." + b.propertyName;
+                }
+            }
         }
         m_uniqueAddresses = addresses.size();
     }
-    const auto append = [&](const QString& id, const QString& key, const PropertyBinding& binding) {
+    const auto append = [&](const PanelData& panel, const QString& id, const QString& key,
+                            const PropertyBinding& binding) {
+        auto* view = panel.view;
         Row row;
+        row.view = view;
+        row.viewName = panel.name;
+        row.cells[Panel] = panel.title;
         row.id = id;
         row.key = key;
         row.propertyName = key.toUtf8();
-        row.onPanel = m_view->objectById(id) != nullptr;
-        const auto* field = m_view->channels().field(id, key);
+        row.onPanel = view->objectById(id) != nullptr;
+        const auto* field = view->channels().field(id, key);
         const auto& source = binding.sourceName;
         const bool linked = !source.isEmpty();
+        const bool temporary = !m_audit && source.startsWith("SIM/")
+            && panel.manager->lookup(id, key).sourceName.isEmpty();
         const auto targetError = linked && !m_frame.sourceCount()
-            ? binding.targetIssue(m_view->channels()) : QString();
+            ? binding.targetIssue(view->channels()) : QString();
         const bool needsMap = linked && !m_frame.sourceCount() && targetError.isEmpty();
         m_unchecked += needsMap;
-        const auto issue = !linked || !m_frame.sourceCount() ? targetError : manager->issue(binding, m_view, m_frame);
+        const auto issue = !linked || !m_frame.sourceCount() ? targetError : panel.manager->issue(binding, view, m_frame);
         const bool error = !issue.isEmpty();
         const bool writable = linked && !needsMap && !error
             && binding.canWrite(!m_audit && (!m_frame.hasData() || m_frame.simulated()));
@@ -182,14 +239,14 @@ void PanelInspectorModel::rebuild()
         row.binding = binding;
         row.checkValue = linked && !needsMap && !error;
         row.description = meta.value("description").toString();
-        row.cells[Component] = m_view->componentTitle(id);
+        row.cells[Component] = view->componentTitle(id);
         row.cells[Property] = field ? field->title : key;
         row.cells[Signal] = source;
         row.cells[Address] = meta.value("address").toString();
         row.cells[Access] = error ? issue
             : !linked         ? tr("Без привязки")
             : needsMap        ? tr("Нужна карта RMP")
-            : source.startsWith("SIM/") && m_frame.modelPid()
+            : temporary
                 ? (binding.testWrite ? tr("SIM · запись") : tr("SIM · чтение"))
             : binding.testWrite ? (m_audit ? tr("Чтение · запись в тесте") : tr("Запись только в тесте"))
             : binding.readOnly  ? tr("Чтение")
@@ -233,21 +290,24 @@ void PanelInspectorModel::rebuild()
             row.cells[Access] = tr("Нет адреса РАНЕТ");
             row.advice = tr("Уточните сигнал у разработчика модели. Временная ячейка SIM не заменяет адрес РАНЕТ.");
         }
-        row.matches = { true, linked, !linked, writable, error, !linked || needsMap || error };
+        row.matches = { true, linked && !temporary, !linked, writable, error,
+                        !linked || needsMap || error, temporary };
         for (int category = 0; category < FilterCount; ++category)
             m_counts[category] += row.matches[category];
-        row.searchText = QStringList { id, key, row.cells[Component], row.cells[Property], source,
+        row.searchText = QStringList { panel.file, panel.title, id, key, row.cells[Component], row.cells[Property], source,
             row.cells[Address], row.cells[Access], row.description, row.advice }.join(" ");
         m_rows.append(std::move(row));
     };
-    m_testCount = bindings.size() - manager->bindings().size();
-    for (const auto& binding : bindings) {
-        assigned.insert({ binding.objectId, binding.propertyName });
-        append(binding.objectId, binding.propertyName, binding);
+    for (const auto& panel : panels) {
+        QSet<QPair<QString, QString>> assigned;
+        for (const auto& binding : panel.bindings) {
+            assigned.insert({ binding.objectId, binding.propertyName });
+            append(panel, binding.objectId, binding.propertyName, binding);
+        }
+        for (const auto& ch : panel.view->channels().dynamic())
+            if (!assigned.contains({ ch.id, ch.key }))
+                append(panel, ch.id, ch.key, {});
     }
-    for (const auto& ch : m_view->channels().dynamic())
-        if (!assigned.contains({ ch.id, ch.key }))
-            append(ch.id, ch.key, {});
 }
 
 // Check hidden rows too: a newly invalid sample must enter the Errors filter.
@@ -306,11 +366,11 @@ void PanelInspectorModel::updateValues(bool notify)
 {
     if (m_audit)
         return;
-    if (!m_view)
-        return;
     for (int i = 0; i < rowCount(); ++i) {
         auto& row = m_rows[m_visible.at(i)];
-        const auto* object = m_view->objectById(row.id);
+        if (!row.view)
+            continue;
+        const auto* object = row.view->objectById(row.id);
         const auto actual = object ? object->property(row.propertyName.constData()) : QVariant();
         const auto wireText = row.raw.toString();
         const bool wireChanged = wireText != row.cells[WireValue];
@@ -319,7 +379,7 @@ void PanelInspectorModel::updateValues(bool notify)
         bool panelChanged = false;
         if (actual != row.actual) {
             row.actual = actual;
-            const auto* ch = m_view->channels().find(row.id, row.key);
+            const auto* ch = row.view->channels().find(row.id, row.key);
             const auto text = ch ? ch->label(actual) : actual.toString();
             panelChanged = text != row.cells[PanelValue];
             row.cells[PanelValue] = text;

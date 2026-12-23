@@ -12,6 +12,9 @@
 #include <QPushButton>
 #include <QTableView>
 #include <QTimer>
+#include <QResizeEvent>
+#include <QStyle>
+#include <QFileInfo>
 
 PanelInspectorWidget::PanelInspectorWidget(ModelDataBridge* bridge, QWidget* parent, SelfCheckWidget* checks)
     : QWidget(parent)
@@ -52,6 +55,15 @@ PanelInspectorWidget::PanelInspectorWidget(ModelDataBridge* bridge, QWidget* par
     layout->setSpacing(8);
     auto* head = new QHBoxLayout;
     layout->addLayout(head);
+    m_cabin = new QPushButton(tr("Вся кабина"));
+    m_cabin->setObjectName("inspectCabin");
+    m_cabin->setCheckable(true);
+    m_cabin->setProperty("diagnosticTab", true);
+    m_cabin->setCursor(Qt::PointingHandCursor);
+    m_cabin->setToolTip(tr("Показать связи всех открытых панелей. Чтобы оставить одну, выберите её в списке сверху."));
+    m_cabin->hide();
+    head->addWidget(m_cabin);
+    connect(m_cabin, &QPushButton::toggled, m_model, &PanelInspectorModel::setWholeCabin);
     m_summary = new QLabel;
     m_summary->setObjectName("muted");
     head->addWidget(m_summary);
@@ -76,8 +88,8 @@ PanelInspectorWidget::PanelInspectorWidget(ModelDataBridge* bridge, QWidget* par
     layout->addLayout(filters);
     m_filters = new QButtonGroup(this);
     m_filters->setObjectName("inspectFilters");
-    const QStringList names { tr("Все"), tr("С привязкой"), tr("Без привязки"), tr("Запись"), tr("Ошибки"), tr("Требуют внимания") };
-    const char* styles[] = { "all", "linked", "missing", "write", "errors", "diagnostics" };
+    const QStringList names { tr("Все"), tr("С привязкой"), tr("Без привязки"), tr("Запись"), tr("Ошибки"), tr("Требуют внимания"), tr("SIM") };
+    const char* styles[] = { "all", "linked", "missing", "write", "errors", "diagnostics", "temporary" };
     for (int i = 0; i < names.size(); ++i) {
         auto* button = new QPushButton(names[i]);
         button->setProperty("category", styles[i]);
@@ -89,6 +101,9 @@ PanelInspectorWidget::PanelInspectorWidget(ModelDataBridge* bridge, QWidget* par
             button->setObjectName("inspectDiagnostics");
             button->setToolTip(tr("Ошибки, непроверенные адреса и свойства без привязки"));
             filters->insertWidget(1, button);
+        } else if (i == PanelInspectorModel::Temporary) {
+            button->setToolTip(tr("Временные каналы CabinaModel без постоянной привязки РАНЕТ"));
+            filters->insertWidget(3, button);
         } else {
             filters->addWidget(button);
         }
@@ -117,12 +132,7 @@ PanelInspectorWidget::PanelInspectorWidget(ModelDataBridge* bridge, QWidget* par
     m_table->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     m_table->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
     m_table->horizontalHeader()->setStretchLastSection(true);
-    m_table->setColumnWidth(0, 210);
-    m_table->setColumnWidth(1, 184);
-    m_table->setColumnWidth(2, 180);
-    m_table->setColumnWidth(3, 85);
-    m_table->setColumnWidth(4, 102);
-    m_table->setColumnWidth(5, 120);
+    m_table->horizontalHeader()->moveSection(PanelInspectorModel::Panel, 0);
     layout->addWidget(m_table, 1);
     auto* actions = new QHBoxLayout;
     layout->addLayout(actions);
@@ -151,6 +161,7 @@ PanelInspectorWidget::PanelInspectorWidget(ModelDataBridge* bridge, QWidget* par
         this, &PanelInspectorWidget::updateSelection);
     connect(m_model, &QAbstractItemModel::modelAboutToBeReset, this, [this] {
         const auto current = m_table->currentIndex();
+        m_restoreView = current.data(PanelInspectorModel::ViewRole).toString();
         m_restoreId = current.siblingAtColumn(PanelInspectorModel::Component).data(Qt::UserRole).toString();
         m_restoreKey = current.siblingAtColumn(PanelInspectorModel::Property).data(Qt::UserRole).toString();
     });
@@ -162,10 +173,13 @@ PanelInspectorWidget::PanelInspectorWidget(ModelDataBridge* bridge, QWidget* par
                 return;
             const auto id = current.siblingAtColumn(PanelInspectorModel::Component).data(Qt::UserRole).toString();
             const auto key = current.siblingAtColumn(PanelInspectorModel::Property).data(Qt::UserRole).toString();
+            const auto viewName = current.data(PanelInspectorModel::ViewRole).toString();
+            if (viewName.isEmpty())
+                return;
             if (action == m_edit)
-                emit editRequested(id, key);
+                emit editRequested(id, key, viewName);
             else
-                emit panelRequested(id, key);
+                emit panelRequested(id, key, viewName);
         });
     }
     m_timer = new QTimer(this);
@@ -188,6 +202,8 @@ PanelInspectorWidget::PanelInspectorWidget(ModelDataBridge* bridge, QWidget* par
         m_timer->stop();
         m_commandSearch->setVisible(tab == m_journal);
         if (signalsPage) {
+            if (tab == audit && m_filters->checkedId() == PanelInspectorModel::Temporary)
+                m_filters->button(PanelInspectorModel::All)->click();
             m_model->setAudit(tab == audit);
             pages->setCurrentWidget(inspector);
             if (isVisible())
@@ -274,6 +290,38 @@ void PanelInspectorWidget::setupJournal(QVBoxLayout* page)
     refresh();
 }
 
+void PanelInspectorWidget::resizeEvent(QResizeEvent* event)
+{
+    QWidget::resizeEvent(event);
+    if (event->size().width() != event->oldSize().width())
+        sizeSignalColumns();
+}
+
+void PanelInspectorWidget::sizeSignalColumns()
+{
+    using Model = PanelInspectorModel;
+    // Allocate spare space only when the layout changes. The user can still
+    // resize individual columns without incoming frames undoing the adjustment.
+    static constexpr struct { int column, minimum, weight; } widths[] = {
+        { Model::Panel, 118, 0 }, { Model::Component, 160, 2 }, { Model::Property, 132, 2 },
+        { Model::Signal, 180, 2 }, { Model::Address, 96, 0 }, { Model::WireValue, 102, 1 },
+        { Model::PanelValue, 120, 1 }, { Model::Access, 170, 2 }
+    };
+    int extra = width() - layout()->contentsMargins().left() - layout()->contentsMargins().right()
+        - style()->pixelMetric(QStyle::PM_ScrollBarExtent) - 2 * m_table->frameWidth();
+    int totalWeight = 0;
+    for (const auto& col : widths) {
+        if (m_table->isColumnHidden(col.column))
+            continue;
+        extra -= col.minimum;
+        totalWeight += col.weight;
+    }
+    const int unit = qMax(0, extra) / totalWeight;
+    for (const auto& col : widths)
+        if (!m_table->isColumnHidden(col.column))
+            m_table->setColumnWidth(col.column, col.minimum + col.weight * unit);
+}
+
 void PanelInspectorWidget::showEvent(QShowEvent* event)
 {
     QWidget::showEvent(event);
@@ -289,9 +337,19 @@ void PanelInspectorWidget::hideEvent(QHideEvent* event)
     QWidget::hideEvent(event);
 }
 
-void PanelInspectorWidget::setView(SimplifiedCabView* view)
+void PanelInspectorWidget::setView(SimplifiedCabView* view, bool multiple)
 {
+    if (multiple && m_cabin->isHidden())
+        m_cabin->setChecked(true);
+    if (!multiple)
+        m_cabin->setChecked(false);
+    m_cabin->setVisible(multiple);
     m_model->setView(view);
+}
+
+void PanelInspectorWidget::limitToPanel()
+{
+    m_cabin->setChecked(false);
 }
 
 void PanelInspectorWidget::setAppearance(const QVariantMap& colors)
@@ -306,11 +364,25 @@ void PanelInspectorWidget::updateSummary()
     const auto query = m_search->text().trimmed();
     const int mode = m_filters->checkedId();
     const bool problems = mode == PanelInspectorModel::Diagnostics || mode == PanelInspectorModel::Errors;
+    const bool cabin = m_model->wholeCabin();
+    const bool panelVisible = !m_table->isColumnHidden(PanelInspectorModel::Panel);
+    if (panelVisible != cabin) {
+        m_table->setColumnHidden(PanelInspectorModel::Panel, !cabin);
+        m_search->setPlaceholderText(cabin ? tr("Панель, прибор, сигнал или адрес   ·   Ctrl+F")
+                                          : tr("Прибор, сигнал, адрес или свойство   ·   Ctrl+F"));
+    }
+    const bool layoutChanged = panelVisible != cabin || m_table->isColumnHidden(PanelInspectorModel::WireValue) != problems;
     m_table->setColumnHidden(PanelInspectorModel::WireValue, problems);
     m_table->setColumnHidden(PanelInspectorModel::PanelValue, problems);
+    if (layoutChanged)
+        sizeSignalColumns();
+    m_filters->button(PanelInspectorModel::Temporary)->setVisible(
+        m_model->testCount() || mode == PanelInspectorModel::Temporary);
     for (int i = 0; i < PanelInspectorModel::FilterCount; ++i) {
         auto* button = m_filters->button(i);
-        const auto caption = tr("%1    %2").arg(button->property("caption").toString()).arg(m_model->count(i));
+        const auto title = i == PanelInspectorModel::Unlinked && m_model->testCount()
+            ? tr("Без сигнала") : button->property("caption").toString();
+        const auto caption = tr("%1    %2").arg(title).arg(m_model->count(i));
         if (button->text() != caption)
             button->setText(caption);
     }
@@ -326,11 +398,14 @@ void PanelInspectorWidget::updateSummary()
                            "без адреса %4   ·   без карты %5   ·   ошибок %6. Стенд не проверяется.")
             .arg(m_model->uniqueAddresses()).arg(m_model->count(PanelInspectorModel::Writable))
             .arg(m_model->testWriteCount()).arg(missing).arg(pending).arg(errors));
+    } else if (m_model->testCount()) {
+        m_help->setText(tr("Привязок %1   ·   Временных SIM %2   ·   Без сигнала %3. "
+                           "В «Аудите РАНЕТ» видны только постоянные адреса.")
+            .arg(m_model->count(PanelInspectorModel::Linked)).arg(m_model->testCount()).arg(missing));
     } else {
         m_help->setText(tr("Ошибок %1   ·   Без карты RMP %2   ·   Без привязки %3     —     %4")
         .arg(errors).arg(pending).arg(missing)
-        .arg(m_model->testCount() ? tr("Только для имитации · %1 ячеек. Введите SIM/ в поиске.").arg(m_model->testCount())
-             : pending ? tr("Добавьте карту в «Проекте», чтобы проверить адреса.")
+        .arg(pending ? tr("Добавьте карту в «Проекте», чтобы проверить адреса.")
              : problems && errors ? tr("Выберите строку для пояснения. Двойной щелчок откроет привязку.")
              : problems || mode == PanelInspectorModel::Unlinked
                 ? tr("Двойной щелчок откроет привязку. Для демонстрации сигнал не требуется.")
@@ -339,7 +414,7 @@ void PanelInspectorWidget::updateSummary()
     m_empty->setVisible(!n);
     m_table->setVisible(n > 0);
     if (n)
-        selectRow(qMax(0, m_model->rowFor(m_restoreId, m_restoreKey)));
+        selectRow(qMax(0, m_model->rowFor(m_restoreId, m_restoreKey, m_restoreView)));
     m_summary->setText(tr("Показано %1 из %2").arg(n).arg(m_model->count(PanelInspectorModel::All)));
     updateSelection();
 }
@@ -389,7 +464,9 @@ void PanelInspectorWidget::updateSelection()
         + "." + current.siblingAtColumn(PanelInspectorModel::Property).data(Qt::UserRole).toString();
     const auto description = current.siblingAtColumn(PanelInspectorModel::Signal).data(Qt::ToolTipRole).toString();
     const auto advice = current.data(PanelInspectorModel::AdviceRole).toString();
-    const auto identity = description.isEmpty() ? id : id + "  ·  " + description;
+    const auto file = current.siblingAtColumn(PanelInspectorModel::Panel).data(Qt::ToolTipRole).toString();
+    const auto prefix = m_model->wholeCabin() ? QFileInfo(file).fileName() + "  ·  " : QString();
+    const auto identity = prefix + id + (description.isEmpty() ? QString() : "  ·  " + description);
     const auto label = advice.isEmpty() ? identity : advice + "\n" + identity;
     m_selection->setToolTip(label);
     m_selection->setText(label);

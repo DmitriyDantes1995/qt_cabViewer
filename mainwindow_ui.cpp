@@ -347,6 +347,8 @@ void MainWindow::setupUi()
         window->activateWindow();
     });
     connect(m_views, &QComboBox::activated, this, [this] {
+        if (m_pages->currentIndex() == Diagnostics)
+            m_inspector->limitToPanel();
         m_viewName = m_views->currentData().toString();
         m_search->clear();
         rebuildComponents();

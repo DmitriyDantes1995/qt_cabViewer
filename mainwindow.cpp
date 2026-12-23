@@ -208,8 +208,25 @@ MainWindow::MainWindow(QWidget* parent, const Simulation& simulation)
         selectComponent(id, key);
         openBindingEditor();
     };
-    connect(m_inspector, &PanelInspectorWidget::panelRequested, this, showInstrument);
-    connect(m_inspector, &PanelInspectorWidget::editRequested, this, editProperty);
+    const auto selectPanel = [this](const QString& name) {
+        if (!m_bridge->cabViewByName(name))
+            return false;
+        if (name != m_viewName) {
+            m_viewName = name;
+            rebuildComponents();
+        }
+        return true;
+    };
+    connect(m_inspector, &PanelInspectorWidget::panelRequested, this,
+        [selectPanel, showInstrument](const QString& id, const QString& key, const QString& name) {
+            if (selectPanel(name))
+                showInstrument(id, key);
+        });
+    connect(m_inspector, &PanelInspectorWidget::editRequested, this,
+        [selectPanel, editProperty](const QString& id, const QString& key, const QString& name) {
+            if (selectPanel(name))
+                editProperty(id, key);
+        });
     connect(m_selfCheck, &SelfCheckWidget::panelRequested, this, showInstrument);
     connect(m_selfCheck, &SelfCheckWidget::editRequested, this, editProperty);
     // The operator list has its own refresh budget, independent of the model frame rate.
@@ -435,7 +452,7 @@ void MainWindow::showPage(Page page)
     if (page == Files)
         updatePreview();
     if (page == Diagnostics) {
-        m_inspector->setView(activeView());
+        m_inspector->setView(activeView(), m_views->count() > 1);
         // After repairing a binding, keep the list of remaining problems.
         if (m_pages->currentIndex() == Panel)
             m_inspector->selectProperty(m_id, m_key);
@@ -655,7 +672,7 @@ void MainWindow::updateStatus()
         m_selfCheck->setContext(activeView(), m_ranetModelIndexSpinBox->value(), available && !m_loading);
     const bool project = m_pages->currentIndex() == Files;
     m_modeRail->setVisible(loaded && (panel || m_pages->currentIndex() == Network));
-    m_footer->setVisible(expanded && !project);
+    m_footer->setVisible(expanded && !project && !(multiple && m_pages->currentIndex() == Diagnostics));
     updateProject();
     const bool choosing = !m_connected && m_pages->currentIndex() == Network && m_target != Mode::Simulation;
     m_modes[int(Mode::Simulation)]->setVisible(panel);
@@ -747,7 +764,7 @@ void MainWindow::rebuildComponents()
     m_viewName = m_views->count() ? m_views->currentData().toString() : "Main View";
     auto* view = activeView();
     if (m_pages->currentIndex() == Diagnostics)
-        m_inspector->setView(view);
+        m_inspector->setView(view, m_views->count() > 1);
     const bool empty = m_cabView->scenePath().isEmpty();
     m_return->setVisible(empty && !m_panels.isEmpty());
     updateZoomLabel();

@@ -11,9 +11,9 @@ class SimplifiedCabView;
 class PanelInspectorModel final : public QAbstractTableModel {
     Q_OBJECT
 public:
-    enum Column { Component, Property, Signal, Address, WireValue, PanelValue, Access, ColumnCount };
-    enum Filter { All, Linked, Unlinked, Writable, Errors, Diagnostics, FilterCount };
-    enum Role { IdentityRole = Qt::UserRole, OnPanelRole, AdviceRole };
+    enum Column { Component, Property, Signal, Address, WireValue, PanelValue, Access, Panel, ColumnCount };
+    enum Filter { All, Linked, Unlinked, Writable, Errors, Diagnostics, Temporary, FilterCount };
+    enum Role { IdentityRole = Qt::UserRole, OnPanelRole, AdviceRole, ViewRole };
 
     explicit PanelInspectorModel(ModelDataBridge* bridge, QObject* parent = nullptr);
     int rowCount(const QModelIndex& parent = {}) const override;
@@ -22,6 +22,8 @@ public:
     QVariant headerData(int section, Qt::Orientation orientation, int role) const override;
 
     void setView(SimplifiedCabView* view);
+    void setWholeCabin(bool enabled);
+    bool wholeCabin() const { return m_wholeCabin; }
     void setFilter(int category, const QString& query);
     void setAudit(bool enabled);
     bool audit() const { return m_audit; }
@@ -31,12 +33,13 @@ public:
     void refresh();
     int count(int category) const { return m_counts.at(category); }
     int uncheckedCount() const { return m_unchecked; }
-    int testCount() const { return m_testCount; }
-    int rowFor(const QString& id, const QString& key) const;
+    int testCount() const { return count(Temporary); }
+    int rowFor(const QString& id, const QString& key, const QString& viewName = {}) const;
 
 private:
     struct Row {
-        QString id, key, description, tone, searchText;
+        QPointer<SimplifiedCabView> view;
+        QString viewName, id, key, description, tone, searchText;
         QByteArray propertyName;
         std::array<QString, ColumnCount> cells;
         std::array<bool, FilterCount> matches;
@@ -62,8 +65,8 @@ private:
     QString m_query;
     int m_category = All;
     int m_unchecked = 0;
-    int m_testCount = 0;
     int m_uniqueAddresses = 0, m_testWrites = 0;
+    bool m_wholeCabin = false;
     bool m_audit = false;
     bool m_dirty = true;
 };
