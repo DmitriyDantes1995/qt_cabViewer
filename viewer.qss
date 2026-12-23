@@ -8,6 +8,12 @@ QFrame#header, QFrame#rail, QFrame#footer, QToolBar {
     background: @surface@; border: 0; border-bottom: 1px solid @outline@;
 }
 QFrame#footer { border-bottom: 0; border-top: 1px solid @outline@; }
+QFrame#windows { background: @surface@; border-bottom: 1px solid @outline@; }
+QComboBox#activePanel { border-color: @links@; }
+QLabel#panelMode { color: @network@; font-weight: 600; }
+QStatusBar { background: @surface@; border-top: 1px solid @outline@; }
+QStatusBar::item { border: 0; }
+QPushButton#panelEdit { color: @links@; }
 QFrame#constructorBar { background: @surface@; border-top: 1px solid @outline@; }
 QFrame#constructorBar #fileTitle { color: @links@; }
 QFrame#divider { background: @outline@; }

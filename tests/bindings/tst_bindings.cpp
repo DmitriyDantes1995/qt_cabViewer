@@ -21,6 +21,7 @@
 #include <QLocalSocket>
 #include <QMessageBox>
 #include <QTimer>
+#include <QWindow>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QSettings>
@@ -263,6 +264,9 @@ private slots:
     void selfCheckRejectsWrongFeedback();
     void separateModelCoversUnmappedChannels();
     void sustainedPanelExchange();
+    void sidePanelCoverage_data();
+    void sidePanelCoverage();
+    void commonCabinMode();
     void operatorMustRearmAfterLostHeartbeat();
     void operatorPicksFrontInstrumentWhenGaugesOverlap();
     void simulationUsesGaugeCalibrationWhenSchemaHasNoLimits();
@@ -992,6 +996,9 @@ void BindingsTest::selfCheckHandlesMissingSignals()
     const auto scene = dir.filePath("Check.json");
     QVERIFY(writeSceneFixture(dir, "Check.json", 1,
         "elements/Controls/Su30/Su30LandingGear/Su30LandingGear.qml"));
+    // The check must leave an existing document byte-for-byte unchanged.
+    const QByteArray originalFile("[  ]\n");
+    QVERIFY(writeFile(dir.filePath("Check.bindings.json"), originalFile));
     MainWindow window(nullptr, {scene, QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary"), {}});
     window.show();
     window.findChild<QPushButton*>("engineeringMode")->click();
@@ -1000,8 +1007,7 @@ void BindingsTest::selfCheckHandlesMissingSignals()
     auto* run = button("runSelfCheck");
     auto* report = window.findChild<QTableWidget*>("checkReport");
     QVERIFY(nav && run && report);
-    const auto originalFile = readFile(dir.filePath("Check.bindings.json"));
-    QVERIFY(!originalFile.isEmpty());
+    QCOMPARE(readFile(dir.filePath("Check.bindings.json")), originalFile);
     // Changing the file on disk must not replace the scene currently being tested.
     QVERIFY(writeFile(scene, "invalid scene"));
     button("navInspector")->click();
@@ -1300,6 +1306,212 @@ void BindingsTest::separateModelCoversUnmappedChannels()
     QVERIFY(!frame.hasSource("SIM/Su30Mfd_1/top1"));
 }
 
+void BindingsTest::sidePanelCoverage_data()
+{
+    QTest::addColumn<QString>("scene");
+    QTest::newRow("left") << QStringLiteral("Su27UBK__Left_Draft101");
+    QTest::newRow("right") << QStringLiteral("Su27UBK__right_Draft101");
+}
+
+void BindingsTest::sidePanelCoverage()
+{
+    QFETCH(QString, scene);
+    IsolatedSettings isolated;
+    QVERIFY(isolated.valid());
+    SimplifiedCabView view;
+    view.setOperatorView(true);
+    view.setComponentLibraryPath(QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary"));
+    view.resize(1380, 620);
+    view.show();
+    QVERIFY2(view.loadJsonScene(QStringLiteral(TEST_WORKSPACE_ROOT "/confJson/") + scene + ".json"),
+             qPrintable(view.restorationErrors().join('\n')));
+    BindingManager bindings;
+    ModelDataBridge bridge(nullptr, &view, &bindings);
+    bridge.setOperatingMode(ModelDataBridge::OperatingMode::Simulation);
+    bridge.setSimulationPaused(true);
+    view.fitPanel();
+    QMap<QString, int> instruments;
+    QStringList problems;
+    int commands = 0;
+    for (const auto& id : view.objectIds()) {
+        const auto* obj = view.objectById(id);
+        const auto type = obj->property("my_type").toString();
+        if (type == "Visual" || type == "Substrate" || type == "BoltHead")
+            continue;
+        ++instruments[type];
+        const auto fields = view.channels().fields(id);
+        if (fields.isEmpty())
+            problems << id + " (no channels)";
+        for (auto it = fields.cbegin(); it != fields.cend(); ++it) {
+            if (!view.channels().find(id, it.key()))
+                problems << id + "." + it.key() + " (no range)";
+            if (it->access == "readwrite" || it->access == "write")
+                ++commands;
+        }
+    }
+    QMap<QString, QSet<QString>> seen;
+    int steps = 11;
+    for (const auto& ch : view.channels().dynamic())
+        steps = qMax(steps, int(ch.positions.size()) * ch.intervalMs / 1000 + 1);
+    for (int i = 0; i < steps; ++i) {
+        bridge.stepSimulation();
+        if (i < 2) {
+            QTest::qWait(150);
+            const auto dir = qEnvironmentVariable("PANEL_TEST_OUTPUT");
+            if (!dir.isEmpty())
+                QVERIFY(view.grab().save(dir + "/" + scene + QString::number(i) + ".png"));
+        }
+        for (const auto& ch : view.channels().dynamic()) {
+            const auto value = view.objectById(ch.id)->property(ch.key.toUtf8());
+            seen[ch.id + "." + ch.key].insert(value.toString());
+        }
+    }
+    for (const auto& ch : view.channels().dynamic()) {
+        const auto target = ch.id + "." + ch.key;
+        if (seen.value(target).size() < qMax(2, int(ch.positions.size())))
+            problems << target + " (stuck or skipped positions)";
+    }
+    qInfo() << "Side panel" << instruments << "properties" << seen.size() << "commands" << commands;
+    QVERIFY2(problems.isEmpty(), qPrintable(problems.join(", ")));
+    QVERIFY(!seen.isEmpty());
+}
+
+void BindingsTest::commonCabinMode()
+{
+    IsolatedSettings isolated;
+    QVERIFY(isolated.valid());
+    const auto scenes = QStringLiteral(TEST_WORKSPACE_ROOT "/confJson/");
+    const auto library = QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary");
+    // Keep commands and sidecar checks local even if a future board ships bindings.
+    QTemporaryDir tmp;
+    QVERIFY(tmp.isValid());
+    const auto left = tmp.filePath("Left.json"), right = tmp.filePath("Right.json");
+    QVERIFY(QFile::copy(scenes + "Su27UBK__Left_Draft101.json", left));
+    QVERIFY(QFile::copy(scenes + "Su27UBK__right_Draft101.json", right));
+    QVERIFY(QDir(tmp.path()).mkdir("blueprints"));
+    for (const auto& file : {"blueprints/LEV_PLT_27УБК.svg", "blueprints/PRAV_PLT_10C.svg"})
+        QVERIFY(QFile::copy(scenes + file, tmp.filePath(file)));
+    DismissSceneErrors errors;
+    MainWindow window(nullptr, {scenes + "Su27.json", library, ":/debug/import/ModelKab.rmp"});
+    window.resize(1152, 760);
+    window.show();
+    auto* bridge = window.findChild<ModelDataBridge*>();
+    auto* center = bridge->cabViewByName("Main View");
+    auto* a = window.openPanel(left);
+    auto* b = window.openPanel(right);
+    QVERIFY2(a && b, qPrintable(errors.messages.join('\n')));
+    QCOMPARE(window.openPanel(left), a);
+    QCOMPARE(bridge->cabViewsForUi().size(), 3);
+    for (auto *panel : {a, b}) {
+        QVERIFY(panel->isVisible());
+        QVERIFY(!panel->parentWidget());
+        QVERIFY(!panel->windowHandle()->transientParent());
+    }
+    auto* views = window.findChild<QComboBox*>("activePanel");
+    QVERIFY(views && views->isVisible());
+    QCOMPARE(views->count(), 3);
+    const auto button = [&](const char* id){ return window.findChild<QPushButton*>(id); };
+    const auto capture = [&](QWidget* w, const QString& name) {
+        QTest::qWait(180);
+        const auto dir = qEnvironmentVariable("PANEL_TEST_OUTPUT");
+        if (!dir.isEmpty()) QVERIFY(w->grab().save(dir + "/" + name + ".png"));
+    };
+    using Mode = ModelDataBridge::OperatingMode;
+    const auto& frame = bridge->latestSnapshot();
+    QTRY_VERIFY(frame.hasSource("tbl_gears"));
+    const auto original = frame.sourceCount();
+    const auto tests = bridge->testChannels();
+    QCOMPARE(tests.size(), 65 + a->cabView()->channels().dynamic().size() + b->cabView()->channels().dynamic().size());
+    bridge->setSimulationPaused(true);
+    const QString id = "RoundButton_1", key = "value";
+    const auto value = [&](SceneWindow* w){ return w->cabView()->objectById(id)->property("value").toInt(); };
+    const int first = value(a), second = value(b);
+    bridge->stepSimulation();
+    QVERIFY(value(a) != first && value(b) != second);
+    capture(&window, "cabin");
+    button("engineeringMode")->click();
+    button("modeRead")->click();
+    QVERIFY(window.findChild<QCheckBox*>("separateModel")->isChecked());
+    QVERIFY(button("ranetConnection")->isEnabled());
+    capture(&window, "cabin-connect");
+    button("ranetConnection")->click();
+    QTRY_VERIFY_WITH_TIMEOUT(frame.modelPid() > 0 && frame.hasData(), 7000);
+    QCOMPARE(bridge->operatingMode(), Mode::Read);
+    QCOMPARE(frame.sourceCount(), original + tests.size());
+    const auto source = [&](SceneWindow* w){
+        return w->bindingManager()->frameBinding(*w->cabView(), frame, id, key).sourceName;
+    };
+    const auto sa = source(a), sb = source(b);
+    QVERIFY(!sa.isEmpty() && !sb.isEmpty() && sa != sb);
+    QSet<QString> sources;
+    for (const auto& test : tests) {
+        QVERIFY(!sources.contains(test.name()));
+        sources.insert(test.name());
+        QVERIFY(frame.hasSource(test.name()));
+        QCOMPARE(frame.readValue(test.name()).toFloat(), test.domain.sample(frame.automaticTimeMs()).toFloat());
+    }
+    const auto click = [&](SceneWindow* w, bool down) {
+        auto* view = w->cabView();
+        auto* quick = view->findChild<QQuickWidget*>();
+        auto* item = qobject_cast<QQuickItem*>(view->objectById(id));
+        const auto point = item->mapToScene(item->boundingRect().center()).toPoint();
+        QVERIFY(quick->rect().contains(point));
+        if (down) QTest::mousePress(quick, Qt::LeftButton, {}, point);
+        else QTest::mouseRelease(quick, Qt::LeftButton, {}, point);
+    };
+    for (auto* panel : {a, b}) {
+        panel->cabView()->fitPanel();
+        QVERIFY(!panel->cabView()->writable(id));
+        click(panel, true);
+        click(panel, false);
+    }
+    QCOMPARE(bridge->commandLog()->rowCount(), 0);
+    QCOMPARE(views->currentData().toString(), b->viewName());
+    button("modeWrite")->click();
+    QTRY_COMPARE(bridge->operatingMode(), Mode::Write);
+    QVERIFY(center->writable("Su30LandingGear_1"));
+    for (auto* panel : {a, b}) {
+        QVERIFY(panel->cabView()->writable(id));
+        click(panel, true);
+        QTRY_VERIFY(frame.readValue(source(panel)).toBool());
+        QVERIFY(!frame.readValue(panel == a ? sb : sa).toBool());
+        click(panel, false);
+        QTRY_VERIFY(!frame.readValue(source(panel)).toBool());
+        capture(panel, panel == a ? "left-write" : "right-write");
+        QVERIFY(panel->findChild<QLabel*>("panelDetail")->text().contains(source(panel)));
+    }
+    QCOMPARE(bridge->commandLog()->rowCount(), 4);
+    button("interruptTestFrames")->click();
+    QTRY_COMPARE(frame.link(), ReadRanet::Link::Interrupted);
+    QVERIFY(!frame.hasData());
+    QTRY_COMPARE(bridge->operatingMode(), Mode::Read);
+    for (auto* panel : {a, b}) QVERIFY(!panel->cabView()->writable(id));
+    QVERIFY(!center->writable("Su30LandingGear_1"));
+    button("interruptTestFrames")->click();
+    QTRY_VERIFY(frame.hasData() && frame.writable() && frame.automaticTimeMs() >= 0);
+    QCOMPARE(bridge->operatingMode(), Mode::Read);
+    button("navInspector")->click();
+    capture(&window, "cabin-inspect");
+    auto* table = window.findChild<QTableView*>("signalTable");
+    QCOMPARE(table->model()->rowCount(), b->cabView()->channels().dynamic().size());
+    views->setCurrentIndex(1);
+    views->activated(1);
+    QCOMPARE(table->model()->rowCount(), a->cabView()->channels().dynamic().size());
+    button("navPanel")->click();
+    button("modeSimulation")->click();
+    QTRY_VERIFY(!frame.hasData() && !frame.modelPid());
+    QCOMPARE(frame.sourceCount(), original);
+    QVERIFY(!frame.hasSource(sa) && !frame.hasSource(sb));
+    a->close();
+    QTRY_COMPARE(views->count(), 2);
+    b->close();
+    QTRY_COMPARE(views->count(), 1);
+    QVERIFY(!views->isVisible());
+    QVERIFY(!QFile::exists(tmp.filePath("Left.bindings.json")));
+    QVERIFY(!QFile::exists(tmp.filePath("Right.bindings.json")));
+    QVERIFY(errors.messages.isEmpty());
+}
+
 void BindingsTest::sustainedPanelExchange()
 {
     IsolatedSettings isolated;
@@ -1550,7 +1762,9 @@ void BindingsTest::startScreenAndRecentCabins()
     QTRY_COMPARE(bridge->latestSnapshot().sourceCount(), 0);
     restored.findChild<QPushButton*>("engineeringMode")->click();
     restored.findChild<QPushButton*>("openPanel")->click();
-    QVERIFY(restored.findChild<SceneWindow*>());
+    QCOMPARE(bridge->cabViewsForUi().size(), 2);
+    auto* restoredPanel = bridge->cabViewByName("External View 1");
+    QVERIFY(restoredPanel && qobject_cast<SceneWindow*>(restoredPanel->window()));
     QVERIFY(restored.close());
     // A detached cabin is still the restored project. Keep its own library on return.
     MainWindow detached;
@@ -2483,7 +2697,9 @@ void BindingsTest::simulationStartsInIsolationAndRestarts()
     action("openPanel")->click();
     QTRY_VERIFY(view->scenePath().isEmpty());
     QCOMPARE(bridge->cabViewsForUi().size(), 2);
-    auto* external = window.findChild<SceneWindow*>();
+    auto* panelView = bridge->cabViewByName("External View 1");
+    QVERIFY(panelView);
+    auto* external = qobject_cast<SceneWindow*>(panelView->window());
     QVERIFY(external);
     auto* toolbar = external->findChild<QToolBar*>();
     QVERIFY(toolbar);

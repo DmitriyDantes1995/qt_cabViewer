@@ -7,6 +7,9 @@ class SimplifiedCabView;
 class ModelDataBridge;
 class PanelInspectorWidget;
 class BindingManager;
+class QLabel;
+class QPushButton;
+class QAction;
 
 class SceneWindow : public QMainWindow
 {
@@ -23,6 +26,9 @@ public:
 
     void setBridge(ModelDataBridge* bridge);
     void setAppearance(const QVariantMap& colors);
+    void setSelection(const QString& id, const QString& key);
+    void refreshSelection();
+    void setCabinStatus(const QString& status, bool canReturn);
 
 signals:
     void returnRequested();
@@ -36,6 +42,10 @@ private:
     PanelInspectorWidget* m_inspector = nullptr;
     QString m_viewName;
     BindingManager* m_bindings = nullptr;
+    QLabel *m_mode, *m_name, *m_detail;
+    QPushButton* m_edit;
+    QAction* m_return;
+    QString m_id, m_key;
 
     void openInspector();
 };

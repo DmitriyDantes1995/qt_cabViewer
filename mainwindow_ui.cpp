@@ -116,7 +116,7 @@ void MainWindow::reloadAppearance()
     m_cabView->setAppearance(colors);
     m_inspector->setAppearance(colors);
     m_selfCheck->setAppearance(colors);
-    for (auto* window : findChildren<SceneWindow*>(QString(), Qt::FindDirectChildrenOnly)) {
+    for (auto* window : m_panels) {
         window->setPalette(theme);
         window->setStyleSheet(sheet);
         window->setAppearance(colors);
@@ -327,6 +327,30 @@ void MainWindow::setupUi()
         refreshValues();
     });
 
+    auto* windows = row("windows");
+    m_windowBar = windows->parentWidget();
+    windows->addWidget(label(tr("Приборы и связи"), "fileTitle"));
+    m_views = new QComboBox;
+    m_views->setObjectName("activePanel");
+    m_views->setAccessibleName(tr("Панель для просмотра приборов и привязок"));
+    m_views->setMinimumWidth(210);
+    m_views->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    windows->addWidget(m_views, 1);
+    windows->addWidget(m_windowSummary = label({}, "purpose"));
+    auto* show = button(tr("Показать окно"), "showPanelWindow");
+    windows->addWidget(show);
+    connect(show, &QPushButton::clicked, this, [this] {
+        showPage(Panel);
+        auto* window = activeView()->window();
+        if (window->isMinimized()) window->showNormal();
+        window->raise();
+        window->activateWindow();
+    });
+    connect(m_views, &QComboBox::activated, this, [this] {
+        m_viewName = m_views->currentData().toString();
+        m_search->clear();
+        rebuildComponents();
+    });
     m_pages = new QStackedWidget;
     layout->addWidget(m_pages, 1);
     const auto addForm = [this](QWidget* form) {
@@ -446,13 +470,18 @@ QWidget* MainWindow::panelPage(QHBoxLayout* header)
     m_panelButton = action(tr("↗ Окно"), "openPanel");
     m_panelButton->setToolTip(tr("Перенести панель в отдельное окно для второго монитора"));
     connect(m_panelButton, &QPushButton::clicked, this, &MainWindow::openCurrentSceneAsPanelWindow);
+    m_addPanel = action(tr("+ Панель"), "addPanel");
+    m_addPanel->setToolTip(tr("Открыть сцены Constructor в отдельных окнах с общим режимом работы"));
+    connect(m_addPanel, &QPushButton::clicked, this, &MainWindow::choosePanels);
     m_toggle = action(tr("Приборы"), "toggleSidebar");
     m_toggle->setToolTip(tr("Показать или скрыть список приборов · Ctrl+F для поиска"));
     m_toggle->setCheckable(true);
     main->addWidget(m_cabView, 1);
     m_return = button(tr("Вернуть панель из отдельного окна"), "returnPanel");
     main->addWidget(m_return, 0, Qt::AlignCenter);
-    connect(m_return, &QPushButton::clicked, this, [this] { returnPanel(m_external); });
+    connect(m_return, &QPushButton::clicked, this, [this] {
+        returnPanel(qobject_cast<SceneWindow*>(activeView()->window()));
+    });
     m_feedback = label({});
     m_feedback->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     m_side = new QFrame;
@@ -469,12 +498,6 @@ QWidget* MainWindow::panelPage(QHBoxLayout* header)
     head->addStretch();
     head->addWidget(m_total = label({}));
     sidebar->addLayout(head);
-    m_views = new QComboBox;
-    sidebar->addWidget(m_views);
-    connect(m_views, &QComboBox::activated, this, [this] {
-        m_viewName = m_views->currentData().toString();
-        rebuildComponents();
-    });
     m_search = new QLineEdit;
     m_search->setObjectName("componentSearch");
     m_search->setAccessibleName(tr("Поиск компонента"));
@@ -545,6 +568,8 @@ QWidget* MainWindow::panelPage(QHBoxLayout* header)
     m_property->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     connect(m_property, &QComboBox::activated, this, [this] {
         m_key = m_property->currentData().toString();
+        if (auto* panel = qobject_cast<SceneWindow*>(activeView()->window()))
+            panel->setSelection(m_id, m_key);
         refreshValues();
     });
     reading->addWidget(m_value = label({}, "instrumentValue"));
@@ -566,9 +591,11 @@ QWidget* MainWindow::panelPage(QHBoxLayout* header)
     card->setFixedHeight(78);
     connect(m_bind, &QPushButton::clicked, this, &MainWindow::openBindingEditor);
     // Keep a single set of zoom controls and shortcuts in both layouts.
-    connect(m_settings, &QPushButton::toggled, this, [this, header, main, card, sidebar, details](bool expanded) {
+    connect(m_settings, &QPushButton::toggled, this, [this, header, main, card, sidebar, details, full](bool expanded) {
         // Do not let both toolbars contribute to the window's minimum width during the move.
         m_panelTools->hide();
+        full->setText(expanded ? tr("⛶  F11") : tr("На весь экран"));
+        full->setAccessibleName(tr("На весь экран"));
         if (expanded)
             main->insertWidget(0, m_panelTools);
         else
@@ -751,6 +778,9 @@ QWidget* MainWindow::filesPage()
     });
     tools->addWidget(m_cockpitLanguage);
     tools->addStretch();
+    m_addProjectPanel = button(tr("+ Добавить панель"), "addProjectPanel");
+    tools->addWidget(m_addProjectPanel);
+    connect(m_addProjectPanel, &QPushButton::clicked, this, &MainWindow::choosePanels);
     m_externalButton = button(tr("↗  В отдельное окно"));
     tools->addWidget(m_externalButton);
     connect(m_externalButton, &QPushButton::clicked, this, &MainWindow::openCurrentSceneAsPanelWindow);
@@ -896,7 +926,7 @@ void MainWindow::updateProject()
     m_exportBindings->setEnabled(!activeBindings()->currentFilePath().isEmpty() || unsaved);
     if (unsaved)
         m_bindingFile.name->setText(m_bindingFile.name->text() + tr("  ·  изменения не сохранены"));
-    m_sceneFile.browse->setEnabled(!library.isEmpty());
+    m_sceneFile.browse->setEnabled(!library.isEmpty() && !m_connecting && !m_connected);
     m_bindingFile.browse->setEnabled(loaded);
     styleFlag(m_libraryFile.browse, "primary", library.isEmpty());
     styleFlag(m_sceneFile.browse, "primary", !library.isEmpty() && !loaded);
@@ -923,7 +953,7 @@ void MainWindow::updateProject()
     if (!loaded)
         m_preview->setText(tr("Здесь появится ваша кабина"));
     const bool canLaunch = loaded && !m_connecting;
-    const bool canRead = canLaunch && !m_loading && mapped && hasBindings;
+    const bool canRead = canLaunch && !m_loading && mapped && (m_linked || (testSource() && m_separateModel->isChecked()));
     const bool live = m_connected && !snapshot.simulated();
     m_launch[int(Mode::Simulation)]->setEnabled(canLaunch);
     m_launch[int(Mode::Read)]->setEnabled(canRead);
@@ -958,10 +988,10 @@ void MainWindow::updateConnectionSummary()
     const bool matches = mapped && frame.matchesModel(index);
     const auto indices = frame.modelIndices();
     const auto channels = frame.modelPid() ? frame.testChannels()
-        : peer && loaded ? activeBindings()->testChannels(*activeView()) : QList<ReadRanet::TestChannel>();
+        : peer && loaded ? m_bridge->testChannels() : QList<ReadRanet::TestChannel>();
     const int extra = std::count_if(channels.cbegin(), channels.cend(), [](const auto& ch) { return ch.writable; });
     const int commands = m_writable + (editable ? extra : 0);
-    const bool noBindings = activeBindings()->bindings().isEmpty() && channels.isEmpty();
+    const bool noBindings = !m_linked && channels.isEmpty();
     QStringList choices;
     for (int i : indices)
         choices << QString::number(i);
@@ -979,7 +1009,8 @@ void MainWindow::updateConnectionSummary()
     else if (!test && m_ranetMemoryNameEdit->text().trimmed().isEmpty())
         problem = tr("Введите имя общей памяти стенда.");
     else if (noBindings)
-        problem = tr("Нет привязок к сигналам. Откройте диагностику или файл привязок в проекте.");
+        problem = test && !peer ? tr("Нет привязок. Включите CabinaModel для проверки во временной памяти.")
+                                 : tr("Нет привязок к сигналам. Откройте диагностику или файл привязок в проекте.");
     else if (write && !commands)
         problem = tr("Нет доступных команд. Проверьте привязки или выберите «Наблюдение».");
 
@@ -998,7 +1029,7 @@ void MainWindow::updateConnectionSummary()
         ? tr("Реальный стенд. Сначала доступно только наблюдение. Для записи потребуется отдельное подтверждение.")
         : m_isolatedLaunch ? tr("Запуск на копии. Реальный стенд заблокирован.")
         : tr("Тестовая модель использует отдельную память. Данные стенда не изменяются."));
-    const auto scene = QFileInfo(activeView()->scenePath()).completeBaseName();
+    const auto scene = QFileInfo(m_cabView->scenePath().isEmpty() ? activeView()->scenePath() : m_cabView->scenePath()).completeBaseName();
     const auto map = frame.loadedRmpFileNames().join(", ");
     const auto caption = scene == "Su27" ? tr("Су-27УБ") : scene;
     m_check->setText(tr("Кабина    %1\nКарта    %2\nСигналов    %3     ·     Команд    %4")

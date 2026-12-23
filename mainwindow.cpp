@@ -66,6 +66,8 @@ MainWindow::~MainWindow()
     disconnect(m_bridge, nullptr, this, nullptr);
     disconnect(m_readRanet, nullptr, this, nullptr);
     m_bridge->setOperatingMode(Mode::Read);
+    while (!m_panels.isEmpty())
+        delete m_panels.takeLast();
     delete m_bridge;
 
     if (m_ranetThread->isRunning()) {
@@ -191,6 +193,7 @@ MainWindow::MainWindow(QWidget* parent, const Simulation& simulation)
     connect(m_bindingEditor, &BindingEditorWidget::panelRequested, this, [this] {
         showPage(Panel);
         activeView()->focusObject(m_id);
+        activeView()->window()->raise();
     });
     connect(m_bindingEditor, &BindingEditorWidget::inspectRequested, this, [this] { showPage(Diagnostics); });
     const auto showInstrument = [this](const QString& id, const QString& key) {
@@ -199,6 +202,7 @@ MainWindow::MainWindow(QWidget* parent, const Simulation& simulation)
         selectComponent(id, key);
         showPage(Panel);
         activeView()->focusObject(id);
+        activeView()->window()->raise();
     };
     const auto editProperty = [this](const QString& id, const QString& key) {
         selectComponent(id, key);
@@ -214,7 +218,7 @@ MainWindow::MainWindow(QWidget* parent, const Simulation& simulation)
     timer->start(160);
     if (!m_isolatedLaunch) {
         restoreSession();
-        showPage(m_cabView->scenePath().isEmpty() && !m_external ? Home : Panel);
+        showPage(m_cabView->scenePath().isEmpty() && m_panels.isEmpty() ? Home : Panel);
     } else {
         // Only the original --simulate-su27 shortcut uses the built-in scene name.
         const auto scene = simulation.scene.isEmpty()
@@ -336,7 +340,7 @@ void MainWindow::requestMode(Mode mode)
         if (!frame.simulated()) {
             const auto before = frame;
             const auto answer = QMessageBox::question(this, tr("Включить запись в РАНЕТ?"),
-                tr("Клики будут изменять общую память «%1», модель %2. Команд на панели — %3.\n"
+                tr("Клики во всех окнах будут изменять общую память «%1», модель %2. Всего команд — %3.\n"
                    "Убедитесь, что управление со стенда разрешено.")
                     .arg(m_ranetMemoryNameEdit->text().trimmed()).arg(m_ranetModelIndexSpinBox->value()).arg(m_writable),
                 QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
@@ -397,7 +401,7 @@ void MainWindow::changeConnection()
         m_target = Mode::Read;
         QMetaObject::invokeMethod(m_readRanet, &ReadRanet::disconnectFromRanet);
     } else if (isolated && m_separateModel->isChecked()) {
-        const auto tests = activeBindings()->testChannels(*activeView());
+        const auto tests = m_bridge->testChannels();
         QMetaObject::invokeMethod(m_readRanet,
             [reader = m_readRanet, index, automatic = m_target == Mode::Read, tests] {
                 reader->connectTestModel(index, automatic, tests);
@@ -464,7 +468,7 @@ void MainWindow::updateAccess()
     const auto& snapshot = m_bridge->latestSnapshot();
     const bool write
         = m_bridge->operatingMode() == Mode::Write && snapshot.writable() && m_connected && !m_connecting;
-    m_issues = m_writable = 0;
+    m_issues = m_writable = m_linked = 0;
     for (const auto& item : m_bridge->cabViewsForUi()) {
         auto* view = m_bridge->cabViewByName(item.toMap()["name"].toString());
         if (!view)
@@ -473,17 +477,24 @@ void MainWindow::updateAccess()
         view->setSignalsOnly(!displayTest);
         view->setDisplayTestEnabled(displayTest);
         auto* manager = m_bridge->bindingsForView(view);
+        const auto saved = manager->bindings().size();
+        m_linked += saved;
         const auto bindings = manager->frameBindings(*view, snapshot);
+        const int row = m_views->findData(item.toMap()["name"].toString());
+        if (row >= 0) {
+            const auto info = tr("%1   ·   привязок %2").arg(QFileInfo(view->scenePath()).fileName()).arg(saved)
+                + (bindings.size() > saved ? tr("   ·   SIM %1").arg(bindings.size() - saved) : QString());
+            m_views->setItemText(row, info);
+            m_views->setItemData(row, QDir::toNativeSeparators(view->scenePath()), Qt::ToolTipRole);
+        }
         QHash<QString, QStringList> commands;
         for (const auto& b : bindings) {
             const bool valid = snapshot.sourceCount() ? manager->issue(b, view, snapshot).isEmpty()
                                                       : b.targetIssue(view->channels()).isEmpty();
-            if (view == activeView()) {
-                if (!valid)
-                    ++m_issues;
-                else if (snapshot.sourceCount() && b.canWrite(m_connected ? snapshot.simulated() : testSource()))
-                    ++m_writable;
-            }
+            if (!valid && view == activeView())
+                ++m_issues;
+            if (valid && snapshot.sourceCount() && b.canWrite(m_connected ? snapshot.simulated() : testSource()))
+                ++m_writable;
             if (write && valid && b.canWrite(snapshot.simulated()))
                 commands[b.objectId] << b.propertyName;
         }
@@ -503,9 +514,15 @@ void MainWindow::updateAccess()
 
 bool MainWindow::previewPending() const
 {
-    return !m_appliedBindings.isEmpty() && activeView()->scenePath() == m_previewScene
-        && activeBindings()->currentFilePath() == SceneFile::bindingsPath(QFileInfo(m_previewScene))
-        && SceneFile::encodeBindings(activeBindings()->bindings()) != m_appliedBindings;
+    if (m_appliedBindings.isEmpty()) return false;
+    for (const auto& entry : m_bridge->cabViewsForUi()) {
+        const auto info = entry.toMap();
+        if (info["scenePath"].toString() != m_previewScene) continue;
+        auto* links = m_bridge->bindingsForView(m_bridge->cabViewByName(info["name"].toString()));
+        return links && links->currentFilePath() == SceneFile::bindingsPath(QFileInfo(m_previewScene))
+            && SceneFile::encodeBindings(links->bindings()) != m_appliedBindings;
+    }
+    return false;
 }
 
 bool MainWindow::mayLeavePreview()
@@ -529,7 +546,7 @@ void MainWindow::updateConstructorBar()
         && links->currentFilePath() == SceneFile::bindingsPath(QFileInfo(m_previewScene));
     const auto problems = preview && frame.sourceCount()
         ? links->validate(activeView(), frame) : QStringList{};
-    const bool ready = pending && !m_applying && !links->hasUnsavedChanges()
+    const bool ready = preview && pending && !m_applying && !links->hasUnsavedChanges()
         && !m_loading && frame.sourceCount() && m_catalogError.isEmpty() && problems.isEmpty();
     m_applyToConstructor->setEnabled(ready);
     m_constructorStatus->setText(m_applying ? tr("Проверяем исходную сцену…")
@@ -600,14 +617,24 @@ void MainWindow::updateStatus()
     const bool finished = m_scenario->state() == PanelScenario::Finished;
     const bool canNavigate = !scenario && (!m_connecting || m_target != Mode::Write);
     m_views->setEnabled(!scenario);
-    m_panelButton->setEnabled(!scenario && !m_cabView->scenePath().isEmpty());
+    m_windowBar->setVisible(m_views->count() > 1 && m_pages->currentIndex() != Home && m_pages->currentIndex() != Bindings);
+    m_windowSummary->setText(tr("Панелей %1   ·   Всего привязок %2   ·   Общий режим")
+        .arg(m_views->count()).arg(m_linked));
+    for (auto* add : {m_addPanel, m_addProjectPanel}) {
+        add->setEnabled(available && !scenario && loaded);
+        add->setToolTip(!available ? tr("Для добавления панели отключите обмен")
+            : tr("Откройте одну или несколько сцен Constructor в отдельных окнах. Режим общий для всех панелей."));
+    }
+    m_panelButton->setEnabled(!scenario && activeView() == m_cabView && !m_cabView->scenePath().isEmpty());
+    m_externalButton->setEnabled(m_panelButton->isEnabled());
     m_bind->setEnabled(!scenario && !m_id.isEmpty());
     const bool home = m_pages->currentIndex() == Home;
     m_settings->setVisible(loaded || home || expanded);
     m_settings->setEnabled(canNavigate);
     m_cabins->setVisible(!expanded && panel && !m_isolatedLaunch && available);
-    m_cabins->setEnabled(!m_loading && !m_external);
-    m_cabins->setToolTip(m_external ? tr("Сначала верните панель из отдельного окна")
+    const bool multiple = !m_panels.isEmpty();
+    m_cabins->setEnabled(!m_loading && !multiple);
+    m_cabins->setToolTip(multiple ? tr("Сначала закройте дополнительные панели или верните основную в Viewer")
                                    : tr("Открыть другую кабину или недавний проект"));
     if (home)
         updateHome();
@@ -694,13 +721,14 @@ void MainWindow::updateStatus()
             .arg(file.isEmpty() ? tr("Привязки") : file)
             .arg(activeBindings()->bindings().size())
             .arg(activeBindings()->hasUnsavedChanges() ? "  *" : ""));
-    const bool preview = !m_previewScene.isEmpty() && activeView()->scenePath() == m_previewScene;
+    const bool preview = !m_previewScene.isEmpty() && (m_cabView->scenePath() == m_previewScene
+        || (m_cabView->scenePath().isEmpty() && activeView()->scenePath() == m_previewScene));
     const auto context = preview ? tr(" · КОПИЯ ИЗ CONSTRUCTOR") : QString();
     setWindowTitle(home ? tr("Cabina Viewer — Выберите кабину")
         : (loaded ? "Cabina Viewer — " + m_title->text() : QStringLiteral("Cabina Viewer"))
           + context + " · " + m_status->text().toUpper());
-    for (auto* window : findChildren<SceneWindow*>(QString(), Qt::FindDirectChildrenOnly))
-        window->setWindowTitle(QFileInfo(window->scenePath()).fileName() + " · " + m_status->text());
+    for (auto* window : m_panels)
+        window->setCabinStatus(m_status->text(), m_cabView->scenePath().isEmpty() && !scenario);
 }
 
 void MainWindow::rebuildComponents()
@@ -716,22 +744,19 @@ void MainWindow::rebuildComponents()
             name);
     }
     m_views->setCurrentIndex(qMax(0, m_views->findData(m_viewName)));
-    m_views->setVisible(m_views->count() > 1);
     m_viewName = m_views->count() ? m_views->currentData().toString() : "Main View";
     auto* view = activeView();
     if (m_pages->currentIndex() == Diagnostics)
         m_inspector->setView(view);
-    if (view != m_cabView)
-        m_external = qobject_cast<SceneWindow*>(view->window());
     const bool empty = m_cabView->scenePath().isEmpty();
-    m_return->setVisible(empty && m_external);
-    m_externalButton->setEnabled(!empty);
+    m_return->setVisible(empty && !m_panels.isEmpty());
     updateZoomLabel();
-    m_cabView->setVisible(!empty || !m_external);
-    const auto scene = QFileInfo(view->scenePath()).completeBaseName();
+    m_cabView->setVisible(!empty || m_panels.isEmpty());
+    const auto titlePath = empty ? view->scenePath() : m_cabView->scenePath();
+    const auto scene = QFileInfo(titlePath).completeBaseName();
     const auto title = scene == "Su27" ? tr("Су-27УБ") : scene.isEmpty() ? "Cabina Viewer" : scene;
     m_title->setText(m_title->fontMetrics().elidedText(title, Qt::ElideMiddle, m_title->maximumWidth()));
-    m_title->setToolTip(QDir::toNativeSeparators(view->scenePath()));
+    m_title->setToolTip(QDir::toNativeSeparators(titlePath));
     const QSignalBlocker selecting(m_components);
     m_components->setRowCount(0);
     QHash<QString, QStringList> signalsById;
@@ -815,6 +840,8 @@ void MainWindow::selectComponent(const QString& id, const QString& property)
         m_property->addItem(property, property);
     m_property->setCurrentIndex(qMax(0, m_property->findData(property)));
     m_key = m_property->currentData().toString();
+    if (auto* panel = qobject_cast<SceneWindow*>(view->window()))
+        panel->setSelection(id, m_key);
     m_selection->setText(id.isEmpty() ? tr("Выберите прибор") : view->componentTitle(id));
     m_property->setVisible(m_property->count() > 1);
     m_bind->setEnabled(!m_scenario->active() && !id.isEmpty());
@@ -855,6 +882,8 @@ void MainWindow::refreshInstrumentList(SimplifiedCabView* view)
 
 void MainWindow::refreshValues()
 {
+    for (auto* window : m_panels)
+        window->refreshSelection();
     if (m_pages->currentIndex() == Bindings) {
         m_bindingEditor->refreshValue();
         return;
@@ -911,10 +940,7 @@ void MainWindow::refreshValues()
     const auto mode = m_bridge->operatingMode();
     const bool test = snapshot.modelPid() && b.sourceName.startsWith("SIM/");
     const auto raw = meta.isEmpty() ? QVariant() : snapshot.readValue(b.sourceName);
-    const auto command = test && mode == Mode::Write
-        ? (!b.testWrite ? QString() : channel && channel->positions.isEmpty()
-            ? tr("Вращайте колесо или потяните ручку") : tr("Нажмите и отпустите кнопку"))
-        : view->commandHint(m_id, m_key);
+    const auto command = view->commandHint(m_id, m_key);
     const bool demo = mode == Mode::Simulation;
     const bool validSignal = !demo && m_connected && !stale && raw.isValid()
         && activeBindings()->issue(b, view, snapshot).isEmpty();
@@ -950,7 +976,8 @@ void MainWindow::refreshValues()
         m_details->hide();
         return;
     }
-    const QString address = meta.isEmpty() ? QString() : tr("   ·   байт %1").arg(meta["address"].toString());
+    const QString address = meta.isEmpty() ? QString()
+        : (test ? tr("   ·   %1") : tr("   ·   байт %1")).arg(meta["address"].toString());
     QString access;
     if (!b.sourceName.isEmpty()) {
         if (m_scenario->active())
@@ -1062,11 +1089,48 @@ void MainWindow::saveBindings()
         showBindingsError(tr("Не удалось сохранить привязки."), path);
 }
 
+void MainWindow::choosePanels()
+{
+    const auto paths = QFileDialog::getOpenFileNames(this, tr("Добавить панели из Constructor"),
+        QFileInfo(activeView()->scenePath()).absolutePath(), tr("Сцены Constructor (*.json)"));
+    for (const auto& path : paths)
+        openPanel(path);
+}
+
+SceneWindow* MainWindow::openPanel(const QString& filePath)
+{
+    if (m_scenario->active() || m_connected || m_connecting || filePath.isEmpty())
+        return nullptr;
+    const QFileInfo file(filePath);
+    if (file == QFileInfo(m_cabView->scenePath())) {
+        m_viewName = "Main View";
+        rebuildComponents();
+        showPage(Panel);
+        return nullptr;
+    }
+    auto* window = createPanelWindow(file.absoluteFilePath());
+    if (!window) return nullptr;
+    if (m_cabView->scenePath().isEmpty())
+        m_viewName = window->viewName();
+    if (window->bindingManager()->bindings().isEmpty() && testSource())
+        m_separateModel->setChecked(true);
+    m_search->clear();
+    rebuildComponents();
+    showPage(Panel);
+    if (window->isMinimized()) window->showNormal();
+    window->raise();
+    window->activateWindow();
+    return window;
+}
+
 SceneWindow* MainWindow::createPanelWindow(const QString& scenePath, bool transfer)
 {
+    for (auto* panel : m_panels)
+        if (QFileInfo(panel->scenePath()) == QFileInfo(scenePath))
+            return panel;
     QString viewName = QString("External View %1").arg(m_externalSceneCounter + 1);
 
-    SceneWindow* window = new SceneWindow(viewName, this);
+    auto* window = new SceneWindow(viewName);
     window->setPalette(palette());
     window->setStyleSheet(styleSheet());
     window->setAttribute(Qt::WA_DeleteOnClose);
@@ -1092,6 +1156,8 @@ SceneWindow* MainWindow::createPanelWindow(const QString& scenePath, bool transf
         return nullptr;
     }
     ++m_externalSceneCounter;
+    m_panels.append(window);
+    connect(window, &QObject::destroyed, this, [this, window] { m_panels.removeOne(window); });
 
     m_bridge->addCabView(window->cabView(), viewName, window->bindingManager());
 
@@ -1105,9 +1171,8 @@ SceneWindow* MainWindow::createPanelWindow(const QString& scenePath, bool transf
             raise();
             activateWindow();
         });
-    m_external = window;
-    if (!m_constructorSession.isEmpty() && scenePath == m_previewScene)
-        window->installEventFilter(this);
+    window->installEventFilter(this);
+    window->setAttribute(Qt::WA_QuitOnClose, false);
     window->show();
 
     return window;
@@ -1172,7 +1237,7 @@ void MainWindow::updateHome()
 
 void MainWindow::openCabin(const QString& path)
 {
-    if (m_isolatedLaunch || m_connected || m_connecting || m_loading || m_external)
+    if (m_isolatedLaunch || m_connected || m_connecting || m_loading || !m_panels.isEmpty())
         return;
     const QFileInfo scene(path);
     if (!scene.isFile()) {
@@ -1204,7 +1269,7 @@ void MainWindow::openCabin(const QString& path)
     else if (scene == QFileInfo(demoScene()))
         maps << ":/debug/import/ModelKab.rmp";
     m_testSource->setChecked(true);
-    m_separateModel->setChecked(false);
+    m_separateModel->setChecked(activeBindings()->bindings().isEmpty());
     loadMaps(maps, true);
     m_bridge->setSimulationPaused(false);
     requestMode(Mode::Simulation);
@@ -1231,6 +1296,12 @@ void MainWindow::onLoadJson()
 
 bool MainWindow::loadScene(const QString& filePath)
 {
+    for (auto* panel : m_panels)
+        if (QFileInfo(panel->scenePath()) == QFileInfo(filePath)) {
+            panel->raise();
+            panel->activateWindow();
+            return false;
+        }
     if (m_scenario->active() || !m_scenarioEditor->mayDiscard())
         return false;
     if (!m_cabView->loadJsonScene(filePath, m_bridge->bindingsForView(m_cabView)))
@@ -1247,6 +1318,8 @@ bool MainWindow::loadScene(const QString& filePath)
         settings.setValue("lastSceneDir", scene.absolutePath());
     }
     m_viewName = "Main View";
+    if (m_bridge->bindingsForView(m_cabView)->bindings().isEmpty() && testSource())
+        m_separateModel->setChecked(true);
     m_search->clear();
     rebuildComponents();
     return true;
@@ -1266,7 +1339,6 @@ void MainWindow::returnPanel(SceneWindow* window)
     m_bridge->removeCabView(window->cabView());
     m_bridge->bindingsForView(m_cabView)->swapDocument(*window->bindingManager());
     window->close();
-    m_external = nullptr;
     m_viewName = "Main View";
     rebuildComponents();
     showPage(Panel);
@@ -1301,7 +1373,9 @@ void MainWindow::saveSession()
 
 bool MainWindow::eventFilter(QObject* watched, QEvent* event)
 {
-    if (event->type() == QEvent::Close && watched == m_external && m_cabView->scenePath().isEmpty()
+    if (event->type() == QEvent::Close && qobject_cast<SceneWindow*>(watched)
+        && static_cast<SceneWindow*>(watched)->scenePath() == m_previewScene
+        && m_cabView->scenePath() != m_previewScene
         && !mayLeavePreview()) {
         event->ignore();
         return true;
@@ -1318,6 +1392,8 @@ void MainWindow::closeEvent(QCloseEvent* event)
     }
     m_selfCheck->stop();
     saveSession();
+    for (auto* panel : m_panels)
+        panel->hide();
     QMainWindow::closeEvent(event);
 }
 void MainWindow::restoreSession()

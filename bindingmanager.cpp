@@ -6,6 +6,8 @@
 #include <QSaveFile>
 #include <QLockFile>
 #include <QDebug>
+#include <QSet>
+#include <algorithm>
 
 BindingManager::BindingManager(QObject* parent)
     : QObject(parent)
@@ -20,23 +22,26 @@ QList<PropertyBinding> BindingManager::bindings() const
 QList<ReadRanet::TestChannel> BindingManager::testChannels(const SimplifiedCabView& view) const
 {
     QList<ReadRanet::TestChannel> result;
+    QSet<QString> configured;
+    for (const auto& binding : m_bindings)
+        configured.insert(binding.objectId);
     for (const auto& ch : view.channels().dynamic()) {
-        // Only display controls and the three unresolved captions belong to this
-        // profile. A deleted gauge/lever binding must remain visible as missing.
+        // Leave incomplete real instruments visible in the audit. Display
+        // buttons can share a device with individually configured channels.
         const auto* item = view.objectById(ch.id);
-        const auto text = item->property("m_text").toString();
-        const bool lamp = item->property("my_type").toString() == "FaultAnnunciator" && ch.key == "m_value"
-            && (text == "MANUAL PROTEST" || text == "RESERVE" || text == "VOR/ILS");
-        if (!lamp && !item->property("supportsWindowCapture").toBool())
+        if (configured.contains(ch.id) && !item->property("supportsWindowCapture").toBool())
             continue;
         // Never replace a saved link, even when it points at a missing signal.
         if (!lookup(ch.id, ch.key).sourceName.isEmpty())
             continue;
-        if (!ch.positions.isEmpty() && (ch.positions.size() != 2
-            || ch.positions.first().value.toDouble() != 0 || ch.positions.last().value.toDouble() != 1))
+        if (std::any_of(ch.positions.cbegin(), ch.positions.cend(), [](const auto& pos) {
+                bool ok = false;
+                const double value = pos.value.toDouble(&ok);
+                return !ok || !qIsFinite(value);
+            }))
             continue;
         const auto access = view.channels().field(ch.id, ch.key)->access;
-        result.append({ch, view.scenePath(), access == "readwrite" || access == "write"});
+        result.append({ch, view.scenePath(), access == "readwrite" || access == "write", {}});
     }
     return result;
 }
@@ -125,9 +130,8 @@ bool BindingManager::loadForScene(const QString& scenePath)
 {
     const QString path = SceneFile::bindingsPath(QFileInfo(scenePath));
     QList<PropertyBinding> bindings;
-    const bool ok = QFile::exists(path)
-        ? readBindingsFromFile(path, bindings)
-        : writeBindingsToFile(path, bindings);
+    // Opening a scene for inspection must not create files in the library.
+    const bool ok = !QFile::exists(path) || readBindingsFromFile(path, bindings);
     // Unlike a manual bindings-open failure, the scene transaction retains A:
     // its bindings still belong to A, including the valid autosave destination.
     if (!ok)

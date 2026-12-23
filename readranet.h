@@ -48,7 +48,12 @@ public:
         SceneChannel domain;
         QString scene;
         bool writable = false;
-        QString name() const { return "SIM/" + domain.id + "/" + domain.key; }
+        QString prefix;
+        QString name() const { return "SIM/" + prefix + domain.id + "/" + domain.key; }
+        bool binary() const {
+            return domain.positions.size() == 2 && domain.positions.first().value.toDouble() == 0
+                && domain.positions.last().value.toDouble() == 1;
+        }
     };
 
     // A value copy: no mapped pointers, no access to the worker's mutable state.

@@ -19,6 +19,7 @@ int main(int argc, char *argv[])
     parser.addHelpOption();
     parser.addOption({"simulate-su27", "Open Su27.json on a private simulated ModelKab.", "rmp"});
     parser.addOption({"simulate-scene", "Open a Constructor preview in isolated simulation.", "scene.json"});
+    parser.addOption({"panel", "Open another Constructor scene in its own simulation window. Repeat for more panels.", "scene.json"});
     parser.addOption({"constructor-session", "Return saved bindings to the launching Constructor.", "local-name"});
     parser.addOption({"library", "Use this ComponentLibrary for this simulation only.", "directory"});
     parser.process(app);
@@ -46,9 +47,15 @@ int main(int argc, char *argv[])
             parser.showHelp(1);
         simulation.map = map.absoluteFilePath();
     }
+    const auto panels = parser.values("panel");
+    for (const auto& file : panels)
+        if (simulation.map.isEmpty() || !QFileInfo(file).isFile())
+            parser.showHelp(1);
     MainWindow window(nullptr, simulation);
     if (simulation.scene.isEmpty() && simulation.map.isEmpty()) window.show();
     else window.showMaximized();
+    for (const auto& file : panels)
+        window.openPanel(file);
 
     return app.exec();
 }

@@ -31,8 +31,10 @@ QByteArray plan(const QList<ReadRanet::TestChannel>& tests)
     QDataStream out(&data, QIODevice::WriteOnly);
     for (const auto& test : tests) {
         const auto& d = test.domain;
-        out << d.id << d.key << test.writable << d.positions.isEmpty() << d.pulse << d.pulseCount
+        out << test.prefix << d.id << d.key << test.writable << quint32(d.positions.size()) << d.pulse << d.pulseCount
             << d.minimum << d.maximum << d.step << d.reverse << d.intervalMs;
+        for (const auto& position : d.positions)
+            out << position.value.toDouble();
     }
     return data.toBase64();
 }
@@ -43,14 +45,20 @@ bool readPlan(const QByteArray& data, QList<ReadRanet::TestChannel>& tests)
     while (!in.atEnd()) {
         ReadRanet::TestChannel test;
         auto& d = test.domain;
-        bool continuous = false;
-        in >> d.id >> d.key >> test.writable >> continuous >> d.pulse >> d.pulseCount
+        quint32 positions = 0;
+        in >> test.prefix >> d.id >> d.key >> test.writable >> positions >> d.pulse >> d.pulseCount
            >> d.minimum >> d.maximum >> d.step >> d.reverse >> d.intervalMs;
         if (in.status() != QDataStream::Ok || d.intervalMs <= 0 || d.id.isEmpty() || d.key.isEmpty()
-            || (d.pulse >= 0 && (continuous || d.pulseCount <= d.pulse || d.pulseCount > 10000)))
+            || positions > in.device()->bytesAvailable() / qint64(sizeof(double))
+            || (d.pulse >= 0 && (positions != 2 || d.pulseCount <= d.pulse || d.pulseCount > 10000)))
             return false;
-        if (!continuous)
-            d.positions = {{0, {}}, {1, {}}};
+        for (quint32 i = 0; i < positions; ++i) {
+            double value;
+            in >> value;
+            if (in.status() != QDataStream::Ok || !qIsFinite(value))
+                return false;
+            d.positions.append(SceneChannel::Position{value, {}});
+        }
         tests.append(test);
     }
     return true;
@@ -81,7 +89,7 @@ bool ReadRanet::addTestChannels(const QList<TestChannel>& tests)
         if (m_sources.contains(name))
             return false;
         SourceInfo info;
-        info.type = test.domain.positions.isEmpty() ? "float" : "bit";
+        info.type = test.binary() ? "bit" : "float";
         info.bitLength = info.type == "bit" ? 1 : 0;
         info.offset = offset;
         info.rmpPath = testMap;
@@ -111,7 +119,7 @@ void ReadRanet::connectTestModel(int index, bool automatic, const QList<TestChan
         emit connectionFailed(tr("Не удалось запустить CabinaModel.exe рядом с Viewer."));
         return;
     }
-    const auto hello = exchange(*peer, layoutId() + ':' + plan(tests), 3000);
+    const auto hello = exchange(*peer, layoutId() + ":2:" + plan(tests), 3000);
     const auto id = QUuid::fromRfc4122(QByteArray::fromHex(hello));
     if (id.isNull() || hello != id.toByteArray(QUuid::Id128)) {
         peer->closeWriteChannel();
@@ -178,7 +186,7 @@ int ReadRanet::serveTestModel()
         return 3;
     }
     QList<TestChannel> tests;
-    if (message.mid(64, 1) != ":" || !readPlan(message.mid(65), tests))
+    if (message.mid(64, 3) != ":2:" || !readPlan(message.mid(67), tests))
         return 4;
     connectIsolated(MODEL_INDEX_KAB, false);
     if (!m_connected || !addTestChannels(tests))
@@ -207,12 +215,12 @@ void ReadRanet::updateTestChannels(qint64 elapsed)
         auto sample = d.sample(elapsed);
         // Local FE lamp feedback only. This is not a claim about a stand address.
         if (!m_automatic && d.key == "indicator") {
-            const auto button = m_sources.constFind("SIM/" + d.id + "/feButton");
+            const auto button = m_sources.constFind("SIM/" + test.prefix + d.id + "/feButton");
             if (button != m_sources.cend() && button->rmpPath == testMap)
                 sample = int(bytes[button->offset] & 1);
         }
         auto* slot = bytes + m_sources.value(test.name()).offset;
-        if (d.positions.isEmpty()) {
+        if (!test.binary()) {
             const float value = sample.toFloat();
             std::memcpy(slot, &value, sizeof(value));
         } else {

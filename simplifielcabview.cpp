@@ -1240,6 +1240,29 @@ QString SimplifiedCabView::componentTitle(const QString& id) const
     const auto text = object->property("m_text").toString().simplified();
     if (!text.isEmpty())
         return text;
+    // Use the lettering saved by Constructor, including multiline button faces.
+    QStringList lines;
+    for (const auto* key : {"labelTop", "labelBottom", "labelBottomRight"}) {
+        const auto line = object->property(key).toString().simplified();
+        if (!line.isEmpty()) lines << line;
+    }
+    if (!lines.isEmpty()) return lines.join(" / ");
+    for (const auto* key : {"labelText", "coverText", "onText"}) {
+        const auto line = object->property(key).toString().simplified();
+        if (!line.isEmpty()) return line;
+    }
+    static const QHash<QString, QString> types {
+        {"GuardedControl", tr("Под крышкой")}, {"KnurledKnob", tr("Регулятор")},
+        {"RotarySelector", tr("Селектор")}, {"RoundButton", tr("Кнопка")},
+        {"Su27Readout", tr("Цифровое табло")}, {"Su27Selector", tr("Селектор")},
+        {"Su27AnalogKnob", tr("Регулятор")}, {"Su27KshIndicator", tr("Указатель КШ")},
+        {"UniversalLamp", tr("Лампа")}, {"UniversalButton", tr("Кнопка")},
+        {"UniversalLampButton", tr("Кнопка с лампой")}, {"UniversalToggleSwitch", tr("Тумблер")},
+        {"MultiPositionToggle", tr("Переключатель")}, {"Su27UBRightPnkPrep", tr("Подготовка ПНК")},
+        {"Su30KNRightPressure", tr("Давление")}, {"Su30KNRightNavCheckDisplay", tr("Табло навигации")}
+    };
+    if (types.contains(type))
+        return types.value(type) + " · " + id.section('_', -1);
     // Instance captions for the original panel, whose drawing stores only technical IDs.
     static const QMap<QString, QString> titles {
         { "Su30TrainSelector", "Серия" }, { "Su30TargetType", "Тип цели" }, { "TpGain", "Усиление" },

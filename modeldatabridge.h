@@ -36,6 +36,7 @@ public:
 
     void removeCabView(SimplifiedCabView* cabView);
     QVariantList cabViewsForUi() const;
+    QList<ReadRanet::TestChannel> testChannels() const;
     SimplifiedCabView* cabViewByName(const QString& viewName) const;
     void clearHighlights();
     void setSimulationPaused(bool paused);

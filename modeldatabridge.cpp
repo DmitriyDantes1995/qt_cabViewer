@@ -356,6 +356,24 @@ void ModelDataBridge::setSimulationRate(double rate)
     m_rate = qBound(.5, rate, 2.);
 }
 
+QList<ReadRanet::TestChannel> ModelDataBridge::testChannels() const
+{
+    QList<ReadRanet::TestChannel> result;
+    int number = 0;
+    for (const auto& entry : m_cabViews) {
+        if (!entry.view || !entry.bindings || entry.view->scenePath().isEmpty())
+            continue;
+        auto channels = entry.bindings->testChannels(*entry.view);
+        // Keep the first panel's SIM paths stable. Identical IDs on additional
+        // panels have independent slots for the lifetime of this connection.
+        if (++number > 1)
+            for (auto& channel : channels)
+                channel.prefix = QString::number(number) + '/';
+        result.append(channels);
+    }
+    return result;
+}
+
 BindingManager* ModelDataBridge::bindingsForView(const SimplifiedCabView* view) const
 {
     for (const auto& entry : m_cabViews)

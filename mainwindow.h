@@ -32,6 +32,7 @@ public:
     MainWindow(QWidget* parent, const Simulation& simulation);
     ~MainWindow();
     bool loadScene(const QString& filePath);
+    SceneWindow* openPanel(const QString& filePath);
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -63,11 +64,12 @@ private:
     BindingManager* activeBindings() const { return m_bridge->bindingsForView(activeView()); }
     QPushButton* m_exportBindings;
     SimplifiedCabView* m_cabView;
-    QPointer<SceneWindow> m_external;
+    // Owned top-level windows. A QWidget parent would keep them above the controls.
+    QList<SceneWindow*> m_panels;
     int m_externalSceneCounter = 0;
     QStringList m_loadedRmpPaths;
     QString m_catalogError, m_connectionError, m_viewName = "Main View", m_id, m_key;
-    int m_issues = 0, m_writable = 0;
+    int m_issues = 0, m_writable = 0, m_linked = 0;
     Mode m_target = Mode::Read;
     bool m_connected = false, m_connecting = false, m_loading = false;
 
@@ -77,6 +79,9 @@ private:
     QList<QPushButton*> m_recent;
     QLabel *m_recentEmpty, *m_homeHint;
     QWidget *m_panelTools, *m_connectionInputs;
+    QWidget* m_windowBar;
+    QLabel* m_windowSummary;
+    QPushButton *m_addPanel, *m_addProjectPanel;
     QLabel *m_signal, *m_connectionTitle, *m_connectionNote, *m_sourceDetails;
     QLabel *m_title, *m_modeLabel, *m_help, *m_status, *m_count, *m_filename, *m_zoom, *m_total;
     struct ProjectFile {
@@ -139,6 +144,7 @@ private:
     void bindViewSettings(SimplifiedCabView* view);
     SceneWindow* createPanelWindow(const QString& scenePath, bool transfer = false);
     void openCurrentSceneAsPanelWindow();
+    void choosePanels();
     void returnPanel(SceneWindow* window);
     void saveSession();
     void restoreSession();
