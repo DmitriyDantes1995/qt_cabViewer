@@ -170,6 +170,30 @@ QPushButton[launch="true"] QLabel#modeHint:disabled, QPushButton[launch="true"] 
 QPushButton[launch="true"] QLabel#launchArrow:disabled { color: @muted@; }
 
 /* Component selection and signal diagnostics */
+QScrollArea#diagnosticOverview, QScrollArea#diagnosticOverview > QWidget > QWidget {
+    background: transparent; border: 0;
+}
+QFrame#overviewBanner { background: @surface@; border: 1px solid @outline@; border-radius: 12px; }
+QLabel#overviewStatus { font-size: 19pt; font-weight: 700; }
+QLabel#overviewBadge { color: @read@; background: rgba(67,145,250,0.12); border-radius: 24px; font-size: 21pt; font-weight: 700; }
+QFrame#overviewBanner[tone="ok"] { background: rgba(26,186,141,0.08); border-color: rgba(26,186,141,0.45); }
+QFrame#overviewBanner[tone="ok"] QLabel#overviewBadge { background: rgba(26,186,141,0.16); color: @simulation@; }
+QFrame#overviewBanner[tone="warning"] { background: rgba(241,164,45,0.08); border-color: rgba(241,164,45,0.5); }
+QFrame#overviewBanner[tone="warning"] QLabel#overviewBadge { background: rgba(241,164,45,0.18); color: @warning@; }
+QFrame#overviewBanner[tone="error"] { background: rgba(230,74,85,0.08); border-color: rgba(230,74,85,0.5); }
+QFrame#overviewBanner[tone="error"] QLabel#overviewBadge { background: rgba(230,74,85,0.16); color: @error@; }
+QPushButton[metric="true"] { background: @surface@; border-radius: 10px; min-height: 92px; padding: 0; }
+QPushButton[metric="true"]:hover, QPushButton[metric="true"]:focus { background: @hover@; border-color: @link@; }
+QPushButton[metric="true"] QLabel { font-size: 11pt; }
+QPushButton[metric="true"] QLabel[count="true"] { font-size: 23pt; font-weight: 700; }
+QPushButton[metric="true"] QLabel#overviewLinked { color: @read@; }
+QPushButton[metric="true"] QLabel#overviewUnlinked { color: @muted@; }
+QPushButton[metric="true"] QLabel#overviewTemporary { color: @links@; }
+QPushButton[metric="true"] QLabel#overviewArrow { color: @link@; font-size: 16pt; }
+QPushButton#overviewCheck, QPushButton#overviewMap { padding: 8px 16px; font-size: 11pt; font-weight: 600; border-radius: 8px; }
+QPushButton#overviewMap:enabled, QPushButton#overviewEdit { color: @link@; border-color: @link@; }
+QLabel#overviewReason { color: @error@; }
+QLabel#overviewResult { font-weight: 600; }
 QFrame#instrumentCard { background: @base@; border: 1px solid @outline@; border-radius: 9px; }
 QFrame#side QFrame#instrumentCard { background: @card@; }
 QLabel#instrumentReadout { font-size: 13pt; font-weight: 700; }

@@ -184,7 +184,7 @@ void MainWindow::setupUi()
         tr("Открыть сцену, проверить файлы и выбрать режим работы"),
         tr("Посмотреть кабину, выбрать прибор и управлять режимами"),
         tr("Связать свойство прибора с сигналом РАНЕТ"),
-        tr("Сигналы, аудит РАНЕТ, журнал команд и самопроверка с отчётами"),
+        tr("Состояние кабины, ошибки привязок и самопроверка"),
         tr("Настроить тестовую память или подключение к стенду")
     };
     const char* names[] = { "navFiles", "navPanel", "navBindings", "navInspector", "navNetwork" };
@@ -1160,7 +1160,6 @@ QWidget* MainWindow::networkPage()
     repair->addWidget(m_reviewBindings = button(tr("Проверить привязки"), "connectionDiagnostics"));
     connect(m_reviewBindings, &QPushButton::clicked, this, [this] {
         showPage(Diagnostics);
-        m_inspector->showProblems();
     });
     auto* line = new QFrame;
     line->setObjectName("projectLine");

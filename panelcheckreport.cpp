@@ -2,6 +2,7 @@
 #include <QDateTime>
 #include <QJsonDocument>
 #include <QSaveFile>
+#include <algorithm>
 
 namespace {
 const QStringList statuses{"passed", "missing", "unchecked", "failed"};
@@ -139,18 +140,22 @@ QString PanelCheck::Report::compare(const QJsonObject& previous)
     return {};
 }
 
+int PanelCheck::Report::failureCount() const
+{
+    return std::count_if(rows.cbegin(), rows.cend(), [](const Row& row) { return row.status == Failed; });
+}
+
 QString PanelCheck::Report::summary() const
 {
-    int errors = 0, missing = 0, unchecked = 0, scenarios = 0, passed = 0;
+    int missing = 0, unchecked = 0, scenarios = 0, passed = 0;
     for (const auto& r : rows) {
-        errors += r.status == Failed;
         missing += r.status == Missing;
         unchecked += r.status == Unchecked;
         scenarios += r.scenario;
         passed += r.scenario && r.status == Passed;
     }
     return tr("Ошибок %1   ·   Сценарии %2/%3   ·   Без привязки %4   ·   Не проверено %5")
-        .arg(errors).arg(passed).arg(scenarios).arg(missing).arg(unchecked);
+        .arg(failureCount()).arg(passed).arg(scenarios).arg(missing).arg(unchecked);
 }
 
 QString PanelCheck::Report::coverage() const

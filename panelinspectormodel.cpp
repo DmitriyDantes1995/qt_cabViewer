@@ -83,7 +83,8 @@ void PanelInspectorModel::setView(SimplifiedCabView* view)
 {
     if (m_view != view) {
         m_view = view;
-        m_dirty = true;
+        if (!m_wholeCabin)
+            m_dirty = true;
     }
     refresh();
 }
@@ -116,6 +117,21 @@ void PanelInspectorModel::setFilter(int category, const QString& query)
     beginResetModel();
     filterRows();
     endResetModel();
+}
+
+QList<PanelInspectorModel::Problem> PanelInspectorModel::problems() const
+{
+    // The overview covers the same rows as the counters, regardless of the table search.
+    QList<Problem> result;
+    for (const auto& row : m_rows) {
+        if (!row.matches[Errors] || !row.view)
+            continue;
+        const auto prefix = m_wholeCabin ? row.cells[Panel] + "  ·  " : QString();
+        result.append({row.viewName, row.id, row.key,
+            prefix + row.cells[Component] + "  ·  " + row.cells[Property],
+            row.valueIssue.isEmpty() ? row.cells[Access] : row.valueIssue, row.onPanel});
+    }
+    return result;
 }
 
 int PanelInspectorModel::rowFor(const QString& id, const QString& key, const QString& viewName) const

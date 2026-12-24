@@ -31,6 +31,7 @@ public:
         QStringList removed;
         QJsonObject json(bool summaryOnly = false) const;
         QString compare(const QJsonObject& previous);
+        int failureCount() const;
         QString summary() const;
         QString coverage() const;
         QString differences() const;

@@ -34,6 +34,11 @@ public:
     int count(int category) const { return m_counts.at(category); }
     int uncheckedCount() const { return m_unchecked; }
     int testCount() const { return count(Temporary); }
+    struct Problem {
+        QString viewName, id, key, title, reason;
+        bool onPanel;
+    };
+    QList<Problem> problems() const;
     int rowFor(const QString& id, const QString& key, const QString& viewName = {}) const;
 
 private:

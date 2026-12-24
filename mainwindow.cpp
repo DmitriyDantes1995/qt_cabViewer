@@ -173,6 +173,7 @@ MainWindow::MainWindow(QWidget* parent, const Simulation& simulation)
         updateAccess();
     });
     connect(m_bindingEditor, &BindingEditorWidget::mapRequested, this, &MainWindow::chooseMaps);
+    connect(m_inspector, &PanelInspectorWidget::mapRequested, this, &MainWindow::chooseMaps);
     connect(m_bindingEditor, &BindingEditorWidget::saveRequested, this, [this](BindingManager* document, const PropertyBinding& b) {
         if (!document || document != activeBindings())
             return;
@@ -223,13 +224,14 @@ MainWindow::MainWindow(QWidget* parent, const Simulation& simulation)
         }
         return true;
     };
+    // Selecting another panel can rebuild the list that owns the clicked action.
     connect(m_inspector, &PanelInspectorWidget::panelRequested, this,
-        [selectPanel, showInstrument](const QString& id, const QString& key, const QString& name) {
+        [selectPanel, showInstrument](QString id, QString key, const QString& name) {
             if (selectPanel(name))
                 showInstrument(id, key);
         });
     connect(m_inspector, &PanelInspectorWidget::editRequested, this,
-        [selectPanel, editProperty](const QString& id, const QString& key, const QString& name) {
+        [selectPanel, editProperty](QString id, QString key, const QString& name) {
             if (selectPanel(name))
                 editProperty(id, key);
         });
@@ -341,7 +343,7 @@ void MainWindow::setupRanet()
                 m_catalogStatus->setToolTip(paths.join('\n'));
             }
             updateAccess();
-            if (!error.isEmpty() && m_pages->currentIndex() != Bindings)
+            if (!error.isEmpty() && m_pages->currentIndex() != Bindings && m_pages->currentIndex() != Diagnostics)
                 showPage(Files);
         });
     m_ranetThread->start();
@@ -460,9 +462,10 @@ void MainWindow::showPage(Page page)
         updatePreview();
     if (page == Diagnostics) {
         m_inspector->setView(activeView(), m_views->actions().size() > 1);
-        // After repairing a binding, keep the list of remaining problems.
+        // Keep the panel selection ready for the detailed signals tab.
         if (m_pages->currentIndex() == Panel)
             m_inspector->selectProperty(m_id, m_key);
+        m_inspector->showOverview();
     } else {
         m_selfCheck->stop();
     }
@@ -678,8 +681,10 @@ void MainWindow::updateStatus()
     m_panelsButton->setVisible(panel || (loaded && m_pages->currentIndex() == Files)
                                || (several && !home && m_pages->currentIndex() != Bindings));
     m_toggle->setVisible(panel);
-    if (m_pages->currentIndex() == Diagnostics)
+    if (m_pages->currentIndex() == Diagnostics) {
         m_selfCheck->setContext(activeView(), m_ranetModelIndexSpinBox->value(), available && !m_loading);
+        m_inspector->setMapState(m_loading, available, m_catalogError);
+    }
     m_modeButton->setVisible(loaded && panel);
     m_footer->setVisible(!multiple && m_pages->currentIndex() == Diagnostics);
     if (m_pages->currentIndex() == Bindings)

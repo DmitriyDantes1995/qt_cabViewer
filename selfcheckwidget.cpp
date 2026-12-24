@@ -2,6 +2,7 @@
 #include <QButtonGroup>
 #include <QDateTime>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QMenu>
 #include <QMessageBox>
@@ -194,6 +195,23 @@ void SelfCheckWidget::setContext(SimplifiedCabView* panel, int index, bool offli
     reset();
 }
 
+bool SelfCheckWidget::canStart() const
+{
+    return !m_run && m_offline && m_panel && !m_panel->getSceneItems().isEmpty()
+        && !m_bridge->latestSnapshot().hasData();
+}
+
+QString SelfCheckWidget::scope(bool multiple) const
+{
+    if (!m_offline)
+        return tr("Отключите обмен в разделе «Подключение» и дождитесь окончания загрузки.");
+    if (!m_panel || m_panel->getSceneItems().isEmpty())
+        return tr("Откройте сцену в разделе «Проект».");
+    const auto target = multiple ? tr("Панель %1. ").arg(QFileInfo(m_scenePath).fileName()) : QString();
+    return target + (m_index < 0 ? tr("Без подходящей карты RMP проверим положения и шкалы.")
+                                 : tr("Проверим шкалы и отклик приборов на копии панели, без стенда."));
+}
+
 void SelfCheckWidget::reset()
 {
     delete m_run;
@@ -203,7 +221,7 @@ void SelfCheckWidget::reset()
     m_filters->button(All)->setChecked(true);
     m_search->clear();
     m_progress->hide();
-    const bool ready = m_offline && m_panel && !m_panel->getSceneItems().isEmpty();
+    const bool ready = canStart();
     m_delta->hide();
     m_compare->hide();
     m_export->setEnabled(false);
@@ -218,16 +236,15 @@ void SelfCheckWidget::reset()
     m_start->setEnabled(ready);
     m_start->setText(tr("Запустить проверку"));
     m_summary->setText(ready ? tr("Проверка без стенда  ·  копия сцены и отдельная память") : tr("Проверка недоступна"));
-    m_hint->setText(!m_offline ? tr("Отключите обмен на вкладке «Подключение» и дождитесь окончания загрузки.")
-        : !ready ? tr("Откройте сцену на вкладке «Проект».")
-        : m_index >= 0 ? tr("Проверка не меняет файлы, рабочую панель и журнал команд.")
-        : tr("Без подходящей карты RMP можно проверить только положения и шкалы."));
+    m_hint->setText(ready && m_index >= 0 ? tr("Проверка не меняет файлы, рабочую панель и журнал команд.")
+                                           : scope(false));
     m_empty->setText(tr("1. Проверим загрузку компонентов, положения, шкалы и привязки.\n\n"
                         "2. С картой ModelKab проверим отклик приборов на действия в кабине.\n\n")
         + (names.isEmpty() ? tr("3. Для пакетного прогона добавьте файлы кнопкой «+ Сценарии».")
             : tr("3. Воспроизведём файлы по очереди и сверим каждый шаг с показанием прибора.\n")
               + names.mid(0, 3).join("   ·   ") + (names.size() > 3 ? tr("   …") : QString())));
     filter();
+    emit contextChanged();
 }
 
 void SelfCheckWidget::setScenarioFiles(const QStringList& files)
@@ -294,7 +311,7 @@ void SelfCheckWidget::stop()
 
 void SelfCheckWidget::start()
 {
-    if (!m_offline || !m_panel || m_bridge->latestSnapshot().hasData())
+    if (!canStart())
         return;
     reset();
     m_pick->setEnabled(false);
@@ -327,6 +344,12 @@ void SelfCheckWidget::start()
             return reset();
         m_run->start(*m_panel, *doc, m_index, m_files);
     });
+}
+
+void SelfCheckWidget::showResults()
+{
+    m_search->clear();
+    m_filters->button(m_report.failureCount() ? Errors : All)->click();
 }
 
 void SelfCheckWidget::display()

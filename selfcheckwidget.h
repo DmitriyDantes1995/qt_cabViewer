@@ -16,16 +16,21 @@ public:
     void setContext(SimplifiedCabView* panel, int index, bool offline);
     void setAppearance(const QVariantMap& colors);
     QLineEdit* searchField() const { return m_search; }
+    bool canStart() const;
+    void start();
+    void showResults();
+    const PanelCheck::Report& report() const { return m_report; }
+    QString scope(bool multiple) const;
     void stop();
     void setScenarioFiles(const QStringList& files);
     QString saveReport(const QString& path) const;
     QString compareWith(const QString& path);
 signals:
+    void contextChanged();
     void editRequested(const QString& id, const QString& key);
     void panelRequested(const QString& id, const QString& key);
 private:
     void reset();
-    void start();
     void display();
     void exportReport(bool html);
     void filter();
