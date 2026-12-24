@@ -601,28 +601,55 @@ void BindingsTest::componentNavigation()
     window.findChild<QAction*>("navBindings")->trigger();
     auto* object = window.findChild<QComboBox*>("bindingObject");
     auto* property = window.findChild<QComboBox*>("bindingProperty");
-    auto* thumbnail = window.findChild<QLabel*>("bindingImage");
+    auto* overview = window.findChild<QLabel*>("bindingImage");
     auto* value = window.findChild<QLabel*>("bindingActual");
-    QVERIFY(object && property && thumbnail && value);
-    QVERIFY(!thumbnail->pixmap().isNull());
-    const auto gear = thumbnail->pixmap().cacheKey();
+    QVERIFY(object && property && overview && value);
+    QSignalSpy writes(view, &SimplifiedCabView::userPropertyChanged);
+    // Locate the actual painted ring, including any padding around the fitted document.
+    const auto ring = [overview] {
+        const auto image = overview->grab().toImage();
+        QRect rect;
+        for (int y = 0; y < image.height(); ++y)
+            for (int x = 0; x < image.width(); ++x)
+                if (image.pixelColor(x, y) == QColor("#ffea35"))
+                    rect |= QRect(x, y, 1, 1);
+        return QRect(rect.topLeft() / image.devicePixelRatio(), rect.size() / image.devicePixelRatio());
+    };
+    capture("overview-gear");
+    QVERIFY(overview->width() > 500 && overview->height() > 300);
+    QCOMPARE(object->currentData().toString(), QString("Su30LandingGear_1"));
+    const auto gear = ring();
+    QVERIFY(gear.height() > 30 && gear.height() > gear.width());
+    QVERIFY(gear.center().x() < overview->width() / 3);
     object->setCurrentIndex(object->findData("FaultAnnunciator_14"));
     object->activated(object->currentIndex());
     QCOMPARE(property->currentData().toString(), QString("m_value"));
     QVERIFY(object->currentText().contains("LIMIT"));
-    QVERIFY(!thumbnail->pixmap().isNull() && thumbnail->pixmap().cacheKey() != gear);
     QVERIFY(!value->text().isEmpty());
     QCOMPARE(view->highlightedObjectId(), QString("FaultAnnunciator_14"));
     capture("limit");
-    // A cached frame can return a non-empty image of the canvas instead of the selected lamp.
-    const auto pixels = thumbnail->pixmap().toImage();
-    int redPixels = 0;
-    for (int y = 0; y < pixels.height(); ++y)
-        for (int x = 0; x < pixels.width(); ++x) {
-            const auto color = pixels.pixelColor(x, y);
-            redPixels += color.red() > color.green() + 18;
-        }
-    QVERIFY(redPixels > pixels.width());
+    const auto lamp = ring();
+    QVERIFY(!lamp.isEmpty() && !lamp.intersects(gear) && lamp.width() < 90);
+    // The marker alone can be in the right place while a stale framebuffer
+    // draws the zoomed scene at a different scale. Check the lamp inside it.
+    const auto containsLamp = [&] {
+        const auto pixels = overview->grab(lamp.adjusted(7, 7, -7, -7)).toImage();
+        int red = 0;
+        for (int y = 0; y < pixels.height(); ++y)
+            for (int x = 0; x < pixels.width(); ++x) {
+                const auto color = pixels.pixelColor(x, y);
+                red += color.red() > color.green() + 18;
+            }
+        return red > pixels.width();
+    };
+    QVERIFY(containsLamp());
+    QTest::mouseClick(overview, Qt::LeftButton, Qt::NoModifier, gear.center());
+    QCOMPARE(object->currentData().toString(), QString("Su30LandingGear_1"));
+    QCOMPARE(view->highlightedObjectId(), QString("Su30LandingGear_1"));
+    QCOMPARE(window.findChild<QLabel*>("bindingSource")->text(), QString("tbl_gears"));
+    QTest::mouseClick(overview, Qt::LeftButton, Qt::NoModifier, lamp.center());
+    QCOMPARE(object->currentData().toString(), QString("FaultAnnunciator_14"));
+    QCOMPARE(writes.count(), 0);
     property->setCurrentIndex(property->findData("m_text"));
     property->activated(property->currentIndex());
     QVERIFY(value->text().contains("LIMIT"));
@@ -645,7 +672,15 @@ void BindingsTest::componentNavigation()
     auto* hint = window.findChild<QLabel*>("componentAction");
     QVERIFY(hint && hint->isVisible() && hint->text().contains("пауз", Qt::CaseInsensitive));
     capture("selected-lamp");
+    view->changeZoom(2);
+    const auto zoom = view->zoomPercent();
+    const auto canvas = view->findChild<QQuickWidget*>()->size();
     window.findChild<QAction*>("navBindings")->trigger();
+    capture("overview-zoom");
+    QCOMPARE(view->zoomPercent(), zoom);
+    QCOMPARE(view->findChild<QQuickWidget*>()->size(), canvas);
+    QCOMPARE(ring(), lamp);
+    QVERIFY(containsLamp());
     QCOMPARE(property->currentData().toString(), QString("m_value"));
     QCOMPARE(object->currentData().toString(), QString("FaultAnnunciator_14"));
     QVERIFY(!bridge->latestSnapshot().hasData());

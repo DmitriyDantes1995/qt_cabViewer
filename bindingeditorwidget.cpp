@@ -7,6 +7,8 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QPainter>
+#include <QPainterPath>
 #include <QPushButton>
 #include <QStyle>
 #include <QTableWidget>
@@ -49,9 +51,8 @@ BindingEditorWidget::BindingEditorWidget(ModelDataBridge* bridge, QWidget* paren
 {
     setObjectName("bindingEditor");
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(24, 28, 24, 18);
-    layout->setSpacing(16);
-    layout->addStretch(1);
+    layout->setContentsMargins(22, 16, 22, 14);
+    layout->setSpacing(12);
     auto* head = new QHBoxLayout;
     layout->addLayout(head);
     head->addWidget(label(tr("Привязки"), "pageTitle"));
@@ -59,69 +60,61 @@ BindingEditorWidget::BindingEditorWidget(ModelDataBridge* bridge, QWidget* paren
     m_view = combo(tr("Панель"), "bindingScene");
     m_view->setMaximumWidth(360);
     head->addWidget(m_view);
+    auto* panel = button(tr("Показать на панели"), "bindingPanel");
+    head->addWidget(panel);
+    connect(panel, &QPushButton::clicked, this, &BindingEditorWidget::panelRequested);
     auto* inspect = button(tr("Диагностика"), "bindingDiagnostics");
     head->addWidget(inspect);
     connect(inspect, &QPushButton::clicked, this, &BindingEditorWidget::inspectRequested);
 
     auto* columns = new QHBoxLayout;
-    columns->setSpacing(10);
-    layout->addLayout(columns);
-    const auto column = [columns](const char* name) {
+    columns->setSpacing(16);
+    layout->addLayout(columns, 1);
+    m_image = label({}, "bindingImage");
+    m_image->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
+    m_image->setMinimumSize(320, 260);
+    m_image->setAlignment(Qt::AlignCenter);
+    m_image->setToolTip(tr("Нажмите на прибор, чтобы выбрать его для привязки"));
+    m_image->setCursor(Qt::PointingHandCursor);
+    m_image->installEventFilter(this);
+    columns->addWidget(m_image, 3);
+
+    auto* cards = new QVBoxLayout;
+    cards->setSpacing(10);
+    columns->addLayout(cards, 2);
+    const auto card = [cards](const char* name) {
         auto* frame = new QFrame;
         frame->setObjectName(name);
-        columns->addWidget(frame, 1);
+        cards->addWidget(frame);
         auto* box = new QVBoxLayout(frame);
-        box->setContentsMargins(20, 18, 20, 20);
-        box->setSpacing(12);
+        box->setContentsMargins(16, 12, 16, 14);
+        box->setSpacing(8);
         return box;
     };
-    auto* left = column("bindingInstrument");
+    auto* instrument = card("bindingInstrument");
     auto* heading = new QHBoxLayout;
-    heading->addWidget(label(tr("Прибор"), "instrumentHeading"), 1);
-    auto* panel = button(tr("На панели"), "bindingPanel");
-    panel->setToolTip(tr("Показать выбранный прибор на панели"));
-    heading->addWidget(panel);
-    connect(panel, &QPushButton::clicked, this, &BindingEditorWidget::panelRequested);
-    left->addLayout(heading);
-    auto* identity = new QHBoxLayout;
-    identity->setSpacing(14);
-    m_image = label({}, "bindingImage");
-    m_image->setFixedSize(134, 108);
-    m_image->setAlignment(Qt::AlignCenter);
-    m_image->setToolTip(tr("Снимок прибора в момент выбора"));
-    identity->addWidget(m_image);
-    auto* info = new QVBoxLayout;
-    info->setSpacing(6);
-    identity->addLayout(info, 1);
+    heading->addWidget(label(tr("Прибор"), "instrumentHeading"));
+    m_actual = label({}, "bindingActual");
+    m_actual->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    heading->addWidget(m_actual, 1);
+    instrument->addLayout(heading);
     m_id = combo(tr("Прибор"), "bindingObject");
-    info->addWidget(m_id);
-    info->addWidget(m_identity = label({}, "bindingIdentity"));
-    info->addWidget(m_actual = label({}, "bindingActual"));
-    left->addLayout(identity);
-    left->addStretch();
+    instrument->addWidget(m_id);
+    instrument->addWidget(m_identity = label({}, "bindingIdentity"));
     auto* property = new QHBoxLayout;
     property->addWidget(label(tr("Свойство"), "purpose"));
     m_property = combo(tr("Свойство"), "bindingProperty");
     property->addWidget(m_property, 1);
-    left->addLayout(property);
+    instrument->addLayout(property);
 
-    auto* link = new QLabel;
-    link->setObjectName("bindingLink");
-    link->setFixedSize(38, 38);
-    link->setAlignment(Qt::AlignCenter);
-    link->setPixmap(QIcon(":/icons/links.svg").pixmap(22, 22));
-    columns->addWidget(link, 0, Qt::AlignVCenter);
-
-    auto* right = column("bindingSignal");
+    auto* right = card("bindingSignal");
     right->addWidget(label(tr("Сигнал РАНЕТ"), "signalHeading"));
-    right->addStretch();
     right->addWidget(m_source = label({}, "bindingSource"));
     right->addWidget(m_description = label({}, "bindingDescription"));
     right->addWidget(m_value = label({}, "bindingValue"));
     right->addWidget(m_status = label({}, "bindingStatus"));
     for (auto* text : {m_source, m_description, m_status, m_value, m_actual})
         text->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    right->addStretch();
     m_map = button(tr("Выбрать карту RMP…"), "bindingMap");
     m_map->setProperty("primary", true);
     right->addWidget(m_map);
@@ -135,8 +128,8 @@ BindingEditorWidget::BindingEditorWidget(ModelDataBridge* bridge, QWidget* paren
     m_parameters->setObjectName("projectCard");
     layout->addWidget(m_parameters);
     auto* settings = new QVBoxLayout(m_parameters);
-    settings->setContentsMargins(16, 10, 16, 10);
-    settings->setSpacing(12);
+    settings->setContentsMargins(16, 8, 16, 8);
+    settings->setSpacing(8);
     auto* summary = new QHBoxLayout;
     settings->addLayout(summary);
     auto* toggle = button(tr("Параметры привязки"), "bindingDetails");
@@ -153,8 +146,8 @@ BindingEditorWidget::BindingEditorWidget(ModelDataBridge* bridge, QWidget* paren
     details->hide();
     connect(toggle, &QPushButton::toggled, details, &QWidget::setVisible);
     auto* advanced = new QHBoxLayout(details);
-    advanced->setContentsMargins(0, 0, 0, 6);
-    advanced->setSpacing(28);
+    advanced->setContentsMargins(0, 0, 0, 4);
+    advanced->setSpacing(20);
     m_conversion = new QFormLayout;
     m_conversion->setSpacing(10);
     m_conversion->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
@@ -180,21 +173,14 @@ BindingEditorWidget::BindingEditorWidget(ModelDataBridge* bridge, QWidget* paren
     m_address->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_remove = button(tr("Удалить привязку"), "removeBinding");
     m_remove->setToolTip(tr("Прибор останется на панели"));
-    metadata->addWidget(m_remove, 0, Qt::AlignLeft);
+    advanced->addWidget(m_remove, 0, Qt::AlignBottom);
 
-    auto* actions = new QHBoxLayout;
-    layout->addLayout(actions);
-    actions->addStretch();
     m_reset = button(tr("Сбросить правки"), "resetBinding");
     m_save = button(tr("Сохранить привязку"), "saveBinding");
     m_save->setProperty("primary", true);
-    actions->addWidget(m_reset);
-    actions->addWidget(m_save);
-    // Reserve the action row so the fields stay put on the first keystroke.
-    auto policy = m_save->sizePolicy();
-    policy.setRetainSizeWhenHidden(true);
-    m_save->setSizePolicy(policy);
-    layout->addStretch(3);
+    summary->addWidget(m_reset);
+    summary->addWidget(m_save);
+    cards->addStretch();
 
     connect(m_view, &QComboBox::activated, this, [this] { loadObjects({}, {}); });
     connect(m_id, &QComboBox::activated, this, [this] { loadProperties({}); });
@@ -249,7 +235,9 @@ void BindingEditorWidget::edit(const QString& name, const QString& id, const QSt
 void BindingEditorWidget::loadObjects(const QString& id, const QString& property)
 {
     m_id->clear();
+    m_scene = {};
     if (auto* view = currentView()) {
+        m_scene = view->scenePreview();
         const auto ids = view->objectIds();
         QHash<QString, int> counts;
         for (const auto& key : ids)
@@ -298,12 +286,7 @@ void BindingEditorWidget::loadProperties(const QString& property)
     m_id->setToolTip(id);
     m_identity->setText(caption);
     m_identity->setVisible(!caption.isEmpty() && caption != name);
-    m_image->setAccessibleName(name);
-    const auto pixmap = view ? view->componentPreview(id, QSize(134, 100)) : QPixmap();
-    if (pixmap.isNull())
-        m_image->setText(tr("Нет снимка"));
-    else
-        m_image->setPixmap(pixmap);
+    m_image->setAccessibleName(tr("Кабина · %1").arg(name));
     m_property->setCurrentIndex(qMax(0, m_property->findData(property)));
     loadBinding();
 }
@@ -331,6 +314,73 @@ void BindingEditorWidget::loadBinding()
     m_path->setToolTip(QDir::toNativeSeparators(path));
     updateDraft();
     emit selected(m_view->currentData().toString(), id, prop);
+    refreshOverview();
+}
+
+QTransform BindingEditorWidget::overviewTransform() const
+{
+    const auto scene = currentView()->sceneSize();
+    const auto area = m_image->rect().adjusted(10, 10, -10, -10);
+    const auto scale = qMin(double(area.width()) / scene.width(), double(area.height()) / scene.height());
+    QTransform transform;
+    transform.translate((m_image->width() - scene.width() * scale) / 2,
+                        (m_image->height() - scene.height() * scale) / 2);
+    return transform.scale(scale, scale);
+}
+
+void BindingEditorWidget::refreshOverview()
+{
+    auto* view = currentView();
+    if (!view || m_scene.isNull()) {
+        m_image->setText(tr("Нет изображения кабины"));
+        return;
+    }
+    const auto transform = overviewTransform();
+    const auto ratio = m_image->devicePixelRatioF();
+    QPixmap result(m_image->size() * ratio);
+    result.setDevicePixelRatio(ratio);
+    result.fill(Qt::transparent);
+    QPainter painter(&result);
+    painter.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+    const auto scene = transform.mapRect(QRectF(QPointF(), view->sceneSize()));
+    painter.drawImage(scene, m_scene);
+    const auto bounds = view->highlightedBounds();
+    if (!bounds.isEmpty()) {
+        // Keep even the smallest lamp visible at fit-to-window scale.
+        const auto frame = transform.mapRect(bounds).adjusted(-6, -6, 6, 6);
+        QPainterPath shade;
+        shade.addRoundedRect(m_image->rect(), 12, 12);
+        shade.addRoundedRect(frame, 5, 5);
+        painter.fillPath(shade, QColor(0, 0, 0, 65));
+        painter.setPen(QPen(QColor("#101820"), 6));
+        painter.drawRoundedRect(frame, 5, 5);
+        painter.setPen(QPen(QColor("#ffea35"), 3));
+        painter.drawRoundedRect(frame, 5, 5);
+    }
+    painter.end();
+    m_image->setPixmap(result);
+}
+
+bool BindingEditorWidget::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched != m_image)
+        return QWidget::eventFilter(watched, event);
+    if (event->type() == QEvent::Resize) {
+        refreshOverview();
+    } else if (event->type() == QEvent::MouseButtonPress && !m_scene.isNull() && currentView()) {
+        const auto* mouse = static_cast<QMouseEvent*>(event);
+        if (mouse->button() == Qt::LeftButton) {
+            const auto point = overviewTransform().inverted().map(mouse->position());
+            const auto id = currentView()->componentIdAt(point);
+            const int index = m_id->findData(id);
+            if (index >= 0 && index != m_id->currentIndex()) {
+                m_id->setCurrentIndex(index);
+                loadProperties({});
+            }
+            return true;
+        }
+    }
+    return false;
 }
 
 void BindingEditorWidget::chooseSource()

@@ -55,7 +55,9 @@ public:
     bool writable(const QString& id) const { return m_writable.contains(id); }
     QString commandHint(const QString& id, const QString& key = {}) const;
     QString componentCaption(const QString& id) const;
-    QPixmap componentPreview(const QString& id, const QSize& size) const;
+    QSize sceneSize() const { return {m_baseWidth, m_baseHeight}; }
+    QRectF highlightedBounds() const;
+    QString componentIdAt(const QPointF& documentPoint) const;
     void setMarkers(bool showAll);
     QImage scenePreview() const;
     void fitPanel();
@@ -123,6 +125,7 @@ private:
     void updateScrollContentSize();
     void updateHighlightGeometry();
     void connectHighlightTracking();
+    QQuickItem* componentAt(const QPointF& scenePoint) const;
 
     QScrollArea* m_scrollArea;
     QQuickWidget* m_quickWidget;

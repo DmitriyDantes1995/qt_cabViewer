@@ -629,32 +629,40 @@ void SimplifiedCabView::attachExternalWindowCapture(QQuickItem* item)
     captureItem->setParentItem(screenArea);
 }
 
+QQuickItem* SimplifiedCabView::componentAt(const QPointF& point) const
+{
+    QQuickItem* hit = nullptr;
+    // Channels are grouped by component. Hit-test a multi-channel instrument only once.
+    QString last;
+    for (const auto& ch : m_channels.dynamic()) {
+        if (last == ch.id)
+            continue;
+        last = ch.id;
+        auto* item = qobject_cast<QQuickItem*>(objectById(ch.id));
+        if (!item || !item->isVisible() || item->opacity() <= 0
+            || !item->contains(item->mapFromScene(point)))
+            continue;
+        if (!hit || item->z() > hit->z()) {
+            hit = item;
+        } else if (item->z() == hit->z()) {
+            // Scene items share a parent. At equal z Qt paints later siblings on top.
+            const auto siblings = item->parentItem()->childItems();
+            if (siblings.indexOf(item) > siblings.indexOf(hit))
+                hit = item;
+        }
+    }
+    return hit;
+}
+
+QString SimplifiedCabView::componentIdAt(const QPointF& documentPoint) const
+{
+    const auto* hit = componentAt(m_rootItem->mapToScene(documentPoint));
+    return hit ? hit->property("my_id").toString() : QString();
+}
+
 bool SimplifiedCabView::eventFilter(QObject* watched, QEvent* event)
 {
     if (m_operator && watched == m_quickWidget) {
-        const auto componentAt = [this](const QPointF& point) {
-            QQuickItem* hit = nullptr;
-            // Channels are grouped by component. Hit-test a multi-channel instrument only once.
-            QString last;
-            for (const auto& ch : m_channels.dynamic()) {
-                if (last == ch.id)
-                    continue;
-                last = ch.id;
-                auto* item = qobject_cast<QQuickItem*>(objectById(ch.id));
-                if (!item || !item->isVisible() || item->opacity() <= 0
-                    || !item->contains(item->mapFromScene(point)))
-                    continue;
-                if (!hit || item->z() > hit->z()) {
-                    hit = item;
-                } else if (item->z() == hit->z()) {
-                    // Scene items share a parent. At equal z Qt paints later siblings on top.
-                    const auto siblings = item->parentItem()->childItems();
-                    if (siblings.indexOf(item) > siblings.indexOf(hit))
-                        hit = item;
-                }
-            }
-            return hit;
-        };
         // Multi-control components name their child buttons and dials after
         // their bindable property. Use the same selection in read and write.
         const auto selectAt = [this](QQuickItem* hit, const QPointF& point) {
@@ -1079,12 +1087,42 @@ void SimplifiedCabView::setOperatorView(bool enabled)
 
 QImage SimplifiedCabView::scenePreview() const
 {
-    // One snapshot when opening the project. Avoid a full GPU readback of a zoomed-in canvas.
-    const auto pixels = m_quickWidget->size() * m_quickWidget->devicePixelRatioF();
-    if (scenePath().isEmpty() || qint64(pixels.width()) * pixels.height() > 4096 * 2160)
+    if (scenePath().isEmpty())
         return {};
-    // QWidget::grab delivers pending resize events even if the user has not opened the panel yet.
-    return m_quickWidget->grab().toImage();
+
+    // Render the whole document once, without the operator's selection and control markers.
+    // A zoomed viewport can exceed the GPU readback budget, or be too small before first show.
+    const auto size = m_quickWidget->size();
+    const auto ratio = m_quickWidget->devicePixelRatioF();
+    const auto pixels = size * ratio;
+    const auto target = sceneSize().scaled(QSize(1600, 1100) / ratio, Qt::KeepAspectRatio);
+    const bool resize = qint64(pixels.width()) * pixels.height() > 4096 * 2160
+        || size.width() < target.width() / 2 || size.height() < target.height() / 2;
+    const auto minimum = m_quickWidget->minimumSize();
+    auto* h = m_scrollArea->horizontalScrollBar();
+    auto* v = m_scrollArea->verticalScrollBar();
+    const QPoint scroll(h->value(), v->value());
+    m_rootItem->setProperty("previewing", true);
+    if (resize) {
+        m_quickWidget->setMinimumSize(target);
+        m_quickWidget->resize(target);
+        m_rootItem->setScale(qMin(double(target.width()) / m_baseWidth, double(target.height()) / m_baseHeight));
+    }
+    // A hidden QQuickWidget defers its resize until shown. Deliver it before reading the
+    // framebuffer, or the document and its highlight will use different coordinate systems.
+    if (m_quickWidget->testAttribute(Qt::WA_PendingResizeEvent))
+        m_quickWidget->grab(QRect(0, 0, 1, 1));
+    // A QWidget grab may return the previous frame, including the old yellow selection.
+    const auto image = m_quickWidget->grabFramebuffer();
+    if (resize) {
+        m_rootItem->setScale(m_zoom);
+        m_quickWidget->setMinimumSize(minimum);
+        m_quickWidget->resize(size);
+        h->setValue(scroll.x());
+        v->setValue(scroll.y());
+    }
+    m_rootItem->setProperty("previewing", false);
+    return image;
 }
 
 void SimplifiedCabView::fitPanel()
@@ -1175,43 +1213,11 @@ QString SimplifiedCabView::componentCaption(const QString& id) const
     return labels.value(text).toMap().value("ru").toString().simplified();
 }
 
-QPixmap SimplifiedCabView::componentPreview(const QString& id, const QSize& size) const
+QRectF SimplifiedCabView::highlightedBounds() const
 {
-    const auto* item = qobject_cast<QQuickItem*>(objectById(id));
-    if (!item || !item->isVisible())
+    if (!m_highlightOverlay || !m_highlightOverlay->isVisible())
         return {};
-    const QRectF bounds = item->mapRectToItem(m_rootItem, item->boundingRect());
-    if (bounds.isEmpty())
-        return {};
-    // Render small controls at thumbnail resolution in the hidden panel. Do not pan or zoom
-    // an operator's visible (possibly detached) view, or change the scroll area geometry.
-    const auto origin = m_rootItem->position();
-    const auto scale = m_rootItem->scale();
-    const auto ratio = m_quickWidget->devicePixelRatioF();
-    const auto canvas = m_quickWidget->size() * ratio;
-    if (qint64(canvas.width()) * canvas.height() > 4096 * 2160) {
-        const auto region = item->mapRectToScene(item->boundingRect()).toAlignedRect();
-        return m_quickWidget->grab(region).scaled(size * ratio, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-    }
-    const auto fit = qMin(size.width() / bounds.width(), size.height() / bounds.height());
-    const bool magnify = !m_quickWidget->isVisible() && scale < fit;
-    if (magnify) {
-        m_rootItem->setScale(fit);
-        m_rootItem->setPosition(-bounds.topLeft() * fit);
-    }
-    const QRect region = item->mapRectToScene(item->boundingRect()).toAlignedRect().intersected(m_quickWidget->rect());
-    const QRect pixels(region.topLeft() * ratio, region.size() * ratio);
-    const auto frame = m_quickWidget->grabFramebuffer();
-    auto image = pixels.isEmpty() || frame.isNull() ? QPixmap() : QPixmap::fromImage(frame.copy(pixels));
-    if (magnify) {
-        m_rootItem->setPosition(origin);
-        m_rootItem->setScale(scale);
-    }
-    if (image.isNull())
-        return {};
-    image = image.scaled(size * ratio, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-    image.setDevicePixelRatio(ratio);
-    return image;
+    return {m_highlightOverlay->position(), m_highlightOverlay->size()};
 }
 
 void SimplifiedCabView::setMarkers(bool showAll)

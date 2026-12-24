@@ -24,6 +24,9 @@ signals:
     void selected(const QString& view, const QString& id, const QString& prop);
 
 private:
+    bool eventFilter(QObject* watched, QEvent* event) override;
+    QTransform overviewTransform() const;
+    void refreshOverview();
     void loadObjects(const QString& id, const QString& property);
     void loadProperties(const QString& property);
     void loadBinding();
@@ -37,6 +40,7 @@ private:
     QLineEdit *m_states, *m_scale, *m_rawCodes;
     class QFormLayout* m_conversion;
     QWidget* m_parameters;
+    QImage m_scene;
     QLabel *m_image, *m_identity, *m_actual;
     QLabel *m_source, *m_description, *m_status, *m_value, *m_preview, *m_address, *m_path;
     QPushButton *m_map, *m_pick, *m_remove, *m_reset, *m_save;

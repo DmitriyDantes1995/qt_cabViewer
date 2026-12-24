@@ -183,14 +183,13 @@ QFrame#bindingInstrument, QFrame#bindingSignal {
 }
 QFrame#bindingInstrument { border-top: 3px solid @links@; }
 QFrame#bindingSignal { border-top: 3px solid @read@; }
-QLabel#bindingLink { background: #a4cafa; border-radius: 19px; }
-QLabel#instrumentHeading, QLabel#signalHeading { min-height: 38px; font-size: 14pt; font-weight: 700; }
+QLabel#instrumentHeading, QLabel#signalHeading { font-size: 14pt; font-weight: 700; }
 QLabel#instrumentHeading { color: @links@; }
 QLabel#signalHeading { color: @read@; }
 QWidget#bindingEditor QPushButton, QDialog QPushButton#pickSource { min-height: 24px; padding: 6px 14px; font-weight: 600; }
 QWidget#bindingEditor QComboBox { min-height: 26px; }
 QWidget#bindingEditor QComboBox#bindingObject { font-size: 12pt; font-weight: 600; }
-QLabel#bindingImage { background: @workspace@; border-radius: 8px; color: @muted@; }
+QLabel#bindingImage { background: @workspace@; border-radius: 12px; color: @muted@; }
 QLabel#bindingIdentity, QLabel#bindingAddress { color: @muted@; }
 QLabel#bindingActual, QLabel#bindingValue { color: @read@; font-size: 11pt; font-weight: 600; }
 QLabel#bindingSource { font-size: 15pt; font-weight: 700; }

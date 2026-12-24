@@ -368,7 +368,7 @@ void MainWindow::setupUi()
     };
     addForm(filesPage());
     m_pages->addWidget(panelPage(panelTools));
-    addForm(m_bindingEditor = new BindingEditorWidget(m_bridge, this), 1100);
+    addForm(m_bindingEditor = new BindingEditorWidget(m_bridge, this));
     m_selfCheck = new SelfCheckWidget(m_bridge);
     m_pages->addWidget(m_inspector = new PanelInspectorWidget(m_bridge, m_pages, m_selfCheck));
     auto* find = new QShortcut(QKeySequence::Find, this);

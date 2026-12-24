@@ -14,11 +14,13 @@ Item {
     signal backgroundLoadFailed(string source)
     property var markers: []
     property bool operatorView: false
+    property bool previewing: false
     property color markerColor: palette.link
 
     Item {
         id: selection
         objectName: "selectionFrame"
+        opacity: root.previewing ? 0 : 1
         enabled: false
         visible: false
         z: 10001
@@ -49,6 +51,7 @@ Item {
         model: root.markers
         Rectangle {
             id: marker
+            visible: !root.previewing
             required property var modelData
             x: modelData.rect.x - 1
             y: modelData.rect.y - 1
