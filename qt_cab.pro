@@ -3,9 +3,7 @@ CONFIG += c++17
 DEFINES += QT_DEPRECATED_WARNINGS
 
 include(constructor.pri)
-CONFIG += lrelease embed_translations
-TRANSLATIONS += $$editorDir/translation/ru.ts
-QM_FILES_RESOURCE_PREFIX = /translation
+include(viewertranslations.pri)
 
 SOURCES += \
     bindingeditorwidget.cpp \

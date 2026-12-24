@@ -59,13 +59,13 @@ void PanelCheck::Row::observe(const QString& stage, const QVariant& expected, co
 
 QString PanelCheck::Row::statusLabel() const
 {
-    static const QStringList labels{tr("Пройдено"), tr("Без привязки"), tr("Не проверено"), tr("Ошибка")};
+    const QStringList labels{tr("Пройдено"), tr("Без привязки"), tr("Не проверено"), tr("Ошибка")};
     return labels.at(status);
 }
 
 QString PanelCheck::Row::changeLabel() const
 {
-    static const QMap<QString, QString> labels{
+    const QMap<QString, QString> labels{
         {"regression", tr("Новая ошибка")}, {"fixed", tr("Исправлено")},
         {"added", tr("Добавлено")}, {"lost", tr("Потеря проверки")}, {"changed", tr("Изменено")}};
     return labels.value(change);
@@ -84,6 +84,8 @@ QJsonObject PanelCheck::Report::json(bool summaryOnly) const
         // do not guarantee the same properties, values, order or timing.
         if (!summaryOnly || !r.file.isEmpty())
             item["observations"] = r.observations;
+        else
+            item["observationCount"] = r.observations.size();
         if (!summaryOnly) {
             item["detail"] = r.detail;
             item["change"] = r.change;
@@ -94,6 +96,7 @@ QJsonObject PanelCheck::Report::json(bool summaryOnly) const
             {"completed", completed}, {"comparedTo", comparedTo}, {"objects", objects},
             {"instruments", instruments}, {"properties", properties}, {"bindings", bindings},
             {"rows", list}, {"removed", QJsonArray::fromStringList(removed)}};
+    report["language"] = language;
     if (panels.size() == 1)
         report["scene"] = panels.first();
     else
@@ -125,6 +128,8 @@ QString PanelCheck::Report::compare(const QJsonObject& previous)
 
     comparedTo = date;
     removed.clear();
+    // Older reports always used Russian. Localized descriptions alone are not changes.
+    const bool sameLanguage = previous["language"].toString("ru") == language;
     const auto current = json(true)["rows"].toArray();
     for (int i = 0; i < rows.size(); ++i) {
         auto& row = rows[i];
@@ -142,7 +147,9 @@ QString PanelCheck::Report::compare(const QJsonObject& previous)
             row.change = "lost";
         else if (before != statuses.at(row.status) || prior["source"].toString() != row.source
                  || (!row.file.isEmpty() && prior["observations"].toArray() != row.observations)
-                 || prior["result"].toString() != row.result)
+                 || prior["verifiedWrites"].toInt() != row.verifiedWrites
+                 || prior["observationCount"].toInt(prior["observations"].toArray().size()) != row.observations.size()
+                 || (sameLanguage && prior["result"].toString() != row.result))
             row.change = "changed";
     }
     for (const auto& prior : std::as_const(old))
@@ -214,13 +221,13 @@ QString PanelCheck::Report::save(const QString& path) const
 
 QByteArray PanelCheck::Report::html() const
 {
-    static const QMap<QString, QString> stages{
+    const QMap<QString, QString> stages{
         {"position", tr("Положение")}, {"read", tr("Чтение")}, {"command", tr("Команда")},
         {"cell", tr("Ячейка")}, {"control", tr("Орган управления")}, {"response", tr("Обратный сигнал")},
         {"indicator", tr("Индикатор")}, {"replay", tr("Шаг сценария")}};
-    QString body = QStringLiteral(R"html(<!doctype html><html lang="ru"><meta charset="utf-8">
+    QString body = QStringLiteral(R"html(<!doctype html><html lang="%1"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Самопроверка кабины</title>
+<title>%2</title>
 <style>
 body{background:#f1f5f9;color:#203247;font:15px/1.5 "Segoe UI",sans-serif;max-width:1100px;margin:32px auto;padding:0 20px}
 header{background:#152a42;color:white;padding:22px 26px;border-radius:12px}
@@ -232,7 +239,8 @@ summary{cursor:pointer;overflow-wrap:anywhere}summary b{display:inline-block;min
 em{color:#4258a0;margin-left:10px}table{border-collapse:collapse;width:100%;font-size:14px}
 td,th{text-align:left;padding:7px;border-bottom:1px solid #dfe7ef;overflow-wrap:anywhere}
 th{background:#e8eef5}code{color:#4258a0}details p{white-space:pre-line}
-</style><header><small>VIEWER &nbsp; / &nbsp; ИМИТАЦИЯ БЕЗ СТЕНДА</small>)html");
+</style><header><small>VIEWER &nbsp; / &nbsp; %3</small>)html")
+        .arg(tr("ru"), tr("Самопроверка кабины"), tr("ИМИТАЦИЯ БЕЗ СТЕНДА"));
     body += "<h1>" + escaped(panels.join(" · ")) + " · " + displayTime(completed) + "</h1>";
     body += escaped(summary());
     body += "</header><p>" + escaped(coverage())

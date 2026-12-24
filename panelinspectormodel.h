@@ -32,6 +32,7 @@ public:
     int testWriteCount() const { return m_testWrites; }
     void setAppearance(const QVariantMap& colors);
     void refresh();
+    void retranslate();
     int count(int category) const { return m_counts.at(category); }
     int uncheckedCount() const { return m_unchecked; }
     int testCount() const { return count(Temporary); }

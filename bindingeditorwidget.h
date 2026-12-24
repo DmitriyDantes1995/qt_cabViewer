@@ -1,4 +1,5 @@
 #pragma once
+#include "uitexts.h"
 #include "modeldatabridge.h"
 
 class QComboBox;
@@ -9,6 +10,7 @@ class QPushButton;
 class BindingEditorWidget final : public QWidget {
     Q_OBJECT
 public:
+    void retranslateUi();
     BindingEditorWidget(ModelDataBridge* bridge, QWidget* parent);
     void edit(const QString& view, const QString& id, const QString& property = {});
     void refreshValue();
@@ -24,8 +26,13 @@ signals:
     void selected(const QString& view, const QString& id, const QString& prop);
 
 private:
+    UiTexts m_texts{staticMetaObject};
     bool eventFilter(QObject* watched, QEvent* event) override;
     void refreshOverview(int previewIndex = -1);
+    void populateViews(const QString& name);
+    void populateObjects(const QString& id);
+    void populateProperties(const QString& property);
+    void updatePath();
     void loadObjects(const QString& id, const QString& property);
     void loadProperties(const QString& property);
     void loadBinding();

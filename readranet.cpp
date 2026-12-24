@@ -116,14 +116,14 @@ void ReadRanet::connectToRanet(
 
     if (trimmedMemoryName.isEmpty()) {
         emit connectionFailed(
-            QStringLiteral("Имя общей памяти не задано.")
+            tr("Имя общей памяти не задано.")
             );
         return;
     }
 
     if (modelIndex < 0 || modelIndex >= MaxModelCount) {
         emit connectionFailed(
-            QStringLiteral("Недопустимый индекс модели: %1.")
+            tr("Недопустимый индекс модели: %1.")
                 .arg(modelIndex)
             );
         return;

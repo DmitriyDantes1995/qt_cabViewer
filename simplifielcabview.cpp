@@ -995,6 +995,7 @@ QString SimplifiedCabView::componentLibraryPath() const
 void SimplifiedCabView::setCockpitLanguage(const QString& language)
 {
     m_quickWidget->engine()->setUiLanguage(language);
+    m_channels = SceneChannels(m_objectsById);
 }
 
 QString SimplifiedCabView::resolveComponentPath(const QString& componentPath) const
@@ -1224,7 +1225,9 @@ QString SimplifiedCabView::commandHint(const QString& id, const QString& propert
     const auto* object = objectById(id);
     if (!object)
         return {};
-    const auto hint = object->property("componentInfo").toMap().value("interaction").toString();
+    const auto interaction = object->property("componentInfo").toMap().value("interaction").toString();
+    const auto hint = interaction.isEmpty() ? QString()
+        : QCoreApplication::translate("ComponentProperties", interaction.toUtf8());
     QStringList actions;
     for (const auto& key : commands) {
         const auto* field = m_channels.field(id, key);
@@ -1245,10 +1248,10 @@ QString SimplifiedCabView::componentCaption(const QString& id) const
         return {};
     const auto description = item->property("componentInfo").toMap().value("description").toString();
     if (!description.isEmpty())
-        return description;
+        return QCoreApplication::translate("ComponentProperties", description.toUtf8());
     const auto text = item->property("m_text").toString();
     const auto labels = item->property("m_textTranslations").toMap();
-    return labels.value(text).toMap().value("ru").toString().simplified();
+    return labels.value(text).toMap().value(m_quickWidget->engine()->uiLanguage()).toString().simplified();
 }
 
 QRectF SimplifiedCabView::componentBounds(const QString& id) const
@@ -1288,7 +1291,7 @@ QString SimplifiedCabView::componentTitle(const QString& id) const
     const auto subtype = object->property("my_subtype").toString();
     const auto title = object->property("componentInfo").toMap().value("title").toString();
     if (!title.isEmpty())
-        return title;
+        return QCoreApplication::translate("ComponentProperties", title.toUtf8());
     const auto text = object->property("m_text").toString().simplified();
     if (!text.isEmpty())
         return text;
@@ -1303,38 +1306,39 @@ QString SimplifiedCabView::componentTitle(const QString& id) const
         const auto line = object->property(key).toString().simplified();
         if (!line.isEmpty()) return line;
     }
-    static const QHash<QString, QString> types {
-        {"GuardedControl", tr("Под крышкой")}, {"KnurledKnob", tr("Регулятор")},
-        {"RotarySelector", tr("Селектор")}, {"RoundButton", tr("Кнопка")},
-        {"Su27Readout", tr("Цифровое табло")}, {"Su27Selector", tr("Селектор")},
-        {"Su27AnalogKnob", tr("Регулятор")}, {"Su27KshIndicator", tr("Указатель КШ")},
-        {"UniversalLamp", tr("Лампа")}, {"UniversalButton", tr("Кнопка")},
-        {"UniversalLampButton", tr("Кнопка с лампой")}, {"UniversalToggleSwitch", tr("Тумблер")},
-        {"MultiPositionToggle", tr("Переключатель")}, {"Su27UBRightPnkPrep", tr("Подготовка ПНК")},
-        {"Su30KNRightPressure", tr("Давление")}, {"Su30KNRightNavCheckDisplay", tr("Табло навигации")}
+    static const QHash<QString, const char*> types {
+        {"GuardedControl", QT_TR_NOOP("Под крышкой")}, {"KnurledKnob", QT_TR_NOOP("Регулятор")},
+        {"RotarySelector", QT_TR_NOOP("Селектор")}, {"RoundButton", QT_TR_NOOP("Кнопка")},
+        {"Su27Readout", QT_TR_NOOP("Цифровое табло")}, {"Su27Selector", QT_TR_NOOP("Селектор")},
+        {"Su27AnalogKnob", QT_TR_NOOP("Регулятор")}, {"Su27KshIndicator", QT_TR_NOOP("Указатель КШ")},
+        {"UniversalLamp", QT_TR_NOOP("Лампа")}, {"UniversalButton", QT_TR_NOOP("Кнопка")},
+        {"UniversalLampButton", QT_TR_NOOP("Кнопка с лампой")}, {"UniversalToggleSwitch", QT_TR_NOOP("Тумблер")},
+        {"MultiPositionToggle", QT_TR_NOOP("Переключатель")}, {"Su27UBRightPnkPrep", QT_TR_NOOP("Подготовка ПНК")},
+        {"Su30KNRightPressure", QT_TR_NOOP("Давление")}, {"Su30KNRightNavCheckDisplay", QT_TR_NOOP("Табло навигации")}
     };
     if (types.contains(type))
-        return types.value(type) + " · " + id.section('_', -1);
+        return tr(types.value(type)) + " · " + id.section('_', -1);
     // Instance captions for the original panel, whose drawing stores only technical IDs.
-    static const QMap<QString, QString> titles {
-        { "Su30TrainSelector", "Серия" }, { "Su30TargetType", "Тип цели" }, { "TpGain", "Усиление" },
-        { "Su30RingToggle", "Охлаждение" },
-        { "Simple_btn_1", "Сброс" },
-        { "Simple_btn_2", "Визуальная коррекция" }, { "Simple_btn_3", "Контроль гидроаккумулятора" },
-        { "VerticalScaleIndicator_1", "Левый тормоз" }, { "VerticalScaleIndicator_2", "Правый тормоз" },
-        { "VerticalScaleIndicator_3", "Гидроаккумулятор" },
-        { "LeftEngineTemperatureIndicator_1", "Температура справа" },
-        { "LeftEngineTemperatureIndicator_2", "Температура слева" },
-        { "StandardTumbler2Position_1", "ПР ручной / авто" }, { "StandardTumbler2Position_2", "Тормоз" },
-        { "StandardTumbler2Position_3", "Отсечка" }, { "StandardTumbler2Position_4", "Воздух / земля" },
-        { "Su30RedTipToggle", "Взрыв / невзрыв" }, { "DiscreteTextIndicator_1", "Режим" },
-        { "DiscreteTextIndicator_2", "Резерв 1" }, { "DiscreteTextIndicator_3", "Резерв 2" },
-        { "DiscreteTextIndicator_4", "Остаток" }, { "RedSafetySwitchVisual_1", "Аварийный сброс" },
-        { "FaultAnnunciator_24", "Шасси выпущены" }, { "RedSafetySwitchVisual_2", "Неупр. пуск" },
-        { "TpGain_1", "Усиление ТП" }, { "RectangularIndicator_1", "Блоки пусты" },
-        { "RectangularIndicator_2", "Бленкер взрыва" } };
+    static const QMap<QString, const char*> titles {
+        { "Su30TrainSelector", QT_TR_NOOP("Серия") }, { "Su30TargetType", QT_TR_NOOP("Тип цели") }, { "TpGain", QT_TR_NOOP("Усиление") },
+        { "Su30RingToggle", QT_TR_NOOP("Охлаждение") },
+        { "Simple_btn_1", QT_TR_NOOP("Сброс") },
+        { "Simple_btn_2", QT_TR_NOOP("Визуальная коррекция") }, { "Simple_btn_3", QT_TR_NOOP("Контроль гидроаккумулятора") },
+        { "VerticalScaleIndicator_1", QT_TR_NOOP("Левый тормоз") }, { "VerticalScaleIndicator_2", QT_TR_NOOP("Правый тормоз") },
+        { "VerticalScaleIndicator_3", QT_TR_NOOP("Гидроаккумулятор") },
+        { "LeftEngineTemperatureIndicator_1", QT_TR_NOOP("Температура справа") },
+        { "LeftEngineTemperatureIndicator_2", QT_TR_NOOP("Температура слева") },
+        { "StandardTumbler2Position_1", QT_TR_NOOP("ПР ручной / авто") }, { "StandardTumbler2Position_2", QT_TR_NOOP("Тормоз") },
+        { "StandardTumbler2Position_3", QT_TR_NOOP("Отсечка") }, { "StandardTumbler2Position_4", QT_TR_NOOP("Воздух / земля") },
+        { "Su30RedTipToggle", QT_TR_NOOP("Взрыв / невзрыв") }, { "DiscreteTextIndicator_1", QT_TR_NOOP("Режим") },
+        { "DiscreteTextIndicator_2", QT_TR_NOOP("Резерв 1") }, { "DiscreteTextIndicator_3", QT_TR_NOOP("Резерв 2") },
+        { "DiscreteTextIndicator_4", QT_TR_NOOP("Остаток") }, { "RedSafetySwitchVisual_1", QT_TR_NOOP("Аварийный сброс") },
+        { "FaultAnnunciator_24", QT_TR_NOOP("Шасси выпущены") }, { "RedSafetySwitchVisual_2", QT_TR_NOOP("Неупр. пуск") },
+        { "TpGain_1", QT_TR_NOOP("Усиление ТП") }, { "RectangularIndicator_1", QT_TR_NOOP("Блоки пусты") },
+        { "RectangularIndicator_2", QT_TR_NOOP("Бленкер взрыва") } };
     if (type == "Su30Mfd" || subtype == "Su30Mfd")
         return object->property("x").toReal() < m_baseWidth / 2 ? tr("Левый МФИ") : tr("Правый МФИ");
     const auto fallback = !subtype.isEmpty() ? subtype : !type.isEmpty() ? type : id;
-    return titles.value(id, titles.value(id.section('_', 0, 0), titles.value(subtype, titles.value(type, fallback))));
+    const auto* caption = titles.value(id, titles.value(id.section('_', 0, 0), titles.value(subtype, titles.value(type))));
+    return caption ? tr(caption) : fallback;
 }

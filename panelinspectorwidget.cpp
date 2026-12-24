@@ -105,12 +105,12 @@ PanelInspectorWidget::PanelInspectorWidget(ModelDataBridge* bridge, QWidget* par
     };
     // Detached panel inspectors open directly on the selected signal.
     if (m_checks)
-        m_overview = tab(tr("Обзор"), "inspectOverview");
-    m_signals = tab(tr("Сигналы"), "inspectSignals");
-    auto* audit = tab(tr("Аудит RaNET"), "inspectAudit");
-    audit->setToolTip(tr("Проверить адреса по карте RMP без временных ячеек SIM и тестовой записи"));
-    auto* checksTab = m_checks ? tab(tr("Самопроверка и отчёты"), "navSelfCheck") : nullptr;
-    m_journal = tab(tr("Журнал команд"), "inspectCommands");
+        m_overview = m_texts.caption(tab(QString(), "inspectOverview"), QT_TR_NOOP("Обзор"));
+    m_signals = m_texts.caption(tab(QString(), "inspectSignals"), QT_TR_NOOP("Сигналы"));
+    auto* audit = m_texts.caption(tab(QString(), "inspectAudit"), QT_TR_NOOP("Аудит RaNET"));
+    m_texts.bind([=] { audit->setToolTip(tr("Проверить адреса по карте RMP без временных ячеек SIM и тестовой записи")); });
+    auto* checksTab = m_checks ? m_texts.caption(tab(QString(), "navSelfCheck"), QT_TR_NOOP("Самопроверка и отчёты")) : nullptr;
+    m_journal = m_texts.caption(tab(QString(), "inspectCommands"), QT_TR_NOOP("Журнал команд"));
     navigation->addStretch();
     auto* pages = new QStackedWidget;
     root->addWidget(pages, 1);
@@ -122,8 +122,8 @@ PanelInspectorWidget::PanelInspectorWidget(ModelDataBridge* bridge, QWidget* par
     setupInspector(layout);
     m_commandSearch = new QLineEdit;
     m_commandSearch->setObjectName("commandSearch");
-    m_commandSearch->setPlaceholderText(tr("Прибор, адрес, сигнал или результат   ·   Ctrl+F"));
-    m_commandSearch->setAccessibleName(tr("Поиск по журналу команд"));
+    m_texts.bind([=] { m_commandSearch->setPlaceholderText(tr("Прибор, адрес, сигнал или результат   ·   Ctrl+F")); });
+    m_texts.bind([=] { m_commandSearch->setAccessibleName(tr("Поиск по журналу команд")); });
     m_commandSearch->setClearButtonEnabled(true);
     m_commandSearch->setMinimumWidth(225);
     m_commandSearch->hide();
@@ -174,6 +174,15 @@ PanelInspectorWidget::PanelInspectorWidget(ModelDataBridge* bridge, QWidget* par
     updateSummary();
 }
 
+void PanelInspectorWidget::retranslateUi()
+{
+    m_texts.refresh();
+    if (m_cabin->count())
+        m_cabin->setItemText(0, tr("Вся кабина"));
+    m_model->retranslate();
+    m_log->retranslate();
+}
+
 void PanelInspectorWidget::setupInspector(QVBoxLayout* layout)
 {
     m_head = new QBoxLayout(QBoxLayout::LeftToRight);
@@ -182,14 +191,14 @@ void PanelInspectorWidget::setupInspector(QVBoxLayout* layout)
     m_head->addLayout(head, 1);
     m_search = new QLineEdit;
     m_search->setObjectName("inspectSearch");
-    m_search->setPlaceholderText(tr("Прибор, сигнал или адрес   ·   Ctrl+F"));
-    m_search->setAccessibleName(tr("Поиск по панели, прибору, свойству, сигналу и адресу"));
+    m_texts.bind([=] { m_search->setPlaceholderText(tr("Прибор, сигнал или адрес   ·   Ctrl+F")); });
+    m_texts.bind([=] { m_search->setAccessibleName(tr("Поиск по панели, прибору, свойству, сигналу и адресу")); });
     m_search->setMinimumWidth(165);
     m_search->setClearButtonEnabled(true);
     head->addWidget(m_search, 1);
     m_cabin = new QComboBox;
     m_cabin->setObjectName("inspectCabin");
-    m_cabin->setAccessibleName(tr("Панель для диагностики"));
+    m_texts.bind([=] { m_cabin->setAccessibleName(tr("Панель для диагностики")); });
     m_cabin->setFixedWidth(155);
     m_cabin->hide();
     head->addWidget(m_cabin);
@@ -206,19 +215,19 @@ void PanelInspectorWidget::setupInspector(QVBoxLayout* layout)
     m_head->addLayout(filters);
     m_filters = new QButtonGroup(this);
     m_filters->setObjectName("inspectFilters");
-    const QStringList names { tr("Все"), tr("С привязкой"), tr("Без привязки"), tr("Запись"), tr("Ошибки"), tr("Требуют внимания"), tr("SIM") };
+    const QList<const char*> names { QT_TR_NOOP("Все"), QT_TR_NOOP("С привязкой"), QT_TR_NOOP("Без привязки"), QT_TR_NOOP("Запись"), QT_TR_NOOP("Ошибки"), QT_TR_NOOP("Требуют внимания"), QT_TR_NOOP("SIM") };
     const char* styles[] = { "all", "linked", "missing", "write", "errors", "diagnostics", "temporary" };
     for (int i : { Model::All, Model::Errors, Model::Unlinked, Model::Linked, Model::Writable, Model::Diagnostics, Model::Temporary }) {
-        auto* button = new QPushButton(names[i]);
+        auto* button = new QPushButton;
         button->setProperty("category", styles[i]);
-        button->setProperty("caption", names[i]);
+        m_texts.bind([button, title = names[i]] { button->setProperty("caption", tr(title)); });
         button->setCheckable(true);
         button->setCursor(Qt::PointingHandCursor);
         m_filters->addButton(button, i);
         filters->addWidget(button);
     }
     m_filters->button(Model::All)->setChecked(true);
-    m_filters->button(Model::Diagnostics)->setToolTip(tr("Ошибки, непроверенные адреса и свойства без привязки"));
+    m_texts.bind([=] { m_filters->button(Model::Diagnostics)->setToolTip(tr("Ошибки, непроверенные адреса и свойства без привязки")); });
     m_more = new QPushButton;
     m_more->setObjectName("inspectMore");
     auto* menu = new QMenu(m_more);
@@ -286,7 +295,7 @@ void PanelInspectorWidget::setupInspector(QVBoxLayout* layout)
     m_preview->setObjectName("signalPreview");
     m_preview->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
     m_preview->setMinimumHeight(108);
-    m_preview->setToolTip(tr("Расположение прибора. Текущие показания видны в таблице."));
+    m_texts.bind([=] { m_preview->setToolTip(tr("Расположение прибора. Текущие показания видны в таблице.")); });
     m_preview->setAlignment(Qt::AlignCenter);
     info->addWidget(m_preview, 1);
     m_source = label("signalSource");
@@ -304,7 +313,7 @@ void PanelInspectorWidget::setupInspector(QVBoxLayout* layout)
     m_selection->setWordWrap(true);
     m_selection->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_actions->addWidget(m_selection, 1);
-    m_panel = new QPushButton(tr("Показать в кабине"));
+    m_panel = m_texts.caption(new QPushButton(), QT_TR_NOOP("Показать в кабине"));
     m_panel->setObjectName("inspectPanel");
     m_actions->addWidget(m_panel);
     m_edit = new QPushButton;
@@ -394,7 +403,7 @@ QWidget* PanelInspectorWidget::createOverview(QPushButton* checksTab)
     m_statusDetail->setTextFormat(Qt::PlainText);
     m_statusDetail->setWordWrap(true);
     description->addWidget(m_statusDetail);
-    m_map = new QPushButton(tr("Выбрать RMP…"));
+    m_map = m_texts.caption(new QPushButton(), QT_TR_NOOP("Выбрать RMP…"));
     m_map->setObjectName("overviewMap");
     m_map->setCursor(Qt::PointingHandCursor);
     connect(m_map, &QPushButton::clicked, this, &PanelInspectorWidget::mapRequested);
@@ -404,7 +413,7 @@ QWidget* PanelInspectorWidget::createOverview(QPushButton* checksTab)
     auto* counts = new QHBoxLayout;
     counts->setSpacing(12);
     content->addLayout(counts);
-    const auto metric = [this, counts](Model::Filter category, const QString& id, const QString& title) {
+    const auto metric = [this, counts](Model::Filter category, const QString& id, const char* title) {
         auto* button = new QPushButton;
         button->setObjectName("overviewShow" + id);
         button->setProperty("metric", true);
@@ -417,7 +426,7 @@ QWidget* PanelInspectorWidget::createOverview(QPushButton* checksTab)
         value->setObjectName("overview" + id);
         value->setProperty("count", true);
         text->addWidget(value);
-        auto* caption = new QLabel(title);
+        auto* caption = m_texts.caption(new QLabel, title);
         text->addWidget(caption);
         layout->addLayout(text, 1);
         auto* arrow = new QLabel("→");
@@ -426,10 +435,10 @@ QWidget* PanelInspectorWidget::createOverview(QPushButton* checksTab)
         for (auto* label : {value, caption, arrow})
             label->setAttribute(Qt::WA_TransparentForMouseEvents);
         counts->addWidget(button, 1);
-        const auto refresh = [this, category, value, button, title] {
+        const auto refresh = [this, category, value, button, caption] {
             const auto count = m_model->count(category);
             value->setNum(count);
-            button->setAccessibleName(title + " " + QString::number(count));
+            button->setAccessibleName(caption->text() + " " + QString::number(count));
             button->setVisible(category != Model::Temporary || count > 0);
         };
         refresh();
@@ -440,10 +449,10 @@ QWidget* PanelInspectorWidget::createOverview(QPushButton* checksTab)
             m_filters->button(category)->click();
         });
     };
-    metric(Model::All, "All", tr("Все свойства"));
-    metric(Model::Linked, "Linked", tr("С привязкой"));
-    metric(Model::Unlinked, "Unlinked", tr("Без привязки"));
-    metric(Model::Temporary, "Temporary", tr("Временные SIM"));
+    metric(Model::All, "All", QT_TR_NOOP("Все свойства"));
+    metric(Model::Linked, "Linked", QT_TR_NOOP("С привязкой"));
+    metric(Model::Unlinked, "Unlinked", QT_TR_NOOP("Без привязки"));
+    metric(Model::Temporary, "Temporary", QT_TR_NOOP("Временные SIM"));
 
     auto* check = new QFrame;
     check->setObjectName("projectCard");
@@ -451,7 +460,7 @@ QWidget* PanelInspectorWidget::createOverview(QPushButton* checksTab)
     actions->setContentsMargins(22, 18, 22, 18);
     actions->setSpacing(12);
     auto* info = new QVBoxLayout;
-    auto* heading = new QLabel(tr("Самопроверка кабины"));
+    auto* heading = m_texts.caption(new QLabel(), QT_TR_NOOP("Самопроверка кабины"));
     heading->setObjectName("cardTitle");
     info->addWidget(heading);
     m_checkScope = new QLabel;
@@ -469,7 +478,7 @@ QWidget* PanelInspectorWidget::createOverview(QPushButton* checksTab)
     m_report->setObjectName("overviewReport");
     m_report->setCursor(Qt::PointingHandCursor);
     actions->addWidget(m_report);
-    m_checkNow = new QPushButton(tr("Запустить самопроверку"));
+    m_checkNow = m_texts.caption(new QPushButton(), QT_TR_NOOP("Запустить самопроверку"));
     m_checkNow->setObjectName("overviewCheck");
     m_checkNow->setIcon(QIcon(":/icons/check.svg"));
     m_checkNow->setProperty("primary", true);
@@ -626,12 +635,13 @@ void PanelInspectorWidget::setupJournal(QVBoxLayout* page)
 {
     auto* controls = new QHBoxLayout;
     page->addLayout(controls);
-    auto* help = new QLabel(tr("Последние %1 команд всех окон. «Записано» означает изменение ячейки. "
-                               "Отклик прибора проверяйте в режиме «Чтение».").arg(CommandLogModel::Capacity));
+    auto* help = new QLabel;
+    m_texts.bind([=] { help->setText(tr("Последние %1 команд всех окон. «Записано» означает изменение ячейки. "
+                               "Отклик прибора проверяйте в режиме «Чтение».").arg(CommandLogModel::Capacity)); });
     help->setObjectName("purpose");
     help->setWordWrap(true);
     controls->addWidget(help, 1);
-    auto* clear = new QPushButton(tr("Очистить журнал"));
+    auto* clear = m_texts.caption(new QPushButton(), QT_TR_NOOP("Очистить журнал"));
     clear->setObjectName("clearCommands");
     controls->addWidget(clear);
     connect(clear, &QPushButton::clicked, m_log, &CommandLogModel::clear);
@@ -687,7 +697,7 @@ void PanelInspectorWidget::setupJournal(QVBoxLayout* page)
     connect(proxy, &QAbstractItemModel::modelReset, this, refresh);
     connect(proxy, &QAbstractItemModel::dataChanged, this, refresh);
     connect(table->selectionModel(), &QItemSelectionModel::currentRowChanged, this, refresh);
-    refresh();
+    m_texts.bind(refresh);
 }
 
 bool PanelInspectorWidget::eventFilter(QObject* watched, QEvent* event)

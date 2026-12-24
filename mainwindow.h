@@ -1,8 +1,10 @@
 #pragma once
+#include "uitexts.h"
 #include "componentlibrarysettings.h"
 #include "modeldatabridge.h"
 #include "scenewindow.h"
 #include <QMainWindow>
+#include <QTranslator>
 #include <QPointer>
 
 class BindingEditorWidget;
@@ -46,6 +48,7 @@ private slots:
     void reloadAppearance();
 
 private:
+    UiTexts m_texts{staticMetaObject};
     using Mode = ModelDataBridge::OperatingMode;
     enum Page { Files, Panel, Bindings, Diagnostics, Network, Home };
     const bool m_isolatedLaunch;
@@ -79,7 +82,10 @@ private:
 
     QStackedWidget* m_pages;
     QList<QAction*> m_nav, m_modes;
-    QActionGroup* m_cockpitLanguage;
+    void reloadLanguage();
+    QString m_language;
+    QTranslator m_componentsTranslator, m_viewerTranslator, m_qtTranslator;
+    QActionGroup* m_languages = nullptr;
     QAction *m_cabins, *m_openScenario, *m_showPanel, *m_interrupt;
     QMenu* m_views;
     QPushButton *m_modeButton, *m_viewButton;

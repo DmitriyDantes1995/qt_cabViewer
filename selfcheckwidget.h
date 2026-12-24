@@ -1,4 +1,5 @@
 #pragma once
+#include "uitexts.h"
 
 #include "panelcheck.h"
 
@@ -12,6 +13,7 @@ class QButtonGroup;
 class SelfCheckWidget final : public QWidget {
     Q_OBJECT
 public:
+    void retranslateUi();
     explicit SelfCheckWidget(ModelDataBridge* bridge);
     void setContext(const QString& activeView, int index, bool offline);
     void setAppearance(const QVariantMap& colors);
@@ -30,6 +32,7 @@ signals:
     void editRequested(const QString& id, const QString& key, const QString& view);
     void panelRequested(const QString& id, const QString& key, const QString& view);
 private:
+    UiTexts m_texts{staticMetaObject};
     void reloadPanels();
     void reset();
     void display();

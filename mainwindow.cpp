@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "interfaceappearance.h"
 #include "panelscenario.h"
 #include "scenarioeditor.h"
 #include <algorithm>
@@ -125,13 +126,9 @@ void MainWindow::bindViewSettings(SimplifiedCabView* view)
     const auto applyLibrary = [this, view] {
         view->setComponentLibraryPath(m_library.libraryPath());
     };
-    const auto applyLanguage = [this, view] {
-        view->setCockpitLanguage(m_cockpitLanguage->checkedAction()->data().toString());
-    };
     applyLibrary();
-    applyLanguage();
+    view->setCockpitLanguage(m_language);
     connect(&m_library, &ComponentLibrarySettings::libraryPathChanged, view, applyLibrary);
-    connect(m_cockpitLanguage, &QActionGroup::triggered, view, applyLanguage);
 }
 
 MainWindow::MainWindow(QWidget* parent, const Simulation& simulation)
@@ -142,6 +139,7 @@ MainWindow::MainWindow(QWidget* parent, const Simulation& simulation)
     , m_library(nullptr, simulation.library)
 {
     resize(1390, 880);
+    reloadLanguage();
     m_cabView = new SimplifiedCabView(this);
     m_readRanet = new ReadRanet;
     m_bridge = new ModelDataBridge(m_readRanet, m_cabView, new BindingManager(m_cabView), this);
@@ -154,8 +152,10 @@ MainWindow::MainWindow(QWidget* parent, const Simulation& simulation)
     });
     reloadAppearance();
     connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
-        if (state == Qt::ApplicationActive)
+        if (state == Qt::ApplicationActive) {
             reloadAppearance();
+            reloadLanguage();
+        }
     });
     bindViewSettings(m_cabView);
     setupRanet();
@@ -1017,7 +1017,7 @@ void MainWindow::loadBindingsManually()
     QString lastDir = settings.value("lastBindingsDir", "").toString();
 
     QString fileName = QFileDialog::getOpenFileName(
-        this, "Открыть файл привязок", lastDir, "JSON files (*.json);;All files (*.*)");
+        this, tr("Открыть файл привязок"), lastDir, tr("Файлы JSON (*.json);;Все файлы (*.*)"));
 
     if (fileName.isEmpty())
         return;
@@ -1046,7 +1046,7 @@ void MainWindow::exportBindingsAs()
     QString lastDir = settings.value("lastBindingsDir", "").toString();
 
     QString fileName = QFileDialog::getSaveFileName(
-        this, "Сохранить привязки", lastDir, "JSON files (*.json);;All files (*.*)");
+        this, tr("Сохранить привязки"), lastDir, tr("Файлы JSON (*.json);;Все файлы (*.*)"));
 
     if (fileName.isEmpty())
         return;
@@ -1494,7 +1494,7 @@ void MainWindow::selectComponentLibrary()
     const QString startPath = m_library.libraryPath().isEmpty() ? QCoreApplication::applicationDirPath()
                                                                 : m_library.libraryPath();
     const QString path = QFileDialog::getExistingDirectory(
-        this, "Библиотека компонентов", startPath, QFileDialog::ShowDirsOnly);
+        this, tr("Библиотека компонентов"), startPath, QFileDialog::ShowDirsOnly);
     if (path.isEmpty())
         return;
     if (!m_library.setLibraryPath(path)) {

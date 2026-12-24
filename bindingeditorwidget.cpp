@@ -53,15 +53,16 @@ BindingEditorWidget::BindingEditorWidget(ModelDataBridge* bridge, QWidget* paren
     layout->setSpacing(12);
     auto* head = new QHBoxLayout;
     layout->addLayout(head);
-    head->addWidget(label(tr("Привязки"), "pageTitle"));
+    head->addWidget(m_texts.caption(label(QString(), "pageTitle"), QT_TR_NOOP("Привязки")));
     head->addStretch();
-    m_view = combo(tr("Панель"), "bindingScene");
+    m_view = combo({}, "bindingScene");
+    m_texts.bind([this] { m_view->setAccessibleName(tr("Панель")); });
     m_view->setMaximumWidth(360);
     head->addWidget(m_view);
-    auto* panel = button(tr("Показать на панели"), "bindingPanel");
+    auto* panel = m_texts.caption(button(QString(), "bindingPanel"), QT_TR_NOOP("Показать на панели"));
     head->addWidget(panel);
     connect(panel, &QPushButton::clicked, this, &BindingEditorWidget::panelRequested);
-    auto* inspect = button(tr("Диагностика"), "bindingDiagnostics");
+    auto* inspect = m_texts.caption(button(QString(), "bindingDiagnostics"), QT_TR_NOOP("Диагностика"));
     head->addWidget(inspect);
     connect(inspect, &QPushButton::clicked, this, &BindingEditorWidget::inspectRequested);
 
@@ -72,7 +73,7 @@ BindingEditorWidget::BindingEditorWidget(ModelDataBridge* bridge, QWidget* paren
     m_image->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
     m_image->setMinimumSize(320, 260);
     m_image->setAlignment(Qt::AlignCenter);
-    m_image->setToolTip(tr("Нажмите на прибор, чтобы выбрать его для привязки"));
+    m_texts.bind([=] { m_image->setToolTip(tr("Нажмите на прибор, чтобы выбрать его для привязки")); });
     m_image->setCursor(Qt::PointingHandCursor);
     m_image->installEventFilter(this);
     columns->addWidget(m_image, 3);
@@ -91,12 +92,13 @@ BindingEditorWidget::BindingEditorWidget(ModelDataBridge* bridge, QWidget* paren
     };
     auto* instrument = card("bindingInstrument");
     auto* heading = new QHBoxLayout;
-    heading->addWidget(label(tr("Прибор"), "instrumentHeading"));
+    heading->addWidget(m_texts.caption(label(QString(), "instrumentHeading"), QT_TR_NOOP("Прибор")));
     m_actual = label({}, "bindingActual");
     m_actual->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     heading->addWidget(m_actual, 1);
     instrument->addLayout(heading);
-    m_id = combo(tr("Прибор"), "bindingObject");
+    m_id = combo({}, "bindingObject");
+    m_texts.bind([this] { m_id->setAccessibleName(tr("Прибор")); });
     m_id->view()->installEventFilter(this);
     connect(m_id, &QComboBox::highlighted, this, [this](int index) {
         if (m_id->view()->isVisible())
@@ -105,25 +107,26 @@ BindingEditorWidget::BindingEditorWidget(ModelDataBridge* bridge, QWidget* paren
     instrument->addWidget(m_id);
     instrument->addWidget(m_identity = label({}, "bindingIdentity"));
     auto* property = new QHBoxLayout;
-    property->addWidget(label(tr("Свойство"), "purpose"));
-    m_property = combo(tr("Свойство"), "bindingProperty");
+    property->addWidget(m_texts.caption(label(QString(), "purpose"), QT_TR_NOOP("Свойство")));
+    m_property = combo({}, "bindingProperty");
+    m_texts.bind([this] { m_property->setAccessibleName(tr("Свойство")); });
     property->addWidget(m_property, 1);
     instrument->addLayout(property);
 
     auto* right = card("bindingSignal");
-    right->addWidget(label(tr("Сигнал RaNET"), "signalHeading"));
+    right->addWidget(m_texts.caption(label(QString(), "signalHeading"), QT_TR_NOOP("Сигнал RaNET")));
     right->addWidget(m_source = label({}, "bindingSource"));
     right->addWidget(m_description = label({}, "bindingDescription"));
     right->addWidget(m_value = label({}, "bindingValue"));
     right->addWidget(m_status = label({}, "bindingStatus"));
     for (auto* text : {m_source, m_description, m_status, m_value, m_actual})
         text->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    m_map = button(tr("Выбрать карту RMP…"), "bindingMap");
+    m_map = m_texts.caption(button(QString(), "bindingMap"), QT_TR_NOOP("Выбрать карту RMP…"));
     m_map->setProperty("primary", true);
     right->addWidget(m_map);
     connect(m_map, &QPushButton::clicked, this, &BindingEditorWidget::mapRequested);
     m_pick = button({}, "chooseSignal");
-    m_pick->setToolTip(tr("Поиск по названию, описанию или адресу · Ctrl+F"));
+    m_texts.bind([=] { m_pick->setToolTip(tr("Поиск по названию, описанию или адресу · Ctrl+F")); });
     right->addWidget(m_pick);
     connect(m_pick, &QPushButton::clicked, this, &BindingEditorWidget::chooseSource);
 
@@ -135,7 +138,7 @@ BindingEditorWidget::BindingEditorWidget(ModelDataBridge* bridge, QWidget* paren
     settings->setSpacing(8);
     auto* summary = new QHBoxLayout;
     settings->addLayout(summary);
-    auto* toggle = button(tr("Параметры привязки"), "bindingDetails");
+    auto* toggle = m_texts.caption(button(QString(), "bindingDetails"), QT_TR_NOOP("Параметры привязки"));
     toggle->setCheckable(true);
     QIcon expand(":/icons/chevron-down.svg");
     expand.addFile(":/icons/chevron-up.svg", {}, QIcon::Normal, QIcon::On);
@@ -156,30 +159,30 @@ BindingEditorWidget::BindingEditorWidget(ModelDataBridge* bridge, QWidget* paren
     m_conversion->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
     m_states = new QLineEdit;
     m_states->setObjectName("bindingStates");
-    m_states->setPlaceholderText(tr("Без преобразования"));
-    m_states->setToolTip(tr("Положения прибора для кодов ячейки 0, 1, 2 и далее. Разделяйте запятыми."));
+    m_texts.bind([=] { m_states->setPlaceholderText(tr("Без преобразования")); });
+    m_texts.bind([=] { m_states->setToolTip(tr("Положения прибора для кодов ячейки 0, 1, 2 и далее. Разделяйте запятыми.")); });
     m_scale = new QLineEdit;
     m_scale->setObjectName("bindingScale");
-    m_scale->setToolTip(tr("При чтении числовое значение ячейки умножается на этот коэффициент."));
-    m_conversion->addRow(tr("Коды положений"), m_states);
+    m_texts.bind([=] { m_scale->setToolTip(tr("При чтении числовое значение ячейки умножается на этот коэффициент.")); });
+    m_conversion->addRow(m_texts.caption(new QLabel, QT_TR_NOOP("Коды положений")), m_states);
     m_rawCodes = new QLineEdit;
     m_rawCodes->setObjectName("bindingRawCodes");
-    m_rawCodes->setPlaceholderText(tr("От 0 до 65535 через запятую"));
-    m_rawCodes->setToolTip(tr("Код АЦП для каждого положения компонента по порядку, начиная с нулевого"));
-    m_conversion->addRow(tr("Коды АЦП"), m_rawCodes);
-    m_conversion->addRow(tr("Множитель"), m_scale);
+    m_texts.bind([=] { m_rawCodes->setPlaceholderText(tr("От 0 до 65535 через запятую")); });
+    m_texts.bind([=] { m_rawCodes->setToolTip(tr("Код АЦП для каждого положения компонента по порядку, начиная с нулевого")); });
+    m_conversion->addRow(m_texts.caption(new QLabel, QT_TR_NOOP("Коды АЦП")), m_rawCodes);
+    m_conversion->addRow(m_texts.caption(new QLabel, QT_TR_NOOP("Множитель")), m_scale);
     advanced->addLayout(m_conversion, 1);
     auto* metadata = new QVBoxLayout;
     advanced->addLayout(metadata, 1);
     metadata->addWidget(m_address = label({}, "bindingAddress"));
     metadata->addWidget(m_path = label({}, "purpose"));
     m_address->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    m_remove = button(tr("Удалить привязку"), "removeBinding");
-    m_remove->setToolTip(tr("Прибор останется на панели"));
+    m_remove = m_texts.caption(button(QString(), "removeBinding"), QT_TR_NOOP("Удалить привязку"));
+    m_texts.bind([=] { m_remove->setToolTip(tr("Прибор останется на панели")); });
     advanced->addWidget(m_remove, 0, Qt::AlignBottom);
 
-    m_reset = button(tr("Сбросить правки"), "resetBinding");
-    m_save = button(tr("Сохранить привязку"), "saveBinding");
+    m_reset = m_texts.caption(button(QString(), "resetBinding"), QT_TR_NOOP("Сбросить правки"));
+    m_save = m_texts.caption(button(QString(), "saveBinding"), QT_TR_NOOP("Сохранить привязку"));
     m_save->setProperty("primary", true);
     summary->addWidget(m_reset);
     summary->addWidget(m_save);
@@ -219,7 +222,29 @@ SimplifiedCabView* BindingEditorWidget::currentView() const
     return m_bridge->cabViewByName(m_view->currentData().toString());
 }
 
+void BindingEditorWidget::retranslateUi()
+{
+    m_texts.refresh();
+    if (!isVisible())
+        return;
+    // Rebuild captions from stable IDs without reloading the saved binding over a draft.
+    const auto id = m_id->currentData().toString();
+    const auto key = m_property->currentData().toString();
+    populateViews(m_view->currentData().toString());
+    populateObjects(id);
+    populateProperties(key);
+    updatePath();
+    updateDraft();
+    refreshOverview();
+}
+
 void BindingEditorWidget::edit(const QString& name, const QString& id, const QString& property)
+{
+    populateViews(name);
+    loadObjects(id, property);
+}
+
+void BindingEditorWidget::populateViews(const QString& name)
 {
     m_view->clear();
     for (const auto& record : m_bridge->cabViewsForUi()) {
@@ -232,10 +257,15 @@ void BindingEditorWidget::edit(const QString& name, const QString& id, const QSt
     }
     m_view->setCurrentIndex(qMax(0, m_view->findData(name)));
     m_view->setVisible(m_view->count() > 1);
-    loadObjects(id, property);
 }
 
 void BindingEditorWidget::loadObjects(const QString& id, const QString& property)
+{
+    populateObjects(id);
+    loadProperties(property);
+}
+
+void BindingEditorWidget::populateObjects(const QString& id)
 {
     m_id->clear();
     m_scene = {};
@@ -260,10 +290,15 @@ void BindingEditorWidget::loadObjects(const QString& id, const QString& property
             m_id->addItem(id, id);
     }
     m_id->setCurrentIndex(qMax(0, m_id->findData(id)));
-    loadProperties(property);
 }
 
 void BindingEditorWidget::loadProperties(const QString& property)
+{
+    populateProperties(property);
+    loadBinding();
+}
+
+void BindingEditorWidget::populateProperties(const QString& property)
 {
     const auto id = m_id->currentData().toString();
     m_property->clear();
@@ -291,7 +326,6 @@ void BindingEditorWidget::loadProperties(const QString& property)
     m_identity->setVisible(!caption.isEmpty() && caption != name);
     m_image->setAccessibleName(tr("Кабина · %1").arg(name));
     m_property->setCurrentIndex(qMax(0, m_property->findData(property)));
-    loadBinding();
 }
 
 void BindingEditorWidget::loadBinding()
@@ -311,13 +345,19 @@ void BindingEditorWidget::loadBinding()
         codes << QString::number(code);
     m_rawCodes->setText(codes.join(", "));
     m_scale->setText(QString::number(b.scale, 'g', 17));
+    updatePath();
+    updateDraft();
+    emit selected(m_view->currentData().toString(), id, prop);
+    refreshOverview();
+}
+
+void BindingEditorWidget::updatePath()
+{
+    auto* document = manager();
     const auto path = document ? document->currentFilePath() : QString();
     m_path->setText((path.isEmpty() ? tr("Файл привязок не выбран") : tr("Файл привязок  ·  %1").arg(QFileInfo(path).fileName()))
         + (document && document->hasUnsavedChanges() ? tr(" · изменения не сохранены") : QString()));
     m_path->setToolTip(QDir::toNativeSeparators(path));
-    updateDraft();
-    emit selected(m_view->currentData().toString(), id, prop);
-    refreshOverview();
 }
 
 void BindingEditorWidget::refreshOverview(int previewIndex)

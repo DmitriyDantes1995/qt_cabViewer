@@ -26,7 +26,7 @@ SelfCheckWidget::SelfCheckWidget(ModelDataBridge* bridge)
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(12);
     auto* head = new QHBoxLayout;
-    auto* title = new QLabel(tr("Самопроверка"));
+    auto* title = m_texts.caption(new QLabel(), QT_TR_NOOP("Самопроверка"));
     title->setObjectName("heading");
     head->addWidget(title);
     head->addStretch();
@@ -36,14 +36,14 @@ SelfCheckWidget::SelfCheckWidget(ModelDataBridge* bridge)
         head->addWidget(button);
         return button;
     };
-    m_pick = action(tr("+ Сценарии…"), "checkFiles");
-    m_clear = action(tr("Убрать"), "checkClearFiles");
-    m_clear->setToolTip(tr("Убрать файлы из прогона. Сами файлы останутся на диске."));
-    m_compare = action(tr("Сравнить с JSON…"), "checkCompare");
-    m_export = action(tr("Отчёт"), "checkExport");
+    m_pick = m_texts.caption(action(QString(), "checkFiles"), QT_TR_NOOP("+ Сценарии…"));
+    m_clear = m_texts.caption(action(QString(), "checkClearFiles"), QT_TR_NOOP("Убрать"));
+    m_texts.bind([=] { m_clear->setToolTip(tr("Убрать файлы из прогона. Сами файлы останутся на диске.")); });
+    m_compare = m_texts.caption(action(QString(), "checkCompare"), QT_TR_NOOP("Сравнить с JSON…"));
+    m_export = m_texts.caption(action(QString(), "checkExport"), QT_TR_NOOP("Отчёт"));
     auto* menu = new QMenu(m_export);
-    menu->addAction(tr("Сохранить HTML для просмотра…"), this, [this] { exportReport(true); });
-    menu->addAction(tr("Сохранить JSON для сравнения…"), this, [this] { exportReport(false); });
+    m_texts.caption(menu->addAction(QString(), this, [this] { exportReport(true); }), QT_TR_NOOP("Сохранить HTML для просмотра…"));
+    m_texts.caption(menu->addAction(QString(), this, [this] { exportReport(false); }), QT_TR_NOOP("Сохранить JSON для сравнения…"));
     m_export->setMenu(menu);
     connect(m_pick, &QPushButton::clicked, this, [this] {
         const auto files = QFileDialog::getOpenFileNames(this, tr("Выберите один или несколько сценариев"),
@@ -92,30 +92,30 @@ SelfCheckWidget::SelfCheckWidget(ModelDataBridge* bridge)
 
     auto* filters = new QHBoxLayout;
     m_filters = new QButtonGroup(this);
-    const auto add = [&](Filter id, const char* name, const QString& text) {
-        auto* button = new QPushButton(text);
+    const auto add = [&](Filter id, const char* name, const char* text) {
+        auto* button = m_texts.caption(new QPushButton, text);
         button->setObjectName(name);
         button->setCheckable(true);
         m_filters->addButton(button, id);
         filters->addWidget(button);
     };
-    add(All, "checkAll", tr("Все"));
-    add(Scenarios, "checkScenarios", tr("Сценарии"));
-    add(Errors, "checkErrors", tr("Ошибки"));
-    add(Incomplete, "checkMissing", tr("Без проверки связи"));
-    add(Changes, "checkChanges", tr("Изменения"));
+    add(All, "checkAll", QT_TR_NOOP("Все"));
+    add(Scenarios, "checkScenarios", QT_TR_NOOP("Сценарии"));
+    add(Errors, "checkErrors", QT_TR_NOOP("Ошибки"));
+    add(Incomplete, "checkMissing", QT_TR_NOOP("Без проверки связи"));
+    add(Changes, "checkChanges", QT_TR_NOOP("Изменения"));
     m_filters->button(All)->setChecked(true);
     filters->addStretch();
     m_search = new QLineEdit;
     m_search->setObjectName("checkSearch");
     m_search->setClearButtonEnabled(true);
-    m_search->setPlaceholderText(tr("Панель, прибор или сигнал   ·   Ctrl+F"));
+    m_texts.bind([=] { m_search->setPlaceholderText(tr("Панель, прибор или сигнал   ·   Ctrl+F")); });
     m_search->setMinimumWidth(280);
     filters->addWidget(m_search);
     layout->addLayout(filters);
     m_table = new QTableWidget(0, 6);
     m_table->setObjectName("checkReport");
-    m_table->setHorizontalHeaderLabels({tr("Статус"), tr("Прибор / сценарий"), tr("Сигнал"), tr("Результат"), tr("Изменение"), tr("Панель")});
+    m_texts.bind([=] { m_table->setHorizontalHeaderLabels({tr("Статус"), tr("Прибор / сценарий"), tr("Сигнал"), tr("Результат"), tr("Изменение"), tr("Панель")}); });
     m_table->horizontalHeader()->moveSection(5, 1);
     m_table->setColumnWidth(5, 128);
     m_table->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
@@ -146,9 +146,9 @@ SelfCheckWidget::SelfCheckWidget(ModelDataBridge* bridge)
     m_details->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_details->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     actions->addWidget(m_details, 1);
-    m_show = new QPushButton(tr("На панели"));
+    m_show = m_texts.caption(new QPushButton(), QT_TR_NOOP("На панели"));
     m_show->setObjectName("checkPanel");
-    m_edit = new QPushButton(tr("К привязке"));
+    m_edit = m_texts.caption(new QPushButton(), QT_TR_NOOP("К привязке"));
     m_edit->setObjectName("checkEdit");
     actions->addWidget(m_show);
     actions->addWidget(m_edit);
@@ -168,6 +168,20 @@ SelfCheckWidget::SelfCheckWidget(ModelDataBridge* bridge)
     connect(bridge, &ModelDataBridge::bindingsChanged, this, &SelfCheckWidget::reset);
     connect(bridge, &ModelDataBridge::viewsChanged, this, &SelfCheckWidget::reloadPanels);
     reloadPanels();
+}
+
+void SelfCheckWidget::retranslateUi()
+{
+    m_texts.refresh();
+    if (m_run) {
+        m_start->setText(tr("Остановить"));
+        m_summary->setText(tr("Проверка кабины · панелей %1").arg(m_views.size()));
+        m_empty->setText(tr("Переход на другую вкладку остановит проверку."));
+    } else if (m_report.rows.isEmpty() && m_report.error.isEmpty()) {
+        reset();
+    } else {
+        display();
+    }
 }
 
 void SelfCheckWidget::reloadPanels()

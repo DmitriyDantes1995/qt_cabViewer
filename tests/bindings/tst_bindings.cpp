@@ -37,6 +37,7 @@
 #include "bindingmanager.h"
 #include "bindingeditorwidget.h"
 #include "mainwindow.h"
+#include "interfaceappearance.h"
 #include "panelscenario.h"
 #include "selfcheckwidget.h"
 
@@ -227,6 +228,10 @@ private slots:
         static QTemporaryDir preferences;
         QVERIFY(preferences.isValid());
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, preferences.path());
+    }
+    void init()
+    {
+        CabinaUi::settings().remove("uiLanguage");
     }
     void successfulWrite();
     void failedReplacementPreservesFile();
@@ -627,6 +632,19 @@ void BindingsTest::componentNavigation()
     // Hover another instrument without changing the property, the working view or the draft.
     auto* states = window.findChild<QLineEdit*>("bindingStates");
     states->setText("0, 1");
+    const auto key = property->currentData();
+    window.findChild<QAction*>("language_en")->trigger();
+    QCOMPARE(CabinaUi::settings().value("uiLanguage").toString(), "en");
+    QCOMPARE(object->currentText(), "Landing gear");
+    QCOMPARE(property->currentText(), "Gear position");
+    QCOMPARE(property->currentData(), key);
+    QCOMPARE(states->text(), "0, 1");
+    QVERIFY(writes.isEmpty());
+    capture("gear-en");
+    window.findChild<QAction*>("language_ru")->trigger();
+    QCOMPARE(object->currentText(), "Шасси");
+    QCOMPARE(property->currentText(), "Положение шасси");
+    QCOMPARE(states->text(), "0, 1");
     auto* list = object->view();
     const auto target = object->model()->index(object->findData("FaultAnnunciator_14"), 0);
     const auto hoverLamp = [&] {
@@ -1368,6 +1386,15 @@ void BindingsTest::selfCheckDistinguishesPanels()
     }
     QCOMPARE(check->compareWith(json), QString());
     QVERIFY(check->report().differences().contains("Без изменений"));
+    window.findChild<QAction*>("language_en")->trigger();
+    QCOMPARE(table->rowCount(), 3);
+    QCOMPARE(table->horizontalHeaderItem(0)->text(), "Status");
+    button("runSelfCheck")->click();
+    QTRY_VERIFY(button("checkExport")->isEnabled());
+    QCOMPARE(check->compareWith(json), QString());
+    QVERIFY2(check->report().differences().contains("No changes"), qPrintable(check->report().differences()));
+    QVERIFY(check->report().html().contains("<title>Cockpit self-test</title>"));
+    window.findChild<QAction*>("language_ru")->trigger();
     window.findChild<QLineEdit*>("checkSearch")->setText("Right.json");
     button("checkMissing")->click();
     QVERIFY(button("checkPanel")->isEnabled());
@@ -2080,6 +2107,8 @@ void BindingsTest::su27CabinProject()
     for (auto* item : views->actions()) {
         auto* panel = bridge->cabViewByName(item->data().toString());
         QCOMPARE(panel->findChild<QQuickWidget*>()->engine()->uiLanguage(), QString("en"));
+        if (auto* detached = qobject_cast<SceneWindow*>(panel->window()))
+            QCOMPARE(detached->findChild<QPushButton*>("viewButton")->text(), "View");
     }
     window.findChild<QAction*>("language_ru")->trigger();
     QTRY_VERIFY(frame.hasSource("tbl_gears"));
@@ -2427,7 +2456,7 @@ void BindingsTest::startScreenAndRecentCabins()
         QTRY_VERIFY(frame.loadedRmpFileNames().contains(QFileInfo(localMap).fileName()));
         QCOMPARE(bridge->simulationMs(), 0);
         QVERIFY(bridge->simulationPaused());
-        QVERIFY(button("pauseSimulation")->text().contains("Запустить"));
+        QVERIFY(button("pauseSimulation")->text().contains("Start"));
         QCOMPARE(QFileInfo(view->scenePath()), QFileInfo(scene));
         QCOMPARE(bridge->bindingsForView(view)->bindings().size(), 82);
         window.findChild<QAction*>("cabins")->trigger();
@@ -2450,6 +2479,7 @@ void BindingsTest::startScreenAndRecentCabins()
     MainWindow restored;
     restored.show();
     QVERIFY(restored.findChild<QAction*>("language_en")->isChecked());
+    QCOMPARE(restored.findChild<QPushButton*>("sectionsButton")->text(), "Sections");
     auto* bridge = restored.findChild<ModelDataBridge*>();
     QTRY_VERIFY(bridge->latestSnapshot().hasSource("tbl_gears"));
     QVERIFY(!bridge->latestSnapshot().hasData());
@@ -2550,7 +2580,12 @@ void BindingsTest::connectionAndDiagnostics()
     QVERIFY(audit->audit());
     for (const auto* language : {"language_en", "language_ru"}) {
         window.findChild<QAction*>(language)->trigger();
-        QVERIFY(button("inspectAudit")->text().contains("RaNET"));
+        const bool english = window.findChild<QAction*>("language_en")->isChecked();
+        QCOMPARE(button("inspectAudit")->text(), english ? "RaNET audit" : "Аудит RaNET");
+        QCOMPARE(audit->headerData(PanelInspectorModel::Component, Qt::Horizontal, Qt::DisplayRole).toString(),
+                 english ? "Component" : "Компонент");
+        if (english)
+            capture("audit-en");
         for (int column : {PanelInspectorModel::Signal, PanelInspectorModel::Access})
             QVERIFY(audit->headerData(column, Qt::Horizontal, Qt::DisplayRole).toString().contains("RaNET"));
     }
@@ -2575,6 +2610,25 @@ void BindingsTest::connectionAndDiagnostics()
     checks->click();
     QTRY_VERIFY(button("runSelfCheck")->isEnabled());
     capture("checks");
+
+    window.findChild<QAction*>("language_en")->trigger();
+    QCOMPARE(button("runSelfCheck")->text(), "Run test");
+    capture("checks-en");
+    for (auto tab : {"inspectOverview", "inspectSignals", "inspectCommands"}) {
+        button(tab)->click();
+        capture(QString(tab) + "-en");
+    }
+    for (auto page : {"navNetwork", "navFiles"}) {
+        window.findChild<QAction*>(page)->trigger();
+        capture(QString(page) + "-en");
+    }
+    QCOMPARE(button("sectionsButton")->text(), "Sections");
+    QCOMPARE(window.width(), 1024);
+    // A language change in Constructor is applied when Viewer regains focus.
+    CabinaUi::settings().setValue("uiLanguage", "ru");
+    qApp->applicationStateChanged(Qt::ApplicationActive);
+    QCOMPARE(button("sectionsButton")->text(), "Разделы");
+    QCOMPARE(bridge->operatingMode(), Mode::Simulation);
 }
 
 void BindingsTest::simpleInterface()
@@ -2720,16 +2774,17 @@ void BindingsTest::simpleInterface()
     QCOMPARE(bridge->operatingMode(), Mode::Write);
     window.findChild<QAction*>("navBindings")->trigger();
     QTRY_COMPARE(bridge->operatingMode(), Mode::Read);
+    capture("bindings-en");
     window.findChild<QAction*>("navPanel")->trigger();
     QVERIFY(window.findChild<QAction*>("interruptTestFrames")->isVisible());
     QTRY_VERIFY(window.findChild<QAction*>("interruptTestFrames")->isEnabled());
     window.findChild<QAction*>("interruptTestFrames")->trigger();
-    QTRY_VERIFY(signal->text().contains("Нет свежих данных"));
+    QTRY_VERIFY(signal->text().contains("No recent data"));
     QVERIFY(!window.findChild<QAction*>("modeWrite")->isEnabled());
-    QVERIFY(status->text().contains("обрыв"));
+    QVERIFY(status->text().contains("connection lost"));
     QTRY_VERIFY(window.findChild<QAction*>("interruptTestFrames")->isEnabled());
     window.findChild<QAction*>("interruptTestFrames")->trigger();
-    QTRY_VERIFY(signal->text().contains("Сигнал получен"));
+    QTRY_VERIFY(signal->text().contains("Signal received"));
     QCOMPARE(bridge->operatingMode(), Mode::Read);
     auto* disconnect = button("disconnectPanel");
     QVERIFY(disconnect && disconnect->isVisible());
@@ -2792,6 +2847,9 @@ void BindingsTest::operatorModes()
     board->focusObject("Su30Clock_1");
     const auto checkLanguage = [&](const QString& code, const QString& text) {
         QCOMPARE(engine->uiLanguage(), code);
+        QCOMPARE(sections->text(), code == "en" ? "Sections" : "Разделы");
+        QCOMPARE(window.findChild<QAction*>("navInspector")->text().section(" · ", 0, 0),
+                 code == "en" ? "Diagnostics" : "Диагностика");
         QTRY_COMPARE(legend->property("text").toString(), text);
         if (const auto dir = qEnvironmentVariable("PANEL_TEST_OUTPUT"); !dir.isEmpty()) {
             QTest::qWait(100);
@@ -2801,6 +2859,17 @@ void BindingsTest::operatorModes()
     checkLanguage("ru", "ВРЕМЯ");
     select(settings, "language_en");
     checkLanguage("en", "TIME");
+    QCOMPARE(board->componentTitle("Su30LandingGear_1"), "Landing gear");
+    QVERIFY(window.windowTitle().contains("SIMULATION"));
+    window.findChild<QAction*>("openScenario")->trigger();
+    auto* editor = window.findChild<QDialog*>("scenarioEditor");
+    QTRY_VERIFY(editor->isVisible());
+    QCOMPARE(editor->windowTitle(), "Simulation scenarios");
+    QCOMPARE(editor->findChild<QPushButton*>("newScenario")->text(), "New");
+    if (const auto dir = qEnvironmentVariable("PANEL_TEST_OUTPUT"); !dir.isEmpty())
+        QVERIFY(editor->grab().save(dir + "/scenario-en.png"));
+    editor->findChild<QPushButton*>("scenarioBack")->click();
+    QTRY_VERIFY(!editor->isVisible());
     QVERIFY(play->isVisible() && !window.findChild<QPushButton*>("toggleSidebar")->isChecked());
     select(settings, "language_ru");
     checkLanguage("ru", "ВРЕМЯ");

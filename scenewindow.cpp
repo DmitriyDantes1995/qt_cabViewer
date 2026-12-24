@@ -15,19 +15,21 @@
 #include <QHBoxLayout>
 #include <QStatusBar>
 
-QMenu* SceneWindow::createViewMenu(QWidget* scope, const std::function<SimplifiedCabView*()>& view)
+QMenu* SceneWindow::createViewMenu(QWidget* scope, UiTexts& texts, const std::function<SimplifiedCabView*()>& view)
 {
-    auto* menu = new QMenu(tr("Вид"), scope);
+    auto* menu = new QMenu(scope);
+    texts.bind([menu] { menu->setTitle(tr("Вид")); });
     menu->setObjectName("viewMenu");
-    const auto command = [menu, scope](const char* id, const QString& text, const QKeySequence& key, auto run) {
-        auto* action = menu->addAction(text, key, scope, run);
+    const auto command = [menu, scope, &texts](const char* id, const char* text, const QKeySequence& key, auto run) {
+        auto* action = menu->addAction(QString(), key, scope, run);
+        texts.bind([=] { action->setText(tr(text)); });
         action->setObjectName(id);
         // The same action supplies the label in the popup and the shortcut on the panel.
         scope->addAction(action);
         return action;
     };
-    command("fitPanel", tr("Вписать в окно"), Qt::CTRL | Qt::Key_0, [view] { view()->fitPanel(); });
-    auto* full = command("fullScreen", tr("На весь экран"), Qt::Key_F11, [scope] {
+    command("fitPanel", QT_TR_NOOP("Вписать в окно"), Qt::CTRL | Qt::Key_0, [view] { view()->fitPanel(); });
+    auto* full = command("fullScreen", QT_TR_NOOP("На весь экран"), Qt::Key_F11, [scope] {
         auto* window = scope->window();
         window->setWindowState(window->windowState() ^ Qt::WindowFullScreen);
     });
@@ -35,10 +37,10 @@ QMenu* SceneWindow::createViewMenu(QWidget* scope, const std::function<Simplifie
         full->setText(scope->window()->isFullScreen() ? tr("Выйти из полноэкранного режима") : tr("На весь экран"));
     });
     menu->addSeparator();
-    auto* zoomIn = command("zoomIn", tr("Увеличить сцену"), Qt::CTRL | Qt::Key_Plus,
+    auto* zoomIn = command("zoomIn", QT_TR_NOOP("Увеличить сцену"), Qt::CTRL | Qt::Key_Plus,
         [view] { view()->changeZoom(1.25); });
     zoomIn->setShortcuts({zoomIn->shortcut(), Qt::CTRL | Qt::Key_Equal});
-    command("zoomOut", tr("Уменьшить сцену"), Qt::CTRL | Qt::Key_Minus, [view] { view()->changeZoom(.8); });
+    command("zoomOut", QT_TR_NOOP("Уменьшить сцену"), Qt::CTRL | Qt::Key_Minus, [view] { view()->changeZoom(.8); });
     return menu;
 }
 
@@ -60,19 +62,19 @@ SceneWindow::SceneWindow(const QString& title, QWidget* parent)
     toolbar->setMovable(false);
     toolbar->setObjectName("panelTools");
 
-    auto* viewButton = new QPushButton(tr("Вид"));
+    auto* viewButton = m_texts.caption(new QPushButton(), QT_TR_NOOP("Вид"));
     viewButton->setObjectName("viewButton");
-    viewButton->setMenu(createViewMenu(this, [this] { return m_cabView; }));
+    viewButton->setMenu(createViewMenu(this, m_texts, [this] { return m_cabView; }));
     toolbar->addWidget(viewButton);
-    QAction* inspectorAction = toolbar->addAction(tr("Инспектор"));
-    m_return = toolbar->addAction(tr("Вернуть в Viewer"));
+    QAction* inspectorAction = m_texts.caption(toolbar->addAction(QString()), QT_TR_NOOP("Инспектор"));
+    m_return = m_texts.caption(toolbar->addAction(QString()), QT_TR_NOOP("Вернуть в Viewer"));
     connect(m_return, &QAction::triggered, this, &SceneWindow::returnRequested);
     auto* stretch = new QWidget;
     stretch->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     toolbar->addWidget(stretch);
     m_mode = new QLabel;
     m_mode->setObjectName("panelMode");
-    m_mode->setToolTip(tr("Режим всех окон переключается в главном окне Viewer"));
+    m_texts.bind([=] { m_mode->setToolTip(tr("Режим всех окон переключается в главном окне Viewer")); });
     toolbar->addWidget(m_mode);
 
     auto* info = new QWidget;
@@ -80,16 +82,16 @@ SceneWindow::SceneWindow(const QString& title, QWidget* parent)
     auto* row = new QHBoxLayout(info);
     auto* text = new QVBoxLayout;
     row->addLayout(text, 1);
-    m_name = new QLabel(tr("Выберите прибор на панели"));
+    m_name = m_texts.caption(new QLabel(), QT_TR_NOOP("Выберите прибор на панели"));
     m_name->setObjectName("fileTitle");
-    m_detail = new QLabel(tr("Инспектор показывает все свойства, сигналы и адреса этой панели."));
+    m_detail = m_texts.caption(new QLabel(), QT_TR_NOOP("Инспектор показывает все свойства, сигналы и адреса этой панели."));
     m_detail->setObjectName("panelDetail");
     for (auto* line : {m_name, m_detail}) {
         line->setTextFormat(Qt::PlainText);
         line->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         text->addWidget(line);
     }
-    m_edit = new QPushButton(tr("Открыть привязку"));
+    m_edit = m_texts.caption(new QPushButton(), QT_TR_NOOP("Открыть привязку"));
     m_edit->setObjectName("panelEdit");
     m_edit->setEnabled(false);
     row->addWidget(m_edit);
@@ -99,6 +101,17 @@ SceneWindow::SceneWindow(const QString& title, QWidget* parent)
 
     connect(inspectorAction, &QAction::triggered,
             this, &SceneWindow::openInspector);
+}
+
+void SceneWindow::retranslateUi()
+{
+    m_texts.refresh();
+    if (!m_id.isEmpty()) {
+        m_name->setText(m_cabView->componentTitle(m_id) + "   ·   " + m_id);
+        refreshSelection();
+    }
+    if (m_inspector)
+        m_inspector->retranslateUi();
 }
 
 SimplifiedCabView* SceneWindow::cabView() const
@@ -147,6 +160,8 @@ void SceneWindow::setBridge(ModelDataBridge* bridge)
 void SceneWindow::setCabinStatus(const QString& status, bool canReturn)
 {
     setWindowTitle(QFileInfo(scenePath()).fileName() + " · " + status);
+    if (m_inspector)
+        m_inspector->setWindowTitle(tr("Инспектор · ") + windowTitle());
     m_mode->setText(tr("Общий режим  ·  %1    ").arg(status));
     m_return->setVisible(canReturn);
     refreshSelection();

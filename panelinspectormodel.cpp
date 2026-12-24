@@ -46,7 +46,7 @@ QVariant PanelInspectorModel::headerData(int section, Qt::Orientation orientatio
         if (section == Signal) return tr("Сигнал");
         if (section == WireValue) return tr("Значение");
     }
-    static const QStringList captions { tr("Компонент"), tr("Свойство"), tr("Сигнал RaNET"), tr("Байт.бит"),
+    const QStringList captions { tr("Компонент"), tr("Свойство"), tr("Сигнал RaNET"), tr("Байт.бит"),
         tr("В ячейке"), tr("На панели"), tr("Доступ по привязке"), tr("Панель") };
     return captions.value(section);
 }
@@ -165,6 +165,12 @@ int PanelInspectorModel::rowFor(const QString& id, const QString& key, const QSt
             return i;
     }
     return -1;
+}
+
+void PanelInspectorModel::retranslate()
+{
+    m_dirty = true;
+    refresh();
 }
 
 void PanelInspectorModel::refresh()

@@ -28,7 +28,7 @@ public:
         int objects = 0, instruments = 0, properties = 0, bindings = 0;
         QString error;
         QStringList panels;
-        QString completed, comparedTo;
+        QString completed, comparedTo, language;
         int model = -1;
         QStringList removed;
         QJsonObject json(bool summaryOnly = false) const;

@@ -65,6 +65,7 @@ void PanelCheck::start(const ModelDataBridge& source, const QMap<QString, QStrin
 {
     m_files = files;
     m_filePanel = filePanel;
+    m_report.language = tr("ru");
     m_report.panels = views.keys();
     m_report.model = index;
     for (auto it = views.cbegin(); it != views.cend(); ++it) {

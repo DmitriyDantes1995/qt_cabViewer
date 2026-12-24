@@ -1,4 +1,5 @@
 #pragma once
+#include "uitexts.h"
 
 #include <QMainWindow>
 #include <QString>
@@ -18,8 +19,9 @@ class SceneWindow : public QMainWindow
     Q_OBJECT
 
 public:
+    void retranslateUi();
     explicit SceneWindow(const QString& title, QWidget* parent = nullptr);
-    static QMenu* createViewMenu(QWidget* scope, const std::function<SimplifiedCabView*()>& view);
+    static QMenu* createViewMenu(QWidget* scope, UiTexts& texts, const std::function<SimplifiedCabView*()>& view);
 
     SimplifiedCabView* cabView() const;
     bool loadScene(const QString& filePath, BindingManager* transfer = nullptr);
@@ -40,6 +42,7 @@ protected:
     void closeEvent(QCloseEvent* event) override;
 
 private:
+    UiTexts m_texts{staticMetaObject};
     SimplifiedCabView* m_cabView = nullptr;
     ModelDataBridge* m_bridge = nullptr;
     PanelInspectorWidget* m_inspector = nullptr;

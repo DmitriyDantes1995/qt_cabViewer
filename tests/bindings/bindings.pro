@@ -4,6 +4,7 @@ TEMPLATE = app
 TARGET = tst_bindings
 INCLUDEPATH += ../..
 include(../../constructor.pri)
+include(../../viewertranslations.pri)
 SOURCES += ../../panelinspectormodel.cpp ../../commandlogmodel.cpp
 HEADERS += ../../panelinspectormodel.h ../../commandlogmodel.h
 

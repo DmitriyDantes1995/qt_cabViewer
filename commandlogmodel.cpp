@@ -15,7 +15,7 @@ QVariant CommandLogModel::headerData(int section, Qt::Orientation orientation, i
 {
     if (orientation != Qt::Horizontal || role != Qt::DisplayRole)
         return QAbstractTableModel::headerData(section, orientation, role);
-    static const QStringList captions { tr("Время"), tr("Прибор"), tr("Сигнал RaNET"), tr("Байт.бит"),
+    const QStringList captions { tr("Время"), tr("Прибор"), tr("Сигнал RaNET"), tr("Байт.бит"),
         tr("На панели"), tr("В ячейку"), tr("Результат"), tr("Память") };
     return captions.value(section);
 }
@@ -101,6 +101,13 @@ void CommandLogModel::finish(quint64 id, Result result, const QVariant& actual, 
     if (actual.isValid())
         entry.wire = actual;
     emit dataChanged(index(int(offset), 0), index(int(offset), ColumnCount - 1));
+}
+
+void CommandLogModel::retranslate()
+{
+    emit headerDataChanged(Qt::Horizontal, 0, ColumnCount - 1);
+    if (rowCount())
+        emit dataChanged(index(0, 0), index(rowCount() - 1, ColumnCount - 1));
 }
 
 void CommandLogModel::clear()

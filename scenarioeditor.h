@@ -1,4 +1,5 @@
 #pragma once
+#include "uitexts.h"
 
 #include <QDialog>
 
@@ -14,11 +15,13 @@ class SimplifiedCabView;
 class ScenarioEditor : public QDialog {
     Q_OBJECT
 public:
+    void retranslateUi();
     ScenarioEditor(PanelScenario* scenario, SimplifiedCabView* view, QWidget* parent);
     void edit(const QString& id = {}, const QString& key = {});
     bool mayDiscard();
 
 private:
+    UiTexts m_texts{staticMetaObject};
     PanelScenario* const m_scenario;
     SimplifiedCabView* const m_view;
     QTableWidget* m_table;

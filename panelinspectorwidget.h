@@ -1,4 +1,5 @@
 #pragma once
+#include "uitexts.h"
 #include <QWidget>
 #include <QImage>
 #include <QVariantMap>
@@ -22,6 +23,7 @@ class QScrollArea;
 class PanelInspectorWidget final : public QWidget {
     Q_OBJECT
 public:
+    void retranslateUi();
     explicit PanelInspectorWidget(ModelDataBridge* bridge, QWidget* parent = nullptr, SelfCheckWidget* checks = nullptr);
     void setView(SimplifiedCabView* view, bool multiple = false);
     void limitToPanel();
@@ -42,6 +44,7 @@ signals:
     void editRequested(const QString& id, const QString& property, const QString& viewName);
 
 private:
+    UiTexts m_texts{staticMetaObject};
     QWidget* createOverview(QPushButton* checksTab);
     void updateOverview();
     void updateOverviewStatus();

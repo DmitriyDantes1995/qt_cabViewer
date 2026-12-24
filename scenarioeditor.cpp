@@ -16,7 +16,7 @@ ScenarioEditor::ScenarioEditor(PanelScenario* scenario, SimplifiedCabView* view,
     : QDialog(parent), m_scenario(scenario), m_view(view)
 {
     setObjectName("scenarioEditor");
-    setWindowTitle(tr("Сценарии имитации"));
+    m_texts.bind([=] { setWindowTitle(tr("Сценарии имитации")); });
     resize(1080, 620);
     const auto button = [](QString title, const char* name) {
         auto* b = new QPushButton(title);
@@ -35,11 +35,11 @@ ScenarioEditor::ScenarioEditor(PanelScenario* scenario, SimplifiedCabView* view,
     layout->setSpacing(12);
     auto* files = new QHBoxLayout;
     layout->addLayout(files);
-    files->addWidget(label(tr("Сценарии имитации"), "heading"));
+    files->addWidget(m_texts.caption(label(QString(), "heading"), QT_TR_NOOP("Сценарии имитации")));
     files->addStretch();
-    auto* clear = button(tr("Новый"), "newScenario");
-    auto* load = button(tr("Открыть…"), "loadScenario");
-    auto* write = button(tr("Сохранить как…"), "saveScenario");
+    auto* clear = m_texts.caption(button(QString(), "newScenario"), QT_TR_NOOP("Новый"));
+    auto* load = m_texts.caption(button(QString(), "loadScenario"), QT_TR_NOOP("Открыть…"));
+    auto* write = m_texts.caption(button(QString(), "saveScenario"), QT_TR_NOOP("Сохранить как…"));
     files->addWidget(clear);
     files->addWidget(load);
     files->addWidget(write);
@@ -52,17 +52,17 @@ ScenarioEditor::ScenarioEditor(PanelScenario* scenario, SimplifiedCabView* view,
     body->addLayout(timeline, 1);
     auto* tools = new QHBoxLayout;
     timeline->addLayout(tools);
-    tools->addWidget(label(tr("Порядок действий"), "name"));
+    tools->addWidget(m_texts.caption(label(QString(), "name"), QT_TR_NOOP("Порядок действий")));
     tools->addStretch();
-    tools->addWidget(m_up = button(tr("↑ Выше"), "scenarioUp"));
-    tools->addWidget(m_down = button(tr("↓ Ниже"), "scenarioDown"));
-    tools->addWidget(m_remove = button(tr("Удалить шаг"), "scenarioRemove"));
-    m_empty = label(tr("Пока нет шагов\n\nЗадайте первое действие справа или нажмите\n«Записать действия» и работайте мышью на панели."), "hint");
+    tools->addWidget(m_up = m_texts.caption(button(QString(), "scenarioUp"), QT_TR_NOOP("↑ Выше")));
+    tools->addWidget(m_down = m_texts.caption(button(QString(), "scenarioDown"), QT_TR_NOOP("↓ Ниже")));
+    tools->addWidget(m_remove = m_texts.caption(button(QString(), "scenarioRemove"), QT_TR_NOOP("Удалить шаг")));
+    m_empty = m_texts.caption(label(QString(), "hint"), QT_TR_NOOP("Пока нет шагов\n\nЗадайте первое действие справа или нажмите\n«Записать действия» и работайте мышью на панели."));
     m_empty->setAlignment(Qt::AlignCenter);
     timeline->addWidget(m_empty, 1);
     m_table = new QTableWidget(0, 4);
     m_table->setObjectName("scenarioSteps");
-    m_table->setHorizontalHeaderLabels({tr("Через, мс"), tr("Прибор"), tr("Свойство"), tr("Значение")});
+    m_texts.bind([=] { m_table->setHorizontalHeaderLabels({tr("Через, мс"), tr("Прибор"), tr("Свойство"), tr("Значение")}); });
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_table->setSelectionMode(QAbstractItemView::SingleSelection);
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -79,39 +79,39 @@ ScenarioEditor::ScenarioEditor(PanelScenario* scenario, SimplifiedCabView* view,
     auto* form = new QVBoxLayout(card);
     form->setContentsMargins(16, 16, 16, 16);
     form->setSpacing(7);
-    auto addField = [&](QWidget* field, QString title, const char* name) {
-        form->addWidget(label(title, "name"));
+    auto addField = [&](QWidget* field, const char* title, const char* name) {
+        form->addWidget(m_texts.caption(label({}, "name"), title));
         field->setObjectName(name);
-        field->setAccessibleName(title);
+        m_texts.bind([=] { field->setAccessibleName(tr(title)); });
         form->addWidget(field);
     };
-    addField(m_object = new QComboBox, tr("Прибор"), "scenarioObject");
-    addField(m_channel = new QComboBox, tr("Свойство"), "scenarioChannel");
-    addField(m_position = new QComboBox, tr("Значение"), "scenarioPosition");
+    addField(m_object = new QComboBox, QT_TR_NOOP("Прибор"), "scenarioObject");
+    addField(m_channel = new QComboBox, QT_TR_NOOP("Свойство"), "scenarioChannel");
+    addField(m_position = new QComboBox, QT_TR_NOOP("Значение"), "scenarioPosition");
     m_number = new QDoubleSpinBox;
     m_number->setObjectName("scenarioNumber");
-    m_number->setAccessibleName(tr("Значение"));
+    m_texts.bind([=] { m_number->setAccessibleName(tr("Значение")); });
     form->addWidget(m_number);
-    addField(m_delay = new QSpinBox, tr("Задержка перед действием"), "scenarioDelay");
+    addField(m_delay = new QSpinBox, QT_TR_NOOP("Задержка перед действием"), "scenarioDelay");
     m_delay->setRange(0, PanelScenario::MaxDelay);
-    m_delay->setSuffix(tr(" мс"));
+    m_texts.bind([=] { m_delay->setSuffix(tr(" мс")); });
     m_delay->setSingleStep(100);
     m_delay->setValue(1000);
     form->addWidget(m_hint = label({}, "hint"));
     m_hint->setWordWrap(true);
     form->addStretch();
-    auto* add = button(tr("+ Добавить в конец"), "scenarioAdd");
+    auto* add = m_texts.caption(button(QString(), "scenarioAdd"), QT_TR_NOOP("+ Добавить в конец"));
     add->setProperty("primary", true);
     form->addWidget(add);
-    form->addWidget(m_update = button(tr("Заменить выбранный шаг"), "scenarioUpdate"));
+    form->addWidget(m_update = m_texts.caption(button(QString(), "scenarioUpdate"), QT_TR_NOOP("Заменить выбранный шаг")));
     auto* controls = new QHBoxLayout;
     layout->addLayout(controls);
-    auto* back = button(tr("К панели"), "scenarioBack");
+    auto* back = m_texts.caption(button(QString(), "scenarioBack"), QT_TR_NOOP("К панели"));
     controls->addWidget(back);
-    controls->addWidget(label(tr("Только локальная имитация · без RaNET"), "hint"));
+    controls->addWidget(m_texts.caption(label(QString(), "hint"), QT_TR_NOOP("Только локальная имитация · без RaNET")));
     controls->addStretch();
-    controls->addWidget(m_record = button(tr("●  Записать действия"), "recordScenario"));
-    controls->addWidget(m_play = button(tr("▶  Воспроизвести"), "playScenario"));
+    controls->addWidget(m_record = m_texts.caption(button(QString(), "recordScenario"), QT_TR_NOOP("●  Записать действия")));
+    controls->addWidget(m_play = m_texts.caption(button(QString(), "playScenario"), QT_TR_NOOP("▶  Воспроизвести")));
     m_play->setProperty("primary", true);
     connect(m_object, &QComboBox::currentIndexChanged, this, &ScenarioEditor::populateChannels);
     connect(m_channel, &QComboBox::currentIndexChanged, this, &ScenarioEditor::populateValues);
@@ -151,6 +151,11 @@ ScenarioEditor::ScenarioEditor(PanelScenario* scenario, SimplifiedCabView* view,
         else
             refresh(0);
     });
+}
+
+void ScenarioEditor::retranslateUi()
+{
+    m_texts.refresh();
 }
 
 void ScenarioEditor::edit(const QString& id, const QString& key)

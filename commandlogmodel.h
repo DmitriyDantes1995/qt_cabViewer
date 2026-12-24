@@ -23,6 +23,7 @@ public:
                   const QVariant& requested, const QVariant& wire);
     void finish(quint64 id, Result result, const QVariant& actual = {}, const QString& reason = {});
     void clear();
+    void retranslate();
     void setAppearance(const QVariantMap& colors);
 
 private:
