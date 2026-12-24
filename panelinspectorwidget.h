@@ -1,5 +1,6 @@
 #pragma once
 #include <QWidget>
+#include <QImage>
 #include <QVariantMap>
 
 class ModelDataBridge;
@@ -14,6 +15,9 @@ class QLabel;
 class QPushButton;
 class QTimer;
 class QVBoxLayout;
+class QBoxLayout;
+class QComboBox;
+class QScrollArea;
 
 class PanelInspectorWidget final : public QWidget {
     Q_OBJECT
@@ -28,11 +32,12 @@ public:
     QLineEdit* searchField();
 
 protected:
-    void resizeEvent(QResizeEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
     void showEvent(QShowEvent* event) override;
     void hideEvent(QHideEvent* event) override;
 signals:
     void mapRequested();
+    void viewRequested(const QString& name);
     void panelRequested(const QString& id, const QString& property, const QString& viewName);
     void editRequested(const QString& id, const QString& property, const QString& viewName);
 
@@ -47,14 +52,24 @@ private:
     bool m_loading = false;
     QString m_mapError;
     QTableView* m_table;
+    ModelDataBridge* m_bridge;
     PanelInspectorModel* m_model;
     QString m_restoreId, m_restoreKey, m_restoreView;
     void selectRow(int row);
     void sizeSignalColumns();
+    void setupInspector(QVBoxLayout* layout);
+    void showDetails(int row);
+    void updatePreview();
     void updateSummary();
     QButtonGroup* m_filters;
     QLineEdit *m_search, *m_commandSearch;
-    QPushButton *m_signals, *m_journal, *m_cabin;
+    QPushButton *m_signals, *m_journal, *m_more;
+    QComboBox* m_cabin;
+    QBoxLayout *m_head, *m_content, *m_actions;
+    QScrollArea* m_details;
+    QLabel *m_instrument, *m_property, *m_preview, *m_source, *m_metadata, *m_advice;
+    QHash<QString, QImage> m_previews;
+    int m_detailRow = -1;
     SelfCheckWidget* m_checks;
     CommandLogModel* m_log;
     void setupJournal(QVBoxLayout* page);

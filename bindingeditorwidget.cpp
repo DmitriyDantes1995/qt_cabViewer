@@ -7,8 +7,6 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
-#include <QPainter>
-#include <QPainterPath>
 #include <QPushButton>
 #include <QStyle>
 #include <QTableWidget>
@@ -322,17 +320,6 @@ void BindingEditorWidget::loadBinding()
     refreshOverview();
 }
 
-QTransform BindingEditorWidget::overviewTransform() const
-{
-    const auto scene = currentView()->sceneSize();
-    const auto area = m_image->rect().adjusted(10, 10, -10, -10);
-    const auto scale = qMin(double(area.width()) / scene.width(), double(area.height()) / scene.height());
-    QTransform transform;
-    transform.translate((m_image->width() - scene.width() * scale) / 2,
-                        (m_image->height() - scene.height() * scale) / 2);
-    return transform.scale(scale, scale);
-}
-
 void BindingEditorWidget::refreshOverview(int previewIndex)
 {
     auto* view = currentView();
@@ -340,31 +327,8 @@ void BindingEditorWidget::refreshOverview(int previewIndex)
         m_image->setText(tr("Нет изображения кабины"));
         return;
     }
-    const auto transform = overviewTransform();
-    const auto ratio = m_image->devicePixelRatioF();
-    QPixmap result(m_image->size() * ratio);
-    result.setDevicePixelRatio(ratio);
-    result.fill(Qt::transparent);
-    QPainter painter(&result);
-    painter.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
-    const auto scene = transform.mapRect(QRectF(QPointF(), view->sceneSize()));
-    painter.drawImage(scene, m_scene);
     const auto id = previewIndex < 0 ? m_id->currentData() : m_id->itemData(previewIndex);
-    const auto bounds = view->componentBounds(id.toString());
-    if (!bounds.isEmpty()) {
-        // Keep even the smallest lamp visible at fit-to-window scale.
-        const auto frame = transform.mapRect(bounds).adjusted(-6, -6, 6, 6);
-        QPainterPath shade;
-        shade.addRoundedRect(m_image->rect(), 12, 12);
-        shade.addRoundedRect(frame, 5, 5);
-        painter.fillPath(shade, QColor(0, 0, 0, 65));
-        painter.setPen(QPen(QColor("#101820"), 6));
-        painter.drawRoundedRect(frame, 5, 5);
-        painter.setPen(QPen(QColor("#ffea35"), 3));
-        painter.drawRoundedRect(frame, 5, 5);
-    }
-    painter.end();
-    m_image->setPixmap(result);
+    m_image->setPixmap(view->instrumentPreview(m_scene, id.toString(), m_image->size(), m_image->devicePixelRatioF()));
 }
 
 bool BindingEditorWidget::eventFilter(QObject* watched, QEvent* event)
@@ -378,7 +342,7 @@ bool BindingEditorWidget::eventFilter(QObject* watched, QEvent* event)
     } else if (event->type() == QEvent::MouseButtonPress && !m_scene.isNull() && currentView()) {
         const auto* mouse = static_cast<QMouseEvent*>(event);
         if (mouse->button() == Qt::LeftButton) {
-            const auto point = overviewTransform().inverted().map(mouse->position());
+            const auto point = currentView()->previewTransform(m_image->size()).inverted().map(mouse->position());
             const auto id = currentView()->componentIdAt(point);
             const int index = m_id->findData(id);
             if (index >= 0 && index != m_id->currentIndex()) {

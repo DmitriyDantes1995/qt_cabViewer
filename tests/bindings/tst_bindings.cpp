@@ -1973,7 +1973,14 @@ void BindingsTest::commonCabinMode()
     QCOMPARE(model->count(Model::Linked), 82);
     QCOMPARE(model->count(Model::Unlinked), 0);
     auto* filters = window.findChild<QButtonGroup*>("inspectFilters");
-    filters->button(Model::Temporary)->click();
+    auto* more = button("inspectMore");
+    QVERIFY(more && more->isVisible() && more->menu());
+    const auto choices = more->menu()->actions();
+    QCOMPARE(choices.size(), 3);
+    auto* sim = choices.last();
+    QVERIFY(sim->isVisible() && sim->text().contains("SIM"));
+    sim->trigger();
+    QCOMPARE(filters->checkedId(), int(Model::Temporary));
     QCOMPARE(model->rowCount(), tests.size());
     filters->button(Model::All)->click();
     const auto selectedSignal = [&] { return table->currentIndex().siblingAtColumn(Model::Signal).data().toString(); };
@@ -2008,8 +2015,28 @@ void BindingsTest::commonCabinMode()
     search->clear();
     views->actions().at(1)->trigger();
     QCOMPARE(table->model()->rowCount(), a->cabView()->channels().dynamic().size());
-    QVERIFY(button("inspectCabin") && !button("inspectCabin")->isChecked());
-    button("inspectCabin")->click();
+    auto* scope = window.findChild<QComboBox*>("inspectCabin");
+    QVERIFY(scope && scope->isVisible());
+    QCOMPARE(scope->count(), 4);
+    QCOMPARE(scope->currentData().toString(), a->viewName());
+    const int rightIndex = scope->findData(b->viewName());
+    QVERIFY(rightIndex > 0);
+    scope->setCurrentIndex(rightIndex);
+    scope->activated(rightIndex);
+    QCOMPARE(selectedView(), b->viewName());
+    QCOMPARE(model->rowCount(), b->cabView()->channels().dynamic().size());
+    QCOMPARE(model->index(0, 0).data(Model::ViewRole).toString(), b->viewName());
+    scope->setCurrentIndex(0);
+    scope->activated(0);
+    QCOMPARE(model->rowCount(), total);
+    const int leftIndex = scope->findData(a->viewName());
+    scope->setCurrentIndex(leftIndex);
+    scope->activated(leftIndex);
+    QCOMPARE(scope->currentData().toString(), a->viewName());
+    QCOMPARE(model->rowCount(), a->cabView()->channels().dynamic().size());
+    capture(&window, "signals-left");
+    scope->setCurrentIndex(0);
+    scope->activated(0);
     QCOMPARE(model->rowCount(), total);
     window.findChild<QAction*>("navPanel")->trigger();
     window.findChild<QAction*>("modeSimulation")->trigger();
@@ -2024,7 +2051,7 @@ void BindingsTest::commonCabinMode()
     b->close();
     QTRY_COMPARE(views->actions().size(), 1);
     QTRY_COMPARE(model->rowCount(), center->channels().dynamic().size());
-    QVERIFY(!button("inspectCabin")->isVisible());
+    QVERIFY(!scope->isVisible());
     QVERIFY(!views->menuAction()->isVisible());
     QVERIFY(!QFile::exists(tmp.filePath("Left.bindings.json")));
     QVERIFY(!QFile::exists(tmp.filePath("Right.bindings.json")));
@@ -2526,7 +2553,7 @@ void BindingsTest::connectionAndDiagnostics()
     QTRY_VERIFY(window.findChild<QLineEdit*>("commandSearch")->hasFocus());
     button("inspectSignals")->click();
     QVERIFY(!window.findChild<PanelInspectorModel*>()->audit());
-    button("inspectDiagnostics")->click();
+    window.findChild<QButtonGroup*>("inspectFilters")->button(PanelInspectorModel::Unlinked)->click();
     capture("issues");
     QCOMPARE(window.width(), 1024);
     QVERIFY(button("inspectPanel")->isEnabled());
@@ -3222,9 +3249,45 @@ void BindingsTest::simulationStartsInIsolationAndRestarts()
     QVERIFY(inspectorTable);
     auto* table = inspectorTable->model();
     QCOMPARE(table->rowCount(), 147);
-    auto* diagnostics = action("inspectDiagnostics");
-    QVERIFY(diagnostics);
-    diagnostics->click();
+    using Model = PanelInspectorModel;
+    for (int col = 0; col < Model::ColumnCount; ++col)
+        QCOMPARE(inspectorTable->isColumnHidden(col), col != Model::Component && col != Model::Signal
+            && col != Model::WireValue && col != Model::PanelValue);
+    QCOMPARE(table->headerData(Model::WireValue, Qt::Horizontal).toString(), QString("Значение"));
+    for (int i = 0; i < Model::FilterCount; ++i)
+        QCOMPARE(filter->button(i)->isVisible(), i == Model::All || i == Model::Errors || i == Model::Unlinked);
+    auto* preview = window.findChild<QLabel*>("signalPreview");
+    QVERIFY(preview && preview->isVisible());
+    QTRY_VERIFY(!preview->pixmap().isNull());
+    const auto current = inspectorTable->currentIndex();
+    const auto selectedImage = preview->pixmap().toImage();
+    const auto next = table->index(1, Model::Component);
+    // Send pointer events through the native window. QWidget's mouseMove overload
+    // only warps the desktop cursor and can hit a different foreground window.
+    const auto moveTo = [&](QWidget* target, const QPoint& point) {
+        QTest::mouseMove(window.windowHandle(), target->mapTo(&window, point));
+    };
+    auto* viewport = inspectorTable->viewport();
+    const auto point = inspectorTable->visualRect(next).center();
+    QCOMPARE(inspectorTable->indexAt(point), next);
+    moveTo(preview, preview->rect().center());
+    QSignalSpy entered(inspectorTable, &QTableView::entered);
+    moveTo(viewport, point);
+    QTRY_VERIFY(!entered.isEmpty());
+    QCOMPARE(entered.last().first().toModelIndex(), next);
+    QTRY_VERIFY(preview->pixmap().toImage() != selectedImage);
+    const auto hoveredImage = preview->pixmap().toImage();
+    QCOMPARE(inspectorTable->currentIndex(), current);
+    capture("signal-hover");
+    moveTo(preview, preview->rect().center());
+    QTRY_COMPARE(preview->pixmap().toImage(), selectedImage);
+    moveTo(viewport, point);
+    QTest::mouseClick(viewport, Qt::LeftButton, Qt::NoModifier, point);
+    moveTo(preview, preview->rect().center());
+    QCOMPARE(inspectorTable->currentIndex(), next);
+    QCOMPARE(preview->pixmap().toImage(), hoveredImage);
+    capture("signal-pinned");
+    filter->button(Model::Unlinked)->click();
     QCOMPARE(table->rowCount(), 65);
     capture("diagnostics");
     filter->button(0)->click();
@@ -3252,6 +3315,12 @@ void BindingsTest::simulationStartsInIsolationAndRestarts()
     QVERIFY(selected.isValid());
     QCOMPARE(inspectorTable->currentIndex(), QModelIndex(selected));
     qInfo() << "Changed panel cells on a single simulation step" << changes.size() << "of" << inspector->rowCount();
+    const auto changed = changes.first().at(0).toModelIndex();
+    inspectorTable->scrollTo(changed, QAbstractItemView::PositionAtCenter);
+    QVERIFY(changed.data(Qt::BackgroundRole).isValid());
+    capture("signal-step");
+    QTRY_VERIFY(!changed.data(Qt::BackgroundRole).isValid());
+    capture("signal-steady");
     filter->button(2)->click();
     QCOMPARE(table->rowCount(), 65);
     filter->button(3)->click();
@@ -3273,6 +3342,12 @@ void BindingsTest::simulationStartsInIsolationAndRestarts()
     search->setText("139.7");
     QCOMPARE(table->rowCount(), 1);
     QCOMPARE(table->index(0, 2).data().toString(), QString("tbl_gears"));
+    auto* metadata = window.findChild<QLabel*>("signalMetadata");
+    QVERIFY(metadata && metadata->isVisible());
+    QVERIFY(metadata->text().contains("139.7"));
+    QVERIFY(metadata->text().contains("0 → Убраны"));
+    QVERIFY(metadata->text().contains("1 → Выпущены"));
+    capture("signal-gear");
     QTest::keyClick(search, Qt::Key_Return);
     QVERIFY(states->isVisible());
     QCOMPARE(states->text(), QString("1, 0"));
@@ -3539,6 +3614,8 @@ void BindingsTest::simulationStartsInIsolationAndRestarts()
     QCOMPARE(detachedTable->model()->rowCount(), 1);
     QCOMPARE(detachedTable->currentIndex().data(Qt::UserRole).toString(), "Su30LandingGear_1");
     QCOMPARE(table->rowCount(), 0); // Main inspector still has its own Errors filter.
+    const auto output = qEnvironmentVariable("PANEL_TEST_OUTPUT");
+    if (!output.isEmpty()) QVERIFY(detached->grab().save(output + "/signals-detached.png"));
     detached->close();
     QTRY_VERIFY(!detached);
     showInspector->trigger();
@@ -4525,7 +4602,7 @@ void BindingsTest::diagnosticsOpenAndRepairBrokenBinding()
     window.findChild<QAction*>("navInspector")->trigger();
     QVERIFY(overview->isChecked());
     button("inspectSignals")->click();
-    button("inspectDiagnostics")->click();
+    window.findChild<QButtonGroup*>("inspectFilters")->button(PanelInspectorModel::Errors)->click();
     auto* table = window.findChild<QTableView*>("signalTable");
     auto* model = table->model();
     QCOMPARE(model->rowCount(), 2);
@@ -4537,9 +4614,12 @@ void BindingsTest::diagnosticsOpenAndRepairBrokenBinding()
         QTest::qWait(60);
         QVERIFY(window.grab().save(out + "/viewer-broken.png"));
     }
-    const auto problem = model->index(0, PanelInspectorModel::Access);
-    const auto width = table->fontMetrics().horizontalAdvance(problem.data().toString());
-    QTRY_VERIFY(table->visualRect(problem).left() + width + 15 < table->viewport()->width());
+    QVERIFY(!table->isColumnHidden(PanelInspectorModel::WireValue));
+    QVERIFY(!table->isColumnHidden(PanelInspectorModel::PanelValue));
+    auto* reason = window.findChild<QLabel*>("signalAdvice");
+    QVERIFY(reason && reason->isVisible());
+    QVERIFY(reason->text().contains(model->index(0, PanelInspectorModel::Access).data().toString()));
+    QTRY_VERIFY(!reason->visibleRegion().isEmpty());
     overview->click();
     QTest::mouseClick(button("overviewEdit"), Qt::LeftButton);
     auto* source = window.findChild<QLabel*>("bindingSource");
@@ -4608,6 +4688,7 @@ void BindingsTest::inspectorUpdatesOnlyChangedCells()
     QCOMPARE(cell(Model::Address), "100");
     QCOMPARE(cell(Model::WireValue), "7");
     QCOMPARE(cell(Model::PanelValue), "7");
+    QVERIFY(!model.index(0, Model::WireValue).data(Qt::BackgroundRole).isValid());
     QPersistentModelIndex saved = model.index(0, Model::Component);
     QSignalSpy resets(&model, &QAbstractItemModel::modelReset);
     QSignalSpy changes(&model, &QAbstractItemModel::dataChanged);
@@ -4626,6 +4707,13 @@ void BindingsTest::inspectorUpdatesOnlyChangedCells()
     const auto both = changes.takeFirst();
     QCOMPARE(both.at(0).toModelIndex(), model.index(0, Model::WireValue));
     QCOMPARE(both.at(1).toModelIndex(), model.index(0, Model::PanelValue));
+    QVERIFY(model.index(0, Model::WireValue).data(Qt::BackgroundRole).isValid());
+    QVERIFY(model.index(0, Model::PanelValue).data(Qt::BackgroundRole).isValid());
+    QTest::qWait(1000);
+    model.refresh();
+    QVERIFY(!model.index(0, Model::WireValue).data(Qt::BackgroundRole).isValid());
+    QVERIFY(!model.index(0, Model::PanelValue).data(Qt::BackgroundRole).isValid());
+    changes.clear();
     QVERIFY(view.setObjectCustomProperty("lamp", "value", 13));
     model.refresh();
     QCOMPARE(changes.size(), 1);
@@ -4634,6 +4722,8 @@ void BindingsTest::inspectorUpdatesOnlyChangedCells()
     QCOMPARE(panel.at(1).toModelIndex(), model.index(0, Model::PanelValue));
     QCOMPARE(cell(Model::WireValue), "11");
     QCOMPARE(cell(Model::PanelValue), "13");
+    QVERIFY(!model.index(0, Model::WireValue).data(Qt::BackgroundRole).isValid());
+    QVERIFY(model.index(0, Model::PanelValue).data(Qt::BackgroundRole).isValid());
     QCOMPARE(resets.size(), 0);
     QVERIFY(saved.isValid());
 

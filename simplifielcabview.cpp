@@ -3,6 +3,8 @@
 #include "bindingmanager.h"
 #include "scenefile.h"
 #include <QImageReader>
+#include <QPainter>
+#include <QPainterPath>
 #include <QMetaMethod>
 #include <QHelpEvent>
 #include <QToolTip>
@@ -1121,6 +1123,44 @@ QImage SimplifiedCabView::scenePreview() const
     }
     m_rootItem->setProperty("previewing", false);
     return image;
+}
+
+QTransform SimplifiedCabView::previewTransform(const QSize& size) const
+{
+    const auto scene = sceneSize();
+    const auto area = QRect(QPoint(), size).adjusted(10, 10, -10, -10);
+    const auto scale = qMin(double(area.width()) / scene.width(), double(area.height()) / scene.height());
+    QTransform transform;
+    transform.translate((size.width() - scene.width() * scale) / 2,
+                        (size.height() - scene.height() * scale) / 2);
+    return transform.scale(scale, scale);
+}
+
+QPixmap SimplifiedCabView::instrumentPreview(const QImage& image, const QString& id, const QSize& size, qreal ratio) const
+{
+    const auto transform = previewTransform(size);
+    QPixmap result(size * ratio);
+    result.setDevicePixelRatio(ratio);
+    result.fill(Qt::transparent);
+    QPainter painter(&result);
+    painter.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+    const auto scene = transform.mapRect(QRectF(QPointF(), sceneSize()));
+    painter.drawImage(scene, image);
+    const auto bounds = componentBounds(id);
+    if (!bounds.isEmpty()) {
+        // Keep even the smallest lamp visible at fit-to-window scale.
+        const auto frame = transform.mapRect(bounds).adjusted(-6, -6, 6, 6);
+        QPainterPath shade;
+        shade.addRoundedRect(QRect(QPoint(), size), 12, 12);
+        shade.addRoundedRect(frame, 5, 5);
+        painter.fillPath(shade, QColor(0, 0, 0, 65));
+        painter.setPen(QPen(QColor("#101820"), 6));
+        painter.drawRoundedRect(frame, 5, 5);
+        painter.setPen(QPen(QColor("#ffea35"), 3));
+        painter.drawRoundedRect(frame, 5, 5);
+    }
+    painter.end();
+    return result;
 }
 
 void SimplifiedCabView::fitPanel()

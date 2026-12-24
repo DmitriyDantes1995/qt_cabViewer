@@ -25,7 +25,6 @@ signals:
 
 private:
     bool eventFilter(QObject* watched, QEvent* event) override;
-    QTransform overviewTransform() const;
     void refreshOverview(int previewIndex = -1);
     void loadObjects(const QString& id, const QString& property);
     void loadProperties(const QString& property);

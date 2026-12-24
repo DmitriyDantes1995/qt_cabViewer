@@ -2,6 +2,7 @@
 
 #include "bindingmanager.h"
 #include <QAbstractTableModel>
+#include <QElapsedTimer>
 #include <QPointer>
 #include <array>
 
@@ -13,7 +14,7 @@ class PanelInspectorModel final : public QAbstractTableModel {
 public:
     enum Column { Component, Property, Signal, Address, WireValue, PanelValue, Access, Panel, ColumnCount };
     enum Filter { All, Linked, Unlinked, Writable, Errors, Diagnostics, Temporary, FilterCount };
-    enum Role { IdentityRole = Qt::UserRole, OnPanelRole, AdviceRole, ViewRole };
+    enum Role { IdentityRole = Qt::UserRole, OnPanelRole, AdviceRole, ViewRole, ErrorRole, TypeRole, ConversionRole };
 
     explicit PanelInspectorModel(ModelDataBridge* bridge, QObject* parent = nullptr);
     int rowCount(const QModelIndex& parent = {}) const override;
@@ -51,7 +52,8 @@ private:
         bool onPanel = false;
         bool hasSource = false;
         PropertyBinding binding;
-        QString advice, valueIssue;
+        QString advice, valueIssue, type, conversion;
+        QElapsedTimer wireHighlight, panelHighlight;
         bool checkValue = false;
         QVariant raw, actual;
     };

@@ -29,6 +29,10 @@ int PanelInspectorModel::columnCount(const QModelIndex& parent) const
 
 QVariant PanelInspectorModel::headerData(int section, Qt::Orientation orientation, int role) const
 {
+    if (!m_audit && orientation == Qt::Horizontal && role == Qt::ToolTipRole) {
+        if (section == WireValue) return tr("Значение из ячейки модели. Прочерк означает отсутствие данных.");
+        if (section == PanelValue) return tr("Текущее показание прибора в кабине");
+    }
     if (orientation != Qt::Horizontal || role != Qt::DisplayRole)
         return QAbstractTableModel::headerData(section, orientation, role);
     if (section == Access && (m_category == Diagnostics || m_category == Errors))
@@ -37,6 +41,10 @@ QVariant PanelInspectorModel::headerData(int section, Qt::Orientation orientatio
         if (section == WireValue) return tr("Тип RMP");
         if (section == PanelValue) return tr("Коды / масштаб");
         if (section == Access) return tr("Доступ к РАНЕТ");
+    } else {
+        if (section == Component) return tr("Прибор");
+        if (section == Signal) return tr("Сигнал");
+        if (section == WireValue) return tr("Значение");
     }
     static const QStringList captions { tr("Компонент"), tr("Свойство"), tr("Сигнал РАНЕТ"), tr("Байт.бит"),
         tr("В ячейке"), tr("На панели"), tr("Доступ по привязке"), tr("Панель") };
@@ -58,12 +66,27 @@ QVariant PanelInspectorModel::data(const QModelIndex& index, int role) const
         return row.view->scenePath();
     if (role == Qt::ToolTipRole)
         return col == Component ? row.id : col == Property ? row.key : col == Signal ? row.description : text;
-    if (role == IdentityRole && (col == Component || col == Property))
-        return col == Component ? row.id : row.key;
+    if (role == IdentityRole) {
+        if (col == Component) return row.id;
+        if (col == Property) return row.key;
+        if (col == Signal) return row.cells[Signal];
+    }
     if (role == AdviceRole)
         return row.valueIssue.isEmpty() ? row.advice : row.valueIssue + tr(" · Проверьте карту и коды положений.");
     if (role == OnPanelRole)
         return row.onPanel;
+    if (role == ErrorRole)
+        return row.matches[Errors];
+    if (role == TypeRole)
+        return row.type;
+    if (role == ConversionRole)
+        return row.conversion;
+    if (role == Qt::BackgroundRole && ((col == WireValue && row.wireHighlight.isValid())
+        || (col == PanelValue && row.panelHighlight.isValid()))) {
+        QColor color(m_colors.value("success").toString());
+        color.setAlpha(55);
+        return color;
+    }
     if (role == Qt::ForegroundRole && col == Access)
         return QColor(m_colors.value(row.valueIssue.isEmpty() ? row.tone : "error").toString());
     return {};
@@ -257,24 +280,40 @@ void PanelInspectorModel::rebuild()
         else if (error)
             row.advice = issue + (field ? tr(" · Проверьте сигнал и преобразование.")
                                         : tr(" · Удалите устаревшую привязку или восстановите компонент."));
-        if (m_audit && row.hasSource) {
+        if (row.hasSource) {
             const auto type = meta.value("type").toString();
-            row.cells[WireValue] = type == "bit" ? tr("%1 бит").arg(meta.value("bitLength").toInt()) : type;
+            row.type = type == "bit" ? tr("%1 бит").arg(meta.value("bitLength").toInt()) : type;
             QStringList codes;
             const auto& table = binding.rawCodes.isEmpty() ? binding.states : binding.rawCodes;
             for (int code : table)
                 codes.append(QString::number(code));
-            row.cells[PanelValue] = !codes.isEmpty() ? codes.join(", ")
+            const auto mapping = !codes.isEmpty() ? codes.join(", ")
                 : binding.scale == 1 ? tr("Напрямую") : tr("× %1").arg(binding.scale, 0, 'g', 8);
+            row.conversion = mapping;
+            if (!binding.states.isEmpty()) {
+                const auto* channel = view->channels().find(id, key);
+                QStringList positions;
+                for (int code = 0; code < binding.states.size(); ++code) {
+                    const auto value = binding.toComponent(code);
+                    positions << tr("%1 → %2").arg(code).arg(channel ? channel->label(value) : value.toString());
+                }
+                row.conversion = positions.join("    ");
+            } else if (!binding.rawCodes.isEmpty()) {
+                row.conversion = tr("Коды АЦП — %1").arg(mapping);
+            }
+            if (m_audit) {
+                row.cells[WireValue] = row.type;
+                row.cells[PanelValue] = mapping;
+            }
+        }
+        if (m_audit && row.hasSource) {
             const auto address = row.cells[Address];
             const auto shared = addresses.value(address);
             const auto model = meta.value("modelIndex").toInt();
             const auto detail = tr("%1 · %2 · %3 · %4")
                 .arg(meta.value("rmpFileName").toString(),
                      model < 0 ? tr("индекс не указан") : tr("модель %1").arg(model),
-                     row.cells[WireValue], !binding.states.isEmpty() ? tr("положения от кода 0 — %1").arg(row.cells[PanelValue])
-                        : !binding.rawCodes.isEmpty() ? tr("коды АЦП — %1").arg(row.cells[PanelValue])
-                        : row.cells[PanelValue]);
+                     row.type, row.conversion);
             if (!error) {
                 row.advice = detail;
                 m_testWrites += binding.testWrite;
@@ -382,8 +421,24 @@ void PanelInspectorModel::updateValues(bool notify)
             panelChanged = text != row.cells[PanelValue];
             row.cells[PanelValue] = text;
         }
-        if (notify && (wireChanged || panelChanged))
-            emit dataChanged(index(i, wireChanged ? WireValue : PanelValue),
-                index(i, panelChanged ? PanelValue : WireValue), { Qt::DisplayRole, Qt::ToolTipRole });
+        // Expire the two highlights independently on the regular inspector refresh.
+        const auto updateHighlight = [notify](QElapsedTimer& timer, bool changed) {
+            if (!notify) {
+                timer.invalidate();
+                return false;
+            }
+            if (changed)
+                timer.start();
+            else if (timer.isValid() && timer.hasExpired(650))
+                timer.invalidate();
+            else
+                return false;
+            return true;
+        };
+        const bool wire = updateHighlight(row.wireHighlight, wireChanged);
+        const bool panel = updateHighlight(row.panelHighlight, panelChanged);
+        if (wire || panel)
+            emit dataChanged(index(i, wire ? WireValue : PanelValue),
+                index(i, panel ? PanelValue : WireValue), { Qt::DisplayRole, Qt::ToolTipRole, Qt::BackgroundRole });
     }
 }

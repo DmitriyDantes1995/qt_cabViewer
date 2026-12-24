@@ -60,6 +60,8 @@ public:
     QString componentIdAt(const QPointF& documentPoint) const;
     void setMarkers(bool showAll);
     QImage scenePreview() const;
+    QTransform previewTransform(const QSize& size) const;
+    QPixmap instrumentPreview(const QImage& scene, const QString& id, const QSize& size, qreal ratio) const;
     void fitPanel();
     void changeZoom(double factor);
     int zoomPercent() const { return qRound(100 * m_zoom / m_fitZoom); }

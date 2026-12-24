@@ -224,6 +224,7 @@ MainWindow::MainWindow(QWidget* parent, const Simulation& simulation)
         }
         return true;
     };
+    connect(m_inspector, &PanelInspectorWidget::viewRequested, this, selectPanel);
     // Selecting another panel can rebuild the list that owns the clicked action.
     connect(m_inspector, &PanelInspectorWidget::panelRequested, this,
         [selectPanel, showInstrument](QString id, QString key, const QString& name) {
