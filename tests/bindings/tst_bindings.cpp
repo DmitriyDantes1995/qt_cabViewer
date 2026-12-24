@@ -374,6 +374,10 @@ void BindingsTest::constructorPreviewUsesItsOwnSceneAndLibrary()
     DismissSceneErrors errors;
     {
         MainWindow window(nullptr, {scene, library, ":/debug/import/ModelKab.rmp"});
+        // F6 opens the live panel first. Capturing a hidden project preview here
+        // initializes a separate graphics context before the window is shown.
+        auto* preview = window.findChild<QLabel*>("scenePreview");
+        QVERIFY(preview && preview->pixmap().isNull());
         window.show();
         auto *view = window.findChild<SimplifiedCabView*>();
         auto *bridge = window.findChild<ModelDataBridge*>();

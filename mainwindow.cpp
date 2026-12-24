@@ -838,7 +838,9 @@ void MainWindow::rebuildComponents()
     m_count->setText(tr("Компонентов %1   ·   Свойств %2").arg(ids.size()).arg(view->channels().dynamic().size()));
     selectComponent(ids.contains(m_id) ? m_id : ids.value(0), ids.contains(m_id) ? m_key : QString());
     view->setMarkers(m_mark->isChecked());
-    if (m_pages->currentIndex() == Files)
+    // Files is the default stack page during startup. Reading the Quick framebuffer
+    // before the main window is shown can leave the live panel black on the GPU.
+    if (isVisible() && m_pages->currentIndex() == Files)
         updatePreview();
     updateAccess();
 }
