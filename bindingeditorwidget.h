@@ -13,11 +13,13 @@ public:
     void edit(const QString& view, const QString& id, const QString& property = {});
     void refreshValue();
 
-    QLineEdit* searchField() const { return m_search; }
+    void chooseSource();
+    void setMapState(bool loading, bool available, const QString& error);
 signals:
     void saveRequested(BindingManager* document, const PropertyBinding& binding);
     void removeRequested(BindingManager* document, const QString& id, const QString& property);
     void inspectRequested();
+    void mapRequested();
     void panelRequested();
     void selected(const QString& view, const QString& id, const QString& prop);
 
@@ -25,17 +27,19 @@ private:
     void loadObjects(const QString& id, const QString& property);
     void loadProperties(const QString& property);
     void loadBinding();
-    void filterSources(const QString& preferred);
-    PropertyBinding draft(QString& error) const;
+    void updateDraft();
+    PropertyBinding readFields(QString& error) const;
     SimplifiedCabView* currentView() const;
 
     ModelDataBridge* m_bridge;
     BindingManager* manager() const { return m_bridge->bindingsForView(currentView()); }
-    QComboBox *m_view, *m_id, *m_property, *m_file, *m_source;
-    QLineEdit *m_search, *m_states, *m_scale, *m_rawCodes;
+    QComboBox *m_view, *m_id, *m_property;
+    QLineEdit *m_states, *m_scale, *m_rawCodes;
     class QFormLayout* m_conversion;
-    QLabel *m_image, *m_title, *m_identity, *m_actual;
-    QLabel *m_description, *m_value, *m_preview, *m_path;
-    QPushButton *m_remove, *m_save;
-    QVariantList m_sources;
+    QWidget* m_parameters;
+    QLabel *m_image, *m_identity, *m_actual;
+    QLabel *m_source, *m_description, *m_status, *m_value, *m_preview, *m_address, *m_path;
+    QPushButton *m_map, *m_pick, *m_remove, *m_reset, *m_save;
+    PropertyBinding m_draft;
+    QString m_catalogError;
 };

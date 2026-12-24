@@ -34,8 +34,6 @@ QLabel#connectionHint { color: @foreground@; font-size: 10pt; }
 QCheckBox#isolated { font-size: 11pt; font-weight: 600; spacing: 8px; }
 QLabel#subheading { font-size: 10pt; font-weight: 600; }
 QLabel#liveCell { font-size: 11pt; font-weight: 600; color: @link@; }
-QLabel#bindingPreview { color: @link@; }
-QLabel#bindingPreview[invalid="true"], QPushButton#removeBinding { color: @error@; }
 QPushButton, QToolButton, QComboBox, QLineEdit, QSpinBox, QDoubleSpinBox {
     background: @card@; border: 1px solid @outline@; border-radius: 5px;
     padding: 4px 10px; min-height: 22px;
@@ -174,16 +172,46 @@ QPushButton[launch="true"] QLabel#launchArrow:disabled { color: @muted@; }
 /* Component selection and signal diagnostics */
 QFrame#instrumentCard { background: @base@; border: 1px solid @outline@; border-radius: 9px; }
 QFrame#side QFrame#instrumentCard { background: @card@; }
-QLabel#instrumentHeading, QLabel#signalHeading, QLabel#checkHeading { font-size: 13pt; font-weight: 600; }
+QLabel#instrumentReadout { font-size: 13pt; font-weight: 700; }
+QLabel#instrumentPurpose, QLabel#instrumentSignal { color: @muted@; font-size: 10pt; }
+QLabel#instrumentValue { color: @read@; font-size: 11pt; font-weight: 600; }
+QLabel#inspectSelection { color: @muted@; }
+
+/* An instrument and its signal form one link. */
+QFrame#bindingInstrument, QFrame#bindingSignal {
+    background: @surface@; border: 1px solid @outline@; border-radius: 12px;
+}
+QFrame#bindingInstrument { border-top: 3px solid @links@; }
+QFrame#bindingSignal { border-top: 3px solid @read@; }
+QLabel#bindingLink { background: #a4cafa; border-radius: 19px; }
+QLabel#instrumentHeading, QLabel#signalHeading { min-height: 38px; font-size: 14pt; font-weight: 700; }
 QLabel#instrumentHeading { color: @links@; }
 QLabel#signalHeading { color: @read@; }
-QLabel#checkHeading { color: @simulation@; }
-QLabel#bindingTitle, QLabel#instrumentReadout { font-size: 13pt; font-weight: 700; }
-QLabel#instrumentPurpose, QLabel#instrumentSignal { color: @muted@; font-size: 10pt; }
-QLabel#bindingActual, QLabel#instrumentValue { color: @read@; font-size: 11pt; font-weight: 600; }
-QLabel#bindingImage { background: @workspace@; border-radius: 6px; color: @muted@; }
-QLabel#bindingIdentity, QLabel#bindingAddress, QLabel#inspectSelection { color: @muted@; }
-QLabel#bindingPreview { font-weight: 600; font-size: 11pt; }
+QWidget#bindingEditor QPushButton, QDialog QPushButton#pickSource { min-height: 24px; padding: 6px 14px; font-weight: 600; }
+QWidget#bindingEditor QComboBox { min-height: 26px; }
+QWidget#bindingEditor QComboBox#bindingObject { font-size: 12pt; font-weight: 600; }
+QLabel#bindingImage { background: @workspace@; border-radius: 8px; color: @muted@; }
+QLabel#bindingIdentity, QLabel#bindingAddress { color: @muted@; }
+QLabel#bindingActual, QLabel#bindingValue { color: @read@; font-size: 11pt; font-weight: 600; }
+QLabel#bindingSource { font-size: 15pt; font-weight: 700; }
+QLabel#bindingDescription { font-size: 11pt; }
+QLabel#bindingStatus { color: @muted@; font-size: 11pt; }
+QLabel#bindingStatus[state="edited"] { color: @write@; font-weight: 600; }
+QLabel#bindingStatus[state="saved"] { color: @simulation@; font-weight: 600; }
+QLabel#bindingStatus[state="error"], QPushButton#removeBinding { color: @error@; }
+QLabel#bindingPreview { color: @foreground@; font-size: 10pt; font-weight: 600; }
+QWidget#bindingEditor QPushButton#chooseSignal:enabled {
+    background: rgba(67,145,250,0.12); color: @read@; border-color: @read@;
+}
+QWidget#bindingEditor QPushButton#chooseSignal:hover { background: rgba(67,145,250,0.24); }
+QWidget#bindingEditor QPushButton#bindingDetails {
+    padding-left: 6px; background: transparent; border-color: transparent;
+}
+QWidget#bindingEditor QPushButton#bindingDetails:hover { background: @hover@; }
+QWidget#bindingEditor QPushButton#bindingDetails:focus { border-color: @link@; }
+QLineEdit#sourceSearch { min-height: 30px; font-size: 11pt; }
+QTableWidget#sourceResults::item { padding: 5px 8px; }
+
 QPushButton#inspectEdit { color: @links@; background: rgba(161,117,242,0.12); font-weight: 600; border-color: rgba(161,117,242,0.45); }
 QPushButton#inspectPanel { color: @simulation@; border-color: rgba(26,186,141,0.4); background: rgba(26,186,141,0.10); }
 QPushButton#inspectPanel:hover, QPushButton#inspectEdit:hover { background: @hover@; border-color: @link@; }

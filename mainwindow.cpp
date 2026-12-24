@@ -172,6 +172,7 @@ MainWindow::MainWindow(QWidget* parent, const Simulation& simulation)
         m_applyMessage.clear();
         updateAccess();
     });
+    connect(m_bindingEditor, &BindingEditorWidget::mapRequested, this, &MainWindow::chooseMaps);
     connect(m_bindingEditor, &BindingEditorWidget::saveRequested, this, [this](BindingManager* document, const PropertyBinding& b) {
         if (!document || document != activeBindings())
             return;
@@ -340,9 +341,7 @@ void MainWindow::setupRanet()
                 m_catalogStatus->setToolTip(paths.join('\n'));
             }
             updateAccess();
-            if (m_pages->currentIndex() == Bindings)
-                openBindingEditor();
-            if (!error.isEmpty())
+            if (!error.isEmpty() && m_pages->currentIndex() != Bindings)
                 showPage(Files);
         });
     m_ranetThread->start();
@@ -682,7 +681,9 @@ void MainWindow::updateStatus()
     if (m_pages->currentIndex() == Diagnostics)
         m_selfCheck->setContext(activeView(), m_ranetModelIndexSpinBox->value(), available && !m_loading);
     m_modeButton->setVisible(loaded && panel);
-    m_footer->setVisible(m_pages->currentIndex() == Bindings || (!multiple && m_pages->currentIndex() == Diagnostics));
+    m_footer->setVisible(!multiple && m_pages->currentIndex() == Diagnostics);
+    if (m_pages->currentIndex() == Bindings)
+        m_bindingEditor->setMapState(m_loading, available, m_catalogError);
     updateProject();
     const auto selectedMode = choosing ? startMode : mode;
     const bool selected = choosing || sim || m_connected;

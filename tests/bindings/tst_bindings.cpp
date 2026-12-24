@@ -4,6 +4,7 @@
 #include <QFrame>
 #include <QDragEnterEvent>
 #include <QMimeData>
+#include <QFileDialog>
 #include <QButtonGroup>
 #include <QJSValue>
 #include <QtMath>
@@ -256,6 +257,7 @@ private slots:
     void rejectedPropertyWriteIsNotSuccessfulDelivery();
     void portableLibraryOverridesSharedSettings();
     void componentNavigation();
+    void bindingsLoadMapInPlace();
     void projectGuidesFirstRun();
     void projectShowsMapErrorWithFilesCollapsed();
     void operatorModes();
@@ -468,6 +470,115 @@ void BindingsTest::constructorAppliesOnlySavedValidPreview()
     QVERIFY(!bridge->latestSnapshot().hasData());
 }
 
+void BindingsTest::bindingsLoadMapInPlace()
+{
+    IsolatedSettings isolated;
+    QVERIFY(isolated.valid());
+    QTemporaryDir dir;
+    const auto invalid = dir.filePath("Broken.rmp");
+    QVERIFY(writeFile(invalid, "broken"));
+    const QString scene = QStringLiteral(TEST_WORKSPACE_ROOT "/confJson/Su27.json");
+    MainWindow window(nullptr, {scene, QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary"), {}});
+    window.resize(1378, 795);
+    window.show();
+    const auto out = qEnvironmentVariable("PANEL_TEST_OUTPUT");
+    const auto capture = [&](const QString& name) {
+        QTest::qWait(100);
+        if (!out.isEmpty()) QVERIFY(window.grab().save(out + "/" + name + ".png"));
+    };
+    const auto button = [&](const char* name) { return window.findChild<QPushButton*>(name); };
+    auto* nav = window.findChild<QAction*>("navBindings");
+    nav->trigger();
+    auto* file = button("bindingMap");
+    auto* signal = window.findChild<QLabel*>("bindingSource");
+    auto* status = window.findChild<QLabel*>("bindingStatus");
+    auto* states = window.findChild<QLineEdit*>("bindingStates");
+    QVERIFY(file && signal && status && states && file->isVisible() && file->isEnabled());
+    QCOMPARE(signal->text(), QString("tbl_gears"));
+    QVERIFY(!window.findChild<QComboBox*>("bindingScene")->isVisible());
+    QVERIFY(!states->isVisible() && !button("saveBinding")->isVisible());
+    QVERIFY(!status->text().contains("Не найден"));
+    capture("binding-no-map");
+
+    const bool nativeDisabled = QCoreApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+    QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    const auto restore = qScopeGuard([&] { QCoreApplication::setAttribute(Qt::AA_DontUseNativeDialogs, nativeDisabled); });
+    const auto pickMap = [&](const QString& path) {
+        bool seen = false;
+        QTimer timer;
+        connect(&timer, &QTimer::timeout, &window, [&] {
+            auto* dialog = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+            if (!dialog) return;
+            if (seen) {
+                dialog->reject();
+                return;
+            }
+            seen = true;
+            dialog->setFocus();
+            dialog->selectFile(path);
+            QCOMPARE(dialog->selectedFiles(), QStringList{path});
+            QMetaObject::invokeMethod(dialog, "accept");
+        });
+        timer.start(100);
+        QTest::mouseClick(file, Qt::LeftButton);
+        QVERIFY(seen);
+    };
+    pickMap(invalid);
+    QTRY_VERIFY(status->text().contains("Broken.rmp"));
+    QVERIFY(nav->isChecked() && file->isVisible());
+    capture("binding-map-error");
+    pickMap(QStringLiteral(TEST_MODEL_KAB));
+    QTRY_VERIFY(button("chooseSignal")->isVisible());
+    QCOMPARE(signal->text(), QString("tbl_gears"));
+    QVERIFY(nav->isChecked() && !file->isVisible() && !states->isVisible());
+    QVERIFY(!button("saveBinding")->isVisible());
+    capture("binding-ready");
+
+    window.activateWindow();
+    QTRY_VERIFY(window.isActiveWindow());
+    QTest::keyClick(&window, Qt::Key_F, Qt::ControlModifier);
+    QTRY_VERIFY(QApplication::activeModalWidget());
+    auto* dialog = QApplication::activeModalWidget();
+    auto* search = dialog->findChild<QLineEdit*>("sourceSearch");
+    auto* table = dialog->findChild<QTableWidget*>("sourceResults");
+    QVERIFY(search && table && search->isVisible());
+    QVERIFY(!dialog->findChild<QComboBox*>("sourceFile")->isVisible());
+    search->setText("no_such_signal");
+    QVERIFY(!button("pickSource")->isEnabled());
+    search->setText("139.7");
+    QTRY_VERIFY(button("pickSource")->isEnabled());
+    QCOMPARE(table->item(table->currentRow(), 0)->text(), QString("tbl_gears"));
+    search->setText("шасси");
+    QTest::qWait(80);
+    if (!out.isEmpty()) QVERIFY(dialog->grab().save(out + "/binding-picker.png"));
+    search->setText("rst_psrpowertp");
+    QCOMPARE(signal->text(), QString("tbl_gears"));
+    QTest::keyClick(dialog, Qt::Key_Escape);
+    QTRY_VERIFY(!QApplication::activeModalWidget());
+    QCOMPARE(signal->text(), QString("tbl_gears"));
+    QVERIFY(!button("saveBinding")->isVisible());
+    window.resize(1024, 710);
+    QTest::mouseClick(button("bindingDetails"), Qt::LeftButton);
+    QVERIFY(states->isVisible());
+    QTest::qWait(100);
+    const auto position = states->mapTo(&window, QPoint());
+    states->setFocus();
+    QTest::keyClick(states, Qt::Key_End);
+    QTest::keyClicks(states, ",1");
+    QVERIFY(button("resetBinding")->isVisible() && !button("saveBinding")->isEnabled());
+    QTest::keyClick(states, Qt::Key_Backspace);
+    QTest::keyClick(states, Qt::Key_Backspace);
+    QVERIFY(!button("resetBinding")->isVisible() && !button("saveBinding")->isVisible());
+    states->selectAll();
+    QTest::keyClicks(states, "0, 1");
+    QVERIFY(button("saveBinding")->isVisible() && button("saveBinding")->isEnabled());
+    capture("binding-edited");
+    QCOMPARE(states->mapTo(&window, QPoint()), position);
+    QTest::mouseClick(button("resetBinding"), Qt::LeftButton);
+    QCOMPARE(states->text(), QString("1, 0"));
+    QVERIFY(!button("saveBinding")->isVisible());
+}
+
 void BindingsTest::componentNavigation()
 {
     IsolatedSettings isolated;
@@ -491,15 +602,14 @@ void BindingsTest::componentNavigation()
     auto* object = window.findChild<QComboBox*>("bindingObject");
     auto* property = window.findChild<QComboBox*>("bindingProperty");
     auto* thumbnail = window.findChild<QLabel*>("bindingImage");
-    auto* title = window.findChild<QLabel*>("bindingTitle");
     auto* value = window.findChild<QLabel*>("bindingActual");
-    QVERIFY(object && property && thumbnail && title && value);
+    QVERIFY(object && property && thumbnail && value);
     QVERIFY(!thumbnail->pixmap().isNull());
     const auto gear = thumbnail->pixmap().cacheKey();
     object->setCurrentIndex(object->findData("FaultAnnunciator_14"));
     object->activated(object->currentIndex());
     QCOMPARE(property->currentData().toString(), QString("m_value"));
-    QVERIFY(title->text().contains("LIMIT"));
+    QVERIFY(object->currentText().contains("LIMIT"));
     QVERIFY(!thumbnail->pixmap().isNull() && thumbnail->pixmap().cacheKey() != gear);
     QVERIFY(!value->text().isEmpty());
     QCOMPARE(view->highlightedObjectId(), QString("FaultAnnunciator_14"));
@@ -2804,12 +2914,16 @@ void BindingsTest::simulationStartsInIsolationAndRestarts()
     capture("bindings");
     auto* states = window.findChild<QLineEdit*>("bindingStates");
     auto* save = action("saveBinding");
-    QVERIFY(states && save && save->isEnabled());
+    QVERIFY(states && save && !save->isVisible() && !states->isVisible());
+    QTest::mouseClick(action("bindingDetails"), Qt::LeftButton);
+    QVERIFY(states->isVisible());
     QCOMPARE(states->text(), QString("1, 0"));
     states->setText("1, 1");
-    QVERIFY(!save->isEnabled());
-    states->setText("1, 0");
+    QVERIFY(save->isVisible() && !save->isEnabled());
+    states->setText("0, 1");
     QVERIFY(save->isEnabled());
+    states->setText("1, 0");
+    QVERIFY(!save->isVisible());
     window.findChild<QAction*>("navInspector")->trigger();
     capture("inspector");
     auto* filter = window.findChild<QButtonGroup*>("inspectFilters");
@@ -3161,6 +3275,13 @@ void BindingsTest::simulationStartsInIsolationAndRestarts()
     QVERIFY(object);
     object->setCurrentIndex(object->findData("Su30LandingGear_1"));
     object->activated(object->currentIndex());
+    if (!action("bindingDetails")->isChecked())
+        QTest::mouseClick(action("bindingDetails"), Qt::LeftButton);
+    states->setText("0, 1");
+    QVERIFY(save->isEnabled());
+    save->click();
+    QVERIFY(!save->isVisible());
+    states->setText("1, 0");
     QVERIFY(save->isEnabled());
     save->click();
     BindingManager restored;
@@ -3172,6 +3293,9 @@ void BindingsTest::simulationStartsInIsolationAndRestarts()
     object->activated(object->currentIndex());
     auto* adc = window.findChild<QLineEdit*>("bindingRawCodes");
     QCOMPARE(adc->text(), QString("0, 32768, 39321, 45875, 52428, 58982, 65535"));
+    if (!action("bindingDetails")->isChecked())
+        QTest::mouseClick(action("bindingDetails"), Qt::LeftButton);
+    QVERIFY(adc->isVisible());
     capture("gain-config");
     auto* codes = window.findChild<QLabel*>("bindingPreview");
     QVERIFY(codes && codes->text().contains("65535"));
@@ -3179,6 +3303,9 @@ void BindingsTest::simulationStartsInIsolationAndRestarts()
     const auto correct = adc->text();
     adc->setText("0, 100, 100");
     QVERIFY(!save->isEnabled());
+    adc->setText(QString(correct).replace("32768", "32767"));
+    QVERIFY(save->isEnabled());
+    save->click();
     adc->setText(correct);
     QVERIFY(save->isEnabled());
     save->click();
@@ -4106,14 +4233,30 @@ void BindingsTest::diagnosticsOpenAndRepairBrokenBinding()
     const auto width = table->fontMetrics().horizontalAdvance(problem.data().toString());
     QTRY_VERIFY(table->visualRect(problem).left() + width + 15 < table->viewport()->width());
     button("inspectEdit")->click();
-    auto* source = window.findChild<QComboBox*>("bindingSource");
-    QCOMPARE(source->currentData().toString(), "bad_signal");
+    auto* source = window.findChild<QLabel*>("bindingSource");
+    QVERIFY(source);
+    QCOMPARE(source->text(), QString("bad_signal"));
     QVERIFY(!button("saveBinding")->isEnabled());
-    const int row = source->findData("tbl_gears");
-    QVERIFY(row >= 0);
-    source->setCurrentIndex(row);
-    source->activated(row);
+    QTest::mouseClick(button("chooseSignal"), Qt::LeftButton);
+    QTRY_VERIFY(QApplication::activeModalWidget());
+    auto* search = QApplication::activeModalWidget()->findChild<QLineEdit*>("sourceSearch");
+    QVERIFY(search);
+    search->setText("tbl_gears");
+    // tbl_gears_kab2 also matches. Select the intended row explicitly.
+    QVERIFY(!button("pickSource")->isEnabled());
+    auto* results = QApplication::activeModalWidget()->findChild<QTableWidget*>("sourceResults");
+    QVERIFY(results);
+    const auto matches = results->findItems("tbl_gears", Qt::MatchExactly);
+    QCOMPARE(matches.size(), 1);
+    auto* item = matches.first();
+    QTRY_VERIFY(!results->visualItemRect(item).isEmpty());
+    QTest::mouseClick(results->viewport(), Qt::LeftButton, Qt::NoModifier, results->visualItemRect(item).center());
+    QVERIFY(button("pickSource")->isEnabled());
+    QTest::mouseClick(button("pickSource"), Qt::LeftButton);
+    QTRY_VERIFY(!QApplication::activeModalWidget());
+    QCOMPARE(source->text(), QString("tbl_gears"));
     QVERIFY(button("saveBinding")->isEnabled());
+    QVERIFY(readFile(bindings).contains("bad_signal"));
     button("saveBinding")->click();
     window.findChild<QAction*>("navInspector")->trigger();
     QTRY_COMPARE(model->rowCount(), 1);

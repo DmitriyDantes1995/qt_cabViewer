@@ -368,7 +368,7 @@ void MainWindow::setupUi()
     };
     addForm(filesPage());
     m_pages->addWidget(panelPage(panelTools));
-    addForm(m_bindingEditor = new BindingEditorWidget(m_bridge, this));
+    addForm(m_bindingEditor = new BindingEditorWidget(m_bridge, this), 1100);
     m_selfCheck = new SelfCheckWidget(m_bridge);
     m_pages->addWidget(m_inspector = new PanelInspectorWidget(m_bridge, m_pages, m_selfCheck));
     auto* find = new QShortcut(QKeySequence::Find, this);
@@ -379,7 +379,7 @@ void MainWindow::setupUi()
             m_toggle->setChecked(true);
             field = m_search;
             break;
-        case Bindings: field = m_bindingEditor->searchField(); break;
+        case Bindings: m_bindingEditor->chooseSource(); return;
         case Diagnostics: field = m_inspector->searchField(); break;
         default: return;
         }

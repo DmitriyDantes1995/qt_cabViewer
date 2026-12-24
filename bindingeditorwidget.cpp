@@ -1,101 +1,163 @@
 #include "bindingeditorwidget.h"
-#include <QStyle>
 #include <QComboBox>
-#include <QFormLayout>
+#include <QDialog>
 #include <QFileInfo>
+#include <QFormLayout>
+#include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QStyle>
+#include <QTableWidget>
+
+namespace {
+QLabel* label(const QString& text, const char* name)
+{
+    auto* result = new QLabel(text);
+    result->setObjectName(name);
+    result->setTextFormat(Qt::PlainText);
+    result->setMinimumWidth(60);
+    result->setWordWrap(true);
+    return result;
+}
+
+QPushButton* button(const QString& text, const char* name)
+{
+    auto* result = new QPushButton(text);
+    result->setObjectName(name);
+    result->setCursor(Qt::PointingHandCursor);
+    return result;
+}
+
+QComboBox* combo(const QString& title, const char* name)
+{
+    auto* result = new QComboBox;
+    result->setObjectName(name);
+    result->setAccessibleName(title);
+    result->setMinimumContentsLength(12);
+    result->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    result->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    result->setMaxVisibleItems(17);
+    return result;
+}
+}
 
 BindingEditorWidget::BindingEditorWidget(ModelDataBridge* bridge, QWidget* parent)
     : QWidget(parent)
     , m_bridge(bridge)
 {
+    setObjectName("bindingEditor");
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(26, 20, 26, 20);
-    layout->setSpacing(12);
+    layout->setContentsMargins(24, 28, 24, 18);
+    layout->setSpacing(16);
+    layout->addStretch(1);
     auto* head = new QHBoxLayout;
     layout->addLayout(head);
-    head->addWidget(new QLabel(tr("Привязка компонента"), this));
-    head->itemAt(0)->widget()->setObjectName("heading");
+    head->addWidget(label(tr("Привязки"), "pageTitle"));
     head->addStretch();
-    auto* panel = new QPushButton(tr("Показать на панели"));
-    auto* inspect = new QPushButton(tr("Открыть диагностику"));
-    head->addWidget(panel);
+    m_view = combo(tr("Панель"), "bindingScene");
+    m_view->setMaximumWidth(360);
+    head->addWidget(m_view);
+    auto* inspect = button(tr("Диагностика"), "bindingDiagnostics");
     head->addWidget(inspect);
-    connect(panel, &QPushButton::clicked, this, &BindingEditorWidget::panelRequested);
     connect(inspect, &QPushButton::clicked, this, &BindingEditorWidget::inspectRequested);
 
-    auto* help = new QLabel(tr("Выберите свойство прибора слева, найдите сигнал справа и сохраните привязку."));
-    help->setObjectName("purpose");
-    help->setWordWrap(true);
-    layout->addWidget(help);
     auto* columns = new QHBoxLayout;
-    columns->setSpacing(18);
+    columns->setSpacing(10);
     layout->addLayout(columns);
-    const auto column = [&](const QString& name, const char* style) {
+    const auto column = [columns](const char* name) {
         auto* frame = new QFrame;
-        frame->setObjectName("surface");
+        frame->setObjectName(name);
         columns->addWidget(frame, 1);
         auto* box = new QVBoxLayout(frame);
         box->setContentsMargins(20, 18, 20, 20);
-        box->setSpacing(8);
-        auto* title = new QLabel(name);
-        title->setObjectName(style);
-        box->addWidget(title);
+        box->setSpacing(12);
         return box;
     };
-    const auto combo = [](QFormLayout* form, const QString& name, const char* id) {
-        auto* input = new QComboBox;
-        input->setObjectName(id);
-        input->setAccessibleName(name);
-        input->setMinimumContentsLength(12);
-        input->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-        input->setMaxVisibleItems(17);
-        form->addRow(name, input);
-        return input;
-    };
-    auto* left = column(tr("1    Прибор и свойство"), "instrumentHeading");
-    auto* fields = new QFormLayout;
-    fields->setSpacing(10);
-    fields->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-    left->addLayout(fields);
-    m_view = combo(fields, tr("Окно и сцена"), "bindingScene");
-    m_id = combo(fields, tr("Компонент"), "bindingObject");
-    auto* card = new QFrame;
-    card->setObjectName("instrumentCard");
-    auto* identity = new QHBoxLayout(card);
-    identity->setSpacing(15);
-    identity->setContentsMargins(12, 12, 12, 12);
-    m_image = new QLabel;
-    m_image->setObjectName("bindingImage");
-    m_image->setFixedSize(142, 108);
+    auto* left = column("bindingInstrument");
+    auto* heading = new QHBoxLayout;
+    heading->addWidget(label(tr("Прибор"), "instrumentHeading"), 1);
+    auto* panel = button(tr("На панели"), "bindingPanel");
+    panel->setToolTip(tr("Показать выбранный прибор на панели"));
+    heading->addWidget(panel);
+    connect(panel, &QPushButton::clicked, this, &BindingEditorWidget::panelRequested);
+    left->addLayout(heading);
+    auto* identity = new QHBoxLayout;
+    identity->setSpacing(14);
+    m_image = label({}, "bindingImage");
+    m_image->setFixedSize(134, 108);
     m_image->setAlignment(Qt::AlignCenter);
-    m_image->setToolTip(tr("Снимок прибора в момент выбора. Текущее значение показано рядом."));
+    m_image->setToolTip(tr("Снимок прибора в момент выбора"));
     identity->addWidget(m_image);
     auto* info = new QVBoxLayout;
-    info->setSpacing(5);
+    info->setSpacing(6);
     identity->addLayout(info, 1);
-    const auto detail = [info](const char* name) {
-        auto* label = new QLabel;
-        label->setObjectName(name);
-        label->setMinimumWidth(90);
-        label->setWordWrap(true);
-        label->setTextFormat(Qt::PlainText);
-        label->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        info->addWidget(label);
-        return label;
-    };
-    m_title = detail("bindingTitle");
-    m_identity = detail("bindingIdentity");
-    m_actual = detail("bindingActual");
-    left->addWidget(card);
+    m_id = combo(tr("Прибор"), "bindingObject");
+    info->addWidget(m_id);
+    info->addWidget(m_identity = label({}, "bindingIdentity"));
+    info->addWidget(m_actual = label({}, "bindingActual"));
+    left->addLayout(identity);
+    left->addStretch();
+    auto* property = new QHBoxLayout;
+    property->addWidget(label(tr("Свойство"), "purpose"));
+    m_property = combo(tr("Свойство"), "bindingProperty");
+    property->addWidget(m_property, 1);
+    left->addLayout(property);
+
+    auto* link = new QLabel;
+    link->setObjectName("bindingLink");
+    link->setFixedSize(38, 38);
+    link->setAlignment(Qt::AlignCenter);
+    link->setPixmap(QIcon(":/icons/links.svg").pixmap(22, 22));
+    columns->addWidget(link, 0, Qt::AlignVCenter);
+
+    auto* right = column("bindingSignal");
+    right->addWidget(label(tr("Сигнал РАНЕТ"), "signalHeading"));
+    right->addStretch();
+    right->addWidget(m_source = label({}, "bindingSource"));
+    right->addWidget(m_description = label({}, "bindingDescription"));
+    right->addWidget(m_value = label({}, "bindingValue"));
+    right->addWidget(m_status = label({}, "bindingStatus"));
+    for (auto* text : {m_source, m_description, m_status, m_value, m_actual})
+        text->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    right->addStretch();
+    m_map = button(tr("Выбрать карту RMP…"), "bindingMap");
+    m_map->setProperty("primary", true);
+    right->addWidget(m_map);
+    connect(m_map, &QPushButton::clicked, this, &BindingEditorWidget::mapRequested);
+    m_pick = button({}, "chooseSignal");
+    m_pick->setToolTip(tr("Поиск по названию, описанию или адресу · Ctrl+F"));
+    right->addWidget(m_pick);
+    connect(m_pick, &QPushButton::clicked, this, &BindingEditorWidget::chooseSource);
+
+    m_parameters = new QFrame;
+    m_parameters->setObjectName("projectCard");
+    layout->addWidget(m_parameters);
+    auto* settings = new QVBoxLayout(m_parameters);
+    settings->setContentsMargins(16, 10, 16, 10);
+    settings->setSpacing(12);
+    auto* summary = new QHBoxLayout;
+    settings->addLayout(summary);
+    auto* toggle = button(tr("Параметры привязки"), "bindingDetails");
+    toggle->setCheckable(true);
+    QIcon expand(":/icons/chevron-down.svg");
+    expand.addFile(":/icons/chevron-up.svg", {}, QIcon::Normal, QIcon::On);
+    toggle->setIcon(expand);
+    summary->addWidget(toggle);
+    m_preview = label({}, "bindingPreview");
+    m_preview->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    summary->addWidget(m_preview, 1);
+    auto* details = new QWidget;
+    settings->addWidget(details);
+    details->hide();
+    connect(toggle, &QPushButton::toggled, details, &QWidget::setVisible);
+    auto* advanced = new QHBoxLayout(details);
+    advanced->setContentsMargins(0, 0, 0, 6);
+    advanced->setSpacing(28);
     m_conversion = new QFormLayout;
     m_conversion->setSpacing(10);
     m_conversion->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-    m_property = combo(m_conversion, tr("Свойство"), "bindingProperty");
-    m_conversion->setRowWrapPolicy(QFormLayout::WrapLongRows);
     m_states = new QLineEdit;
     m_states->setObjectName("bindingStates");
     m_states->setPlaceholderText(tr("Без преобразования"));
@@ -110,79 +172,38 @@ BindingEditorWidget::BindingEditorWidget(ModelDataBridge* bridge, QWidget* paren
     m_rawCodes->setToolTip(tr("Код АЦП для каждого положения компонента по порядку, начиная с нулевого"));
     m_conversion->addRow(tr("Коды АЦП"), m_rawCodes);
     m_conversion->addRow(tr("Множитель"), m_scale);
-    left->addSpacing(6);
-    left->addLayout(m_conversion);
-    left->addStretch();
-    auto* right = column(tr("2    Сигнал РАНЕТ"), "signalHeading");
-    auto* signalsForm = new QFormLayout;
-    signalsForm->setSpacing(10);
-    signalsForm->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-    right->addLayout(signalsForm);
-    m_file = combo(signalsForm, tr("Карта RMP"), "sourceFile");
-    m_search = new QLineEdit;
-    m_search->setObjectName("sourceSearch");
-    m_search->setClearButtonEnabled(true);
-    m_search->setPlaceholderText(tr("Имя, описание или адрес   ·   Ctrl+F"));
-    signalsForm->addRow(tr("Поиск"), m_search);
-    m_source = combo(signalsForm, tr("Сигнал"), "bindingSource");
-    right->addSpacing(6);
-    auto* result = new QFrame;
-    result->setObjectName("instrumentCard");
-    auto* summary = new QVBoxLayout(result);
-    summary->setContentsMargins(16, 16, 16, 16);
-    summary->setSpacing(10);
-    auto* check = new QLabel(tr("3    Проверьте соответствие"));
-    check->setObjectName("checkHeading");
-    summary->addWidget(check);
-    right->addWidget(result, 1);
-    m_description = new QLabel;
-    m_value = new QLabel;
-    m_preview = new QLabel;
-    for (auto* label : { m_description, m_value, m_preview }) {
-        label->setWordWrap(true);
-        label->setTextFormat(Qt::PlainText);
-        label->setMinimumWidth(80);
-        label->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        summary->addWidget(label);
-    }
-    m_value->setObjectName("bindingAddress");
-    m_preview->setObjectName("bindingPreview");
-    summary->addStretch();
+    advanced->addLayout(m_conversion, 1);
+    auto* metadata = new QVBoxLayout;
+    advanced->addLayout(metadata, 1);
+    metadata->addWidget(m_address = label({}, "bindingAddress"));
+    metadata->addWidget(m_path = label({}, "purpose"));
+    m_address->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_remove = button(tr("Удалить привязку"), "removeBinding");
+    m_remove->setToolTip(tr("Прибор останется на панели"));
+    metadata->addWidget(m_remove, 0, Qt::AlignLeft);
+
     auto* actions = new QHBoxLayout;
     layout->addLayout(actions);
-    m_remove = new QPushButton(tr("Удалить привязку"));
-    m_remove->setObjectName("removeBinding");
-    m_remove->setToolTip(tr("Удалить связь выбранного свойства с сигналом. Сам прибор останется на панели."));
-    auto* reset = new QPushButton(tr("Сбросить правки"));
-    m_save = new QPushButton(tr("Сохранить привязку"));
-    m_save->setObjectName("saveBinding");
-    m_save->setProperty("primary", true);
-    actions->addWidget(m_remove);
     actions->addStretch();
-    actions->addWidget(reset);
+    m_reset = button(tr("Сбросить правки"), "resetBinding");
+    m_save = button(tr("Сохранить привязку"), "saveBinding");
+    m_save->setProperty("primary", true);
+    actions->addWidget(m_reset);
     actions->addWidget(m_save);
-    m_path = new QLabel;
-    m_path->setWordWrap(true);
-    m_path->setObjectName("purpose");
-    m_path->setTextFormat(Qt::PlainText);
-    layout->addWidget(m_path);
-    layout->addStretch();
+    // Reserve the action row so the fields stay put on the first keystroke.
+    auto policy = m_save->sizePolicy();
+    policy.setRetainSizeWhenHidden(true);
+    m_save->setSizePolicy(policy);
+    layout->addStretch(3);
 
     connect(m_view, &QComboBox::activated, this, [this] { loadObjects({}, {}); });
     connect(m_id, &QComboBox::activated, this, [this] { loadProperties({}); });
     connect(m_property, &QComboBox::activated, this, &BindingEditorWidget::loadBinding);
-    connect(m_file, &QComboBox::activated, this, [this] { filterSources({}); });
-    connect(m_search, &QLineEdit::textChanged, this,
-        [this] { filterSources(m_source->currentData().toString()); });
     for (auto* field : { m_states, m_scale, m_rawCodes })
-        connect(field, &QLineEdit::textChanged, this, &BindingEditorWidget::refreshValue);
-    connect(m_source, &QComboBox::activated, this, &BindingEditorWidget::refreshValue);
-    connect(reset, &QPushButton::clicked, this, &BindingEditorWidget::loadBinding);
+        connect(field, &QLineEdit::textChanged, this, &BindingEditorWidget::updateDraft);
+    connect(m_reset, &QPushButton::clicked, this, &BindingEditorWidget::loadBinding);
     connect(m_save, &QPushButton::clicked, this, [this] {
-        QString error;
-        auto binding = draft(error);
-        if (!error.isEmpty())
-            return;
+        const auto binding = m_draft;
         emit saveRequested(manager(), binding);
         loadBinding();
     });
@@ -211,14 +232,6 @@ SimplifiedCabView* BindingEditorWidget::currentView() const
 
 void BindingEditorWidget::edit(const QString& name, const QString& id, const QString& property)
 {
-    m_sources = m_bridge->latestSnapshot().sourcesForUi();
-    m_file->clear();
-    m_file->addItem(tr("Все карты"));
-    for (const auto& item : m_sources) {
-        const auto s = item.toMap();
-        if (m_file->findData(s["rmpPath"]) < 0)
-            m_file->addItem(s["rmpFileName"].toString(), s["rmpPath"]);
-    }
     m_view->clear();
     for (const auto& record : m_bridge->cabViewsForUi()) {
         const auto v = record.toMap();
@@ -229,6 +242,7 @@ void BindingEditorWidget::edit(const QString& name, const QString& id, const QSt
             v["name"]);
     }
     m_view->setCurrentIndex(qMax(0, m_view->findData(name)));
+    m_view->setVisible(m_view->count() > 1);
     loadObjects(id, property);
 }
 
@@ -237,11 +251,16 @@ void BindingEditorWidget::loadObjects(const QString& id, const QString& property
     m_id->clear();
     if (auto* view = currentView()) {
         const auto ids = view->objectIds();
+        QHash<QString, int> counts;
+        for (const auto& key : ids)
+            if (!view->channels().fields(key).isEmpty())
+                ++counts[view->componentTitle(key)];
         for (const auto& key : ids) {
             if (view->channels().fields(key).isEmpty())
                 continue;
             const auto title = view->componentTitle(key);
-            m_id->addItem(title == key ? key : title + " · " + key, key);
+            m_id->addItem(counts.value(title) > 1 ? title + " · " + key : title, key);
+            m_id->setItemData(m_id->count() - 1, key, Qt::ToolTipRole);
         }
         for (const auto& b : manager()->bindings())
             if (m_id->findData(b.objectId) < 0)
@@ -276,8 +295,9 @@ void BindingEditorWidget::loadProperties(const QString& property)
     }
     const auto caption = view ? view->componentCaption(id) : QString();
     const auto name = view ? view->componentTitle(id) : id;
-    m_title->setText(name.isEmpty() ? tr("Выберите прибор") : name);
-    m_identity->setText(caption.isEmpty() ? id : caption + "\n" + id);
+    m_id->setToolTip(id);
+    m_identity->setText(caption);
+    m_identity->setVisible(!caption.isEmpty() && caption != name);
     m_image->setAccessibleName(name);
     const auto pixmap = view ? view->componentPreview(id, QSize(134, 100)) : QPixmap();
     if (pixmap.isNull())
@@ -294,7 +314,7 @@ void BindingEditorWidget::loadBinding()
     const auto prop = m_property->currentData().toString();
     auto* document = manager();
     const auto b = document ? document->lookup(id, prop) : PropertyBinding{};
-    m_remove->setEnabled(!b.sourceName.isEmpty());
+    m_source->setText(b.sourceName);
     QStringList states;
     for (int p : b.states)
         states << QString::number(p);
@@ -305,46 +325,139 @@ void BindingEditorWidget::loadBinding()
         codes << QString::number(code);
     m_rawCodes->setText(codes.join(", "));
     m_scale->setText(QString::number(b.scale, 'g', 17));
-    const QSignalBlocker clear(m_search);
-    m_search->clear();
-    m_file->setCurrentIndex(0);
-    filterSources(b.sourceName);
     const auto path = document ? document->currentFilePath() : QString();
     m_path->setText((path.isEmpty() ? tr("Файл привязок не выбран") : tr("Файл привязок  ·  %1").arg(QFileInfo(path).fileName()))
         + (document && document->hasUnsavedChanges() ? tr(" · изменения не сохранены") : QString()));
     m_path->setToolTip(QDir::toNativeSeparators(path));
+    updateDraft();
     emit selected(m_view->currentData().toString(), id, prop);
 }
 
-void BindingEditorWidget::filterSources(const QString& preferred)
+void BindingEditorWidget::chooseSource()
 {
-    const QSignalBlocker block(m_source);
-    m_source->clear();
-    const auto query = m_search->text().trimmed();
-    for (const auto& item : m_sources) {
-        const auto s = item.toMap();
-        if (m_file->currentIndex() > 0 && s["rmpPath"] != m_file->currentData())
-            continue;
-        if (!s["name"].toString().contains(query, Qt::CaseInsensitive)
-            && !s["description"].toString().contains(query, Qt::CaseInsensitive)
-            && !s["address"].toString().contains(query))
-            continue;
-        m_source->addItem(s["name"].toString(), s["name"]);
+    const auto& frame = m_bridge->latestSnapshot();
+    if (!frame.sourceCount()) {
+        m_map->setFocus(Qt::ShortcutFocusReason);
+        return;
     }
-    const int index = m_source->findData(preferred);
-    if (index >= 0)
-        m_source->setCurrentIndex(index);
-    else if (!preferred.isEmpty() && query.isEmpty()) {
-        m_source->insertItem(0, (m_bridge->latestSnapshot().ambiguous(preferred)
-            ? tr("Выберите адрес · ") : tr("Не найден · ")) + preferred, preferred);
-        m_source->setCurrentIndex(0);
-    } else if (m_source->count() != 1)
-        m_source->setCurrentIndex(-1);
-    m_source->setPlaceholderText(tr("Выберите сигнал · %1").arg(m_source->count()));
-    refreshValue();
+    if (!m_pick->isEnabled())
+        return;
+
+    auto* dialog = new QDialog(this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle(tr("Выбор сигнала РАНЕТ"));
+    dialog->resize(860, 540);
+    auto* layout = new QVBoxLayout(dialog);
+    layout->setContentsMargins(18, 16, 18, 16);
+    layout->setSpacing(12);
+    layout->addWidget(label(tr("%1  ·  %2").arg(m_id->currentText(), m_property->currentText()), "cardTitle"));
+    auto* filters = new QHBoxLayout;
+    layout->addLayout(filters);
+    auto* search = new QLineEdit;
+    search->setObjectName("sourceSearch");
+    search->setPlaceholderText(tr("Название, описание или адрес сигнала"));
+    search->setClearButtonEnabled(true);
+    filters->addWidget(search, 1);
+    auto* file = combo(tr("Карта RMP"), "sourceFile");
+    file->addItem(tr("Все карты"));
+    file->setMaximumWidth(260);
+    filters->addWidget(file);
+
+    const auto sources = frame.sourcesForUi();
+    auto* table = new QTableWidget(sources.size(), 3);
+    table->setObjectName("sourceResults");
+    table->setHorizontalHeaderLabels({tr("Сигнал"), tr("Описание"), tr("Адрес")});
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    table->setSelectionMode(QAbstractItemView::SingleSelection);
+    table->setAlternatingRowColors(true);
+    table->setWordWrap(false);
+    table->setShowGrid(false);
+    table->verticalHeader()->hide();
+    table->verticalHeader()->setDefaultSectionSize(32);
+    table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+    table->setColumnWidth(0, 245);
+    table->setColumnWidth(2, 100);
+    layout->addWidget(table, 1);
+    for (int row = 0; row < sources.size(); ++row) {
+        const auto info = sources.at(row).toMap();
+        const auto path = info["rmpPath"];
+        if (file->findData(path) < 0) {
+            file->addItem(info["rmpFileName"].toString(), path);
+            file->setItemData(file->count() - 1, path, Qt::ToolTipRole);
+        }
+        auto* name = new QTableWidgetItem(info["name"].toString());
+        name->setData(Qt::UserRole, path);
+        name->setToolTip(name->text() + "\n" + path.toString());
+        table->setItem(row, 0, name);
+        auto* description = new QTableWidgetItem(info["description"].toString().simplified());
+        description->setToolTip(description->text());
+        table->setItem(row, 1, description);
+        table->setItem(row, 2, new QTableWidgetItem(info["address"].toString()));
+    }
+    file->setVisible(file->count() > 2);
+    auto* actions = new QHBoxLayout;
+    layout->addLayout(actions);
+    auto* count = label({}, "purpose");
+    actions->addWidget(count, 1);
+    auto* cancel = button(tr("Отмена"), "cancelSource");
+    auto* pick = button(tr("Выбрать сигнал"), "pickSource");
+    pick->setProperty("primary", true);
+    pick->setDefault(true);
+    actions->addWidget(cancel);
+    actions->addWidget(pick);
+    connect(cancel, &QPushButton::clicked, dialog, &QDialog::reject);
+    connect(pick, &QPushButton::clicked, dialog, &QDialog::accept);
+    connect(table, &QTableWidget::cellDoubleClicked, dialog, &QDialog::accept);
+    connect(table, &QTableWidget::itemSelectionChanged, dialog, [table, pick] {
+        pick->setEnabled(table->selectionModel()->hasSelection());
+    });
+
+    // Searching only affects the picker. Esc leaves the previous draft intact.
+    const auto filter = [search, file, table, count, pick, current = m_source->text()] {
+        const auto query = search->text().trimmed();
+        const auto path = file->currentData();
+        int matches = 0, last = -1, existing = -1;
+        table->setCurrentCell(-1, -1);
+        for (int row = 0; row < table->rowCount(); ++row) {
+            const auto* name = table->item(row, 0);
+            const bool found = (!path.isValid() || name->data(Qt::UserRole) == path)
+                && (name->text().contains(query, Qt::CaseInsensitive)
+                    || table->item(row, 1)->text().contains(query, Qt::CaseInsensitive)
+                    || table->item(row, 2)->text().contains(query));
+            table->setRowHidden(row, !found);
+            if (found) {
+                ++matches;
+                last = row;
+                if (name->text() == current)
+                    existing = row;
+            }
+        }
+        const int row = matches == 1 ? last : query.isEmpty() ? existing : -1;
+        if (row >= 0)
+            table->setCurrentCell(row, 0);
+        else
+            table->scrollToTop();
+        pick->setEnabled(row >= 0);
+        count->setText(matches ? tr("Найдено сигналов  ·  %1").arg(matches) : tr("Сигналы не найдены"));
+    };
+    connect(search, &QLineEdit::textChanged, dialog, filter);
+    connect(file, &QComboBox::currentIndexChanged, dialog, filter);
+    connect(this, &BindingEditorWidget::selected, dialog, &QDialog::reject);
+    connect(dialog, &QDialog::accepted, this, [this, table] {
+        if (!table->selectionModel()->hasSelection())
+            return;
+        m_source->setText(table->item(table->currentRow(), 0)->text());
+        updateDraft();
+    });
+    filter();
+    dialog->open();
+    search->setFocus();
+    if (table->currentRow() >= 0)
+        table->scrollToItem(table->currentItem(), QAbstractItemView::PositionAtCenter);
 }
 
-PropertyBinding BindingEditorWidget::draft(QString& error) const
+PropertyBinding BindingEditorWidget::readFields(QString& error) const
 {
     auto* document = manager();
     if (!document) {
@@ -352,7 +465,7 @@ PropertyBinding BindingEditorWidget::draft(QString& error) const
         return {};
     }
     auto b = document->bindingForSource(*currentView(), m_bridge->latestSnapshot(),
-        m_id->currentData().toString(), m_property->currentData().toString(), m_source->currentData().toString());
+        m_id->currentData().toString(), m_property->currentData().toString(), m_source->text());
     b.scale = QString(m_scale->text()).replace(',', '.').toDouble();
     for (auto* field : { m_states, m_rawCodes }) {
         if (field->text().trimmed().isEmpty())
@@ -368,23 +481,26 @@ PropertyBinding BindingEditorWidget::draft(QString& error) const
             list << code;
         }
     }
-    if (b.objectId.isEmpty() || b.propertyName.isEmpty())
-        error = tr("Выберите компонент и доступное свойство.");
-    else if (m_sources.isEmpty())
-        error = tr("Откройте «Проект» и выберите карту сигналов RMP.");
-    else if (b.sourceName.isEmpty())
-        error = tr("Найдите сигнал по имени или адресу, затем выберите его в списке выше.");
-    else
-        error = document->issue(b, currentView(), m_bridge->latestSnapshot());
     return b;
 }
 
-void BindingEditorWidget::refreshValue()
+void BindingEditorWidget::setMapState(bool loading, bool available, const QString& error)
+{
+    m_map->setEnabled(!loading && available);
+    m_map->setText(loading ? tr("Загрузка карты…") : tr("Выбрать карту RMP…"));
+    m_pick->setEnabled(!loading);
+    m_catalogError = loading ? QString() : error;
+    updateDraft();
+}
+
+void BindingEditorWidget::updateDraft()
 {
     QString error;
-    const auto b = draft(error);
+    m_draft = readFields(error);
+    const auto& b = m_draft;
     const auto& frame = m_bridge->latestSnapshot();
     const auto s = frame.sourceInfo(b.sourceName);
+    const bool mapped = frame.sourceCount() > 0;
     const bool word = s["type"] == "uint16";
     const bool showCodes = word || !m_rawCodes->text().isEmpty();
     const bool showStates = !word || !m_states->text().isEmpty();
@@ -392,45 +508,82 @@ void BindingEditorWidget::refreshValue()
         m_conversion->setRowVisible(m_rawCodes, showCodes);
     if (m_conversion->isRowVisible(m_states) != showStates)
         m_conversion->setRowVisible(m_states, showStates);
-    m_description->setText(s["description"].toString().simplified());
-    const auto raw = s.isEmpty() ? QVariant() : frame.readValue(b.sourceName);
-    const auto* ch = currentView() ? currentView()->channels().find(b.objectId, b.propertyName) : nullptr;
-    const auto actual = b.toComponent(raw);
-    const auto label = [&](const QVariant& x) {
-        return ch ? ch->label(x) : x.toString();
-    };
-    const auto* object = currentView() ? currentView()->objectById(b.objectId) : nullptr;
-    const auto current = object ? object->property(b.propertyName.toUtf8()) : QVariant();
-    m_actual->setText(tr("На панели  ·  %1").arg(current.isValid() ? label(current) : "—"));
+
+    auto* view = currentView();
+    const auto* ch = view ? view->channels().find(b.objectId, b.propertyName) : nullptr;
+    const auto labelValue = [&](const QVariant& x) { return ch ? ch->label(x) : x.toString(); };
     m_property->setToolTip(b.propertyName);
+
+    const auto* document = manager();
+    const auto saved = document ? document->lookup(b.objectId, b.propertyName) : PropertyBinding{};
+    const bool assigned = !saved.sourceName.isEmpty();
+    const bool changed = document && (!error.isEmpty() || b.sourceName != saved.sourceName
+        || b.states != saved.states || b.rawCodes != saved.rawCodes || b.scale != saved.scale);
+    const bool unsaved = document && document->hasUnsavedChanges();
+    const bool missing = b.sourceName.isEmpty();
+    if (error.isEmpty() && (b.objectId.isEmpty() || b.propertyName.isEmpty()))
+        error = tr("Выберите прибор и свойство.");
+    if (error.isEmpty() && mapped && !missing)
+        error = document->issue(b, view, frame);
+    const bool invalid = !error.isEmpty();
+    m_map->setVisible(!mapped);
+    m_pick->setVisible(mapped);
+    m_pick->setText(missing || s.isEmpty() ? tr("Выбрать сигнал…") : tr("Сменить сигнал…"));
+    m_source->setVisible(!missing);
+    m_description->setText(s["description"].toString().simplified());
     m_description->setVisible(!m_description->text().isEmpty());
-    m_value->setVisible(!s.isEmpty());
+    const bool failed = !m_catalogError.isEmpty() || invalid || unsaved;
+    m_status->setText(!m_catalogError.isEmpty() ? m_catalogError
+        : invalid ? error
+        : !mapped ? (assigned ? tr("Для проверки привязки нужна карта сигналов.") : tr("Загрузите карту, чтобы выбрать сигнал."))
+        : missing ? tr("Сигнал ещё не выбран")
+        : unsaved || changed ? tr("Изменения не сохранены")
+                             : tr("✓  Привязка сохранена"));
+    const auto role = failed ? "error" : changed ? "edited" : !mapped || missing ? "pending" : "saved";
+    if (m_status->property("state").toString() != role) {
+        m_status->setProperty("state", role);
+        m_status->style()->unpolish(m_status);
+        m_status->style()->polish(m_status);
+    }
+    m_parameters->setVisible(assigned || !missing);
+    m_remove->setVisible(assigned);
+    m_remove->setEnabled(assigned);
+    m_reset->setVisible(changed);
+    const bool needsSave = changed || (assigned && unsaved);
+    m_save->setVisible(needsSave);
+    m_save->setEnabled(needsSave && mapped && !missing && m_pick->isEnabled() && !invalid);
+
     QString address = s["type"].toString() + tr(" · байт %1").arg(s["offset"].toInt());
     if (s["type"] == "bit")
         address += tr(" · бит %1 · длина %2").arg(s["bitOffset"].toInt()).arg(s["bitLength"].toInt());
-    m_value->setText(s.isEmpty() ? QString()
-                                 : address + "\n"
-                + (raw.isValid() ? tr("Ячейка %1   →   Прибор %2")
-                                       .arg(raw.toString(), actual.isValid() ? label(actual) : tr("нет кода"))
-                                 : m_bridge->operatingMode() == ModelDataBridge::OperatingMode::Simulation
-                    ? tr("В режиме имитации показания формируются без РАНЕТ")
-                    : tr("Для просмотра значения включите чтение")));
+    m_address->setText(s.isEmpty() ? QString() : s["rmpFileName"].toString() + "  ·  " + address);
+    m_address->setVisible(!s.isEmpty());
     QStringList codes;
     for (int i = 0; i < b.rawCodes.size(); ++i)
-        codes << QString::number(b.rawCodes[i]) + " → " + label(i);
+        codes << QString::number(b.rawCodes[i]) + " → " + labelValue(i);
     for (int i = 0; i < b.states.size(); ++i)
-        codes << QString::number(i) + " → " + label(b.states[i]);
-    m_preview->setText(!error.isEmpty() ? error
-            : !codes.isEmpty()          ? codes.join("    ·    ")
-            : b.scale != 1              ? tr("Множитель × %1").arg(b.scale)
-            : b.testWrite               ? tr("Чтение · запись только в тестовую память")
-            : b.readOnly                ? tr("РАНЕТ → компонент")
-                                        : tr("РАНЕТ ↔ компонент"));
-    const bool invalid = !error.isEmpty() && !b.sourceName.isEmpty();
-    if (m_preview->property("invalid").toBool() != invalid) {
-        m_preview->setProperty("invalid", invalid);
-        m_preview->style()->unpolish(m_preview);
-        m_preview->style()->polish(m_preview);
+        codes << QString::number(i) + " → " + labelValue(b.states[i]);
+    m_preview->setText(!mapped || invalid ? QString()
+            : !codes.isEmpty() ? codes.join("    ·    ")
+            : b.scale != 1 ? tr("Множитель × %1").arg(b.scale)
+            : b.testWrite ? tr("Запись только в тестовую память")
+            : b.readOnly ? tr("Только чтение") : tr("Чтение и запись"));
+    refreshValue();
+}
+
+void BindingEditorWidget::refreshValue()
+{
+    const auto& b = m_draft;
+    auto* view = currentView();
+    const auto* ch = view ? view->channels().find(b.objectId, b.propertyName) : nullptr;
+    const auto labelValue = [&](const QVariant& x) { return ch ? ch->label(x) : x.toString(); };
+    const auto* object = view ? view->objectById(b.objectId) : nullptr;
+    const auto current = object ? object->property(b.propertyName.toUtf8()) : QVariant();
+    m_actual->setText(tr("Сейчас  ·  %1").arg(current.isValid() ? labelValue(current) : "—"));
+    const auto raw = m_bridge->latestSnapshot().readValue(b.sourceName);
+    m_value->setVisible(raw.isValid());
+    if (raw.isValid()) {
+        const auto actual = b.toComponent(raw);
+        m_value->setText(tr("Ячейка %1   →   Прибор %2").arg(raw.toString(), actual.isValid() ? labelValue(actual) : tr("нет кода")));
     }
-    m_save->setEnabled(error.isEmpty());
 }
