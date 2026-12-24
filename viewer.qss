@@ -168,10 +168,10 @@ QLabel#bindingActual, QLabel#instrumentValue { color: @read@; font-size: 11pt; f
 QLabel#bindingImage { background: @workspace@; border-radius: 6px; color: @muted@; }
 QLabel#bindingIdentity, QLabel#bindingAddress, QLabel#inspectSelection { color: @muted@; }
 QLabel#bindingPreview { font-weight: 600; font-size: 11pt; }
-QPushButton#editComponent, QPushButton#inspectEdit { color: @links@; background: rgba(161,117,242,0.12); font-weight: 600; border-color: rgba(161,117,242,0.45); }
+QPushButton#inspectEdit { color: @links@; background: rgba(161,117,242,0.12); font-weight: 600; border-color: rgba(161,117,242,0.45); }
 QPushButton#inspectPanel { color: @simulation@; border-color: rgba(26,186,141,0.4); background: rgba(26,186,141,0.10); }
-QPushButton#inspectPanel:hover, QPushButton#editComponent:hover, QPushButton#inspectEdit:hover { background: @hover@; border-color: @link@; }
-QPushButton#inspectPanel:disabled, QPushButton#inspectEdit:disabled, QPushButton#editComponent:disabled, QPushButton#removeBinding:disabled { background: @surface@; border-color: @card@; color: @muted@; }
+QPushButton#inspectPanel:hover, QPushButton#inspectEdit:hover { background: @hover@; border-color: @link@; }
+QPushButton#inspectPanel:disabled, QPushButton#inspectEdit:disabled, QPushButton#removeBinding:disabled { background: @surface@; border-color: @card@; color: @muted@; }
 QCheckBox#commandsOnly { color: @write@; font-weight: 600; spacing: 8px; }
 QPushButton[category] { border-radius: 7px; padding: 5px 14px; font-size: 10pt; font-weight: 600; }
 QPushButton[category="linked"] { color: @simulation@; }

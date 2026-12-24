@@ -314,12 +314,11 @@ void MainWindow::setupUi()
 
     m_settings = button({}, "settingsButton");
     m_settings->setAccessibleName(tr("Настройки"));
-    m_settings->setToolTip(tr("Настройки · язык приборов и инженерный вид"));
+    m_settings->setToolTip(tr("Настройки · язык приборов"));
     m_settings->setIconSize(QSize(20, 20));
     m_settings->setFixedWidth(36);
     auto* settings = new QMenu(m_settings);
     settings->setObjectName("settingsMenu");
-    settings->setToolTipsVisible(true);
     m_settings->setMenu(settings);
     nav->addWidget(m_settings);
     auto* heading = new QWidgetAction(settings);
@@ -341,11 +340,6 @@ void MainWindow::setupUi()
         if (!m_isolatedLaunch)
             viewerSettings().setValue("cockpitLanguage", selected->data());
     });
-    settings->addSeparator();
-    m_engineering = settings->addAction(tr("Инженерный вид"));
-    m_engineering->setObjectName("engineeringMode");
-    m_engineering->setCheckable(true);
-    m_engineering->setToolTip(tr("Показывать адреса, сигналы и привязки в списке приборов"));
 
     connect(m_speed, &QComboBox::currentIndexChanged, this,
         [this] { m_bridge->setSimulationRate(m_speed->currentData().toDouble()); });
@@ -555,7 +549,7 @@ QWidget* MainWindow::panelPage(QHBoxLayout* header)
     card->setObjectName("instrumentCard");
     main->addWidget(card);
     main->addWidget(m_feedback);
-    auto* details = new QBoxLayout(QBoxLayout::LeftToRight, card);
+    auto* details = new QHBoxLayout(card);
     details->setContentsMargins(14, 8, 14, 8);
     details->setSpacing(12);
     const auto column = [details] {
@@ -572,6 +566,7 @@ QWidget* MainWindow::panelPage(QHBoxLayout* header)
     m_property->setObjectName("panelProperty");
     m_property->setAccessibleName(tr("Свойство выбранного прибора"));
     m_property->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    connect(m_property, &QComboBox::currentTextChanged, m_property, &QWidget::setToolTip);
     connect(m_property, &QComboBox::activated, this, [this] {
         m_key = m_property->currentData().toString();
         if (auto* panel = qobject_cast<SceneWindow*>(activeView()->window()))
@@ -587,38 +582,7 @@ QWidget* MainWindow::panelPage(QHBoxLayout* header)
     m_action->setWordWrap(true);
     m_purpose->setWordWrap(true);
     m_signal->setWordWrap(true);
-    auto* engineering = new QVBoxLayout;
-    details->addLayout(engineering);
-    engineering->setSpacing(5);
-    engineering->addWidget(m_source = label({}));
-    m_source->setWordWrap(true);
-    engineering->addWidget(m_details = label({}));
-    engineering->addWidget(m_bind = button(tr("Открыть привязку  →"), "editComponent"));
     card->setFixedHeight(78);
-    connect(m_bind, &QPushButton::clicked, this, &MainWindow::openBindingEditor);
-    connect(m_engineering, &QAction::toggled, this, [this, main, card, sidebar, details](bool expanded) {
-        if (expanded && m_bridge->operatingMode() == Mode::Write)
-            requestMode(Mode::Read);
-        card->hide();
-        details->setDirection(expanded ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
-        details->setSpacing(expanded ? 5 : 12);
-        for (auto* text : {m_selection, m_value})
-            text->setWordWrap(expanded);
-        if (expanded) {
-            card->setMinimumHeight(0);
-            card->setMaximumHeight(QWIDGETSIZE_MAX);
-            sidebar->addWidget(card);
-        } else {
-            card->setFixedHeight(78);
-            main->insertWidget(main->indexOf(m_feedback), card);
-        }
-        card->show();
-        m_toggle->setChecked(expanded);
-        filterComponents();
-        updateConstructorBar();
-        updateStatus();
-        refreshValues();
-    });
     return page;
 }
 
@@ -1019,8 +983,8 @@ void MainWindow::updateConnectionSummary()
     m_separateModel->setEnabled(test && editable);
     m_ranetMemoryNameEdit->setEnabled(editable && !test);
     m_ranetModelIndexSpinBox->setEnabled(editable);
-    m_connectionInputs->setVisible(m_engineering->isChecked() || !test || (mapped && !matches));
-    m_fixConnection->setVisible(editable && (!loaded || !mapped || noBindings || m_engineering->isChecked()));
+    m_connectionInputs->setVisible(!test || (mapped && !matches));
+    m_fixConnection->setVisible(editable && (!loaded || !mapped || noBindings));
     m_reviewBindings->setVisible(editable && loaded && mapped && (m_issues || noBindings || (write && !commands)));
     m_connectionTitle->setText(m_connected ? tr("Источник данных") : tr("1   Выберите источник данных"));
     m_connectionNote->setText(!test

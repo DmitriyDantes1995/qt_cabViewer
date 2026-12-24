@@ -80,7 +80,7 @@ private:
     QStackedWidget* m_pages;
     QList<QAction*> m_nav, m_modes;
     QActionGroup* m_cockpitLanguage;
-    QAction *m_engineering, *m_cabins, *m_openScenario, *m_showPanel, *m_interrupt;
+    QAction *m_cabins, *m_openScenario, *m_showPanel, *m_interrupt;
     QMenu* m_views;
     QPushButton *m_modeButton, *m_viewButton;
     QPushButton *m_sections, *m_settings, *m_panelsButton, *m_disconnect, *m_openCabin, *m_demo;
@@ -105,14 +105,14 @@ private:
     QList<QLabel*> m_launchHint;
     void updateProject();
     void updatePreview();
-    QLabel *m_check, *m_ranetStatusLabel, *m_details, *m_value, *m_source, *m_selection, *m_feedback;
+    QLabel *m_check, *m_ranetStatusLabel, *m_value, *m_selection, *m_feedback;
     QLineEdit *m_ranetMemoryNameEdit, *m_search;
     QSpinBox* m_ranetModelIndexSpinBox;
     QPushButton *m_testSource, *m_standSource, *m_fixConnection, *m_reviewBindings;
     bool testSource() const;
     QCheckBox* m_separateModel;
     QComboBox *m_speed, *m_property;
-    QPushButton *m_pause, *m_step, *m_ranetConnectionButton, *m_return, *m_bind;
+    QPushButton *m_pause, *m_step, *m_ranetConnectionButton, *m_return;
     QWidget *m_cycle, *m_side;
     PanelScenario* m_scenario;
     ScenarioEditor* m_scenarioEditor;

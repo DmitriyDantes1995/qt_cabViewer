@@ -401,14 +401,13 @@ void BindingsTest::constructorAppliesOnlySavedValidPreview()
                                 ":/debug/import/ModelKab.rmp", server.serverName()});
     window.resize(1360, 850);
     window.show();
-    auto* settings = window.findChild<QAction*>("engineeringMode");
     auto* bridge = window.findChild<ModelDataBridge*>();
     auto* links = bridge->bindingsForView(window.findChild<SimplifiedCabView*>());
     auto* apply = window.findChild<QPushButton*>("applyToConstructor");
     auto* state = window.findChild<QLabel*>("constructorStatus");
-    QVERIFY(settings && apply && state);
+    QVERIFY(apply && state);
     QVERIFY(!apply->isVisible());
-    settings->trigger();
+    window.findChild<QAction*>("navBindings")->trigger();
     QVERIFY(apply->isVisible());
     QTRY_VERIFY(bridge->latestSnapshot().hasSource("tbl_gears"));
     QVERIFY(!apply->isEnabled());
@@ -420,9 +419,8 @@ void BindingsTest::constructorAppliesOnlySavedValidPreview()
     QVERIFY(!apply->isEnabled());
     QVERIFY(links->save());
     QTRY_VERIFY(apply->isEnabled());
-    settings->trigger();
+    window.findChild<QAction*>("navPanel")->trigger();
     QVERIFY(apply->isVisible() && apply->isEnabled());
-    settings->trigger();
     const auto capture = [&](const QString& name) {
         const auto out = qEnvironmentVariable("PANEL_TEST_OUTPUT");
         if (!out.isEmpty()) QVERIFY(window.grab().save(out + "/" + name + ".png"));
@@ -474,7 +472,6 @@ void BindingsTest::componentNavigation()
     MainWindow window(nullptr, {{}, {}, QStringLiteral(TEST_MODEL_KAB)});
     window.resize(1280, 800);
     window.show();
-    window.findChild<QAction*>("engineeringMode")->trigger();
     const auto button = [&](const char* name) { return window.findChild<QPushButton*>(name); };
     const auto capture = [&](const QString& name) {
         QTest::qWait(150);
@@ -534,7 +531,7 @@ void BindingsTest::componentNavigation()
     auto* hint = window.findChild<QLabel*>("componentAction");
     QVERIFY(hint && hint->isVisible() && hint->text().contains("пауз", Qt::CaseInsensitive));
     capture("selected-lamp");
-    button("editComponent")->click();
+    window.findChild<QAction*>("navBindings")->trigger();
     QCOMPARE(property->currentData().toString(), QString("m_value"));
     QCOMPARE(object->currentData().toString(), QString("FaultAnnunciator_14"));
     QVERIFY(!bridge->latestSnapshot().hasData());
@@ -617,7 +614,6 @@ void BindingsTest::regressionReplaysFilesAndComparesReports()
     MainWindow window(nullptr, {dir.filePath("Check.json"), QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary"), {}});
     window.resize(1024, 710);
     window.show();
-    window.findChild<QAction*>("engineeringMode")->trigger();
     const auto button = [&](const char* name) { return window.findChild<QPushButton*>(name); };
     auto* check = window.findChild<SelfCheckWidget*>();
     auto* bridge = window.findChild<ModelDataBridge*>();
@@ -748,7 +744,6 @@ void BindingsTest::regressionCombinesModelAndEditor()
                                 ":/debug/import/ModelKab.rmp"});
     window.resize(1360, 850);
     window.show();
-    window.findChild<QAction*>("engineeringMode")->trigger();
     const auto button = [&](const char* name) { return window.findChild<QPushButton*>(name); };
     auto* check = window.findChild<SelfCheckWidget*>();
     auto* bridge = window.findChild<ModelDataBridge*>();
@@ -821,7 +816,6 @@ void BindingsTest::regressionKeepsLastCompleteRun()
         "elements/Controls/Su30/Su30LandingGear/Su30LandingGear.qml"));
     MainWindow window(nullptr, {dir.filePath("Check.json"), QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary"), {}});
     window.show();
-    window.findChild<QAction*>("engineeringMode")->trigger();
     const auto button = [&](const char* name) { return window.findChild<QPushButton*>(name); };
     window.findChild<QAction*>("navInspector")->trigger();
     button("navSelfCheck")->click();
@@ -853,7 +847,6 @@ void BindingsTest::selfCheckExercisesFullPanel()
                                 ":/debug/import/ModelKab.rmp"});
     window.resize(1024, 710);
     window.show();
-    window.findChild<QAction*>("engineeringMode")->trigger();
     auto* bridge = window.findChild<ModelDataBridge*>();
     auto* view = window.findChild<SimplifiedCabView*>();
     auto* document = bridge->bindingsForView(view);
@@ -1007,7 +1000,6 @@ void BindingsTest::selfCheckHandlesMissingSignals()
     QVERIFY(writeFile(dir.filePath("Check.bindings.json"), originalFile));
     MainWindow window(nullptr, {scene, QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary"), {}});
     window.show();
-    window.findChild<QAction*>("engineeringMode")->trigger();
     const auto button = [&](const char* name) { return window.findChild<QPushButton*>(name); };
     auto* nav = button("navSelfCheck");
     auto* run = button("runSelfCheck");
@@ -1051,7 +1043,6 @@ void BindingsTest::selfCheckRejectsWrongFeedback()
     MainWindow window(nullptr, {scene, QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary"),
                                 ":/debug/import/ModelKab.rmp"});
     window.show();
-    window.findChild<QAction*>("engineeringMode")->trigger();
     auto* bridge = window.findChild<ModelDataBridge*>();
     QTRY_VERIFY(bridge->latestSnapshot().hasSource("tbl_gears"));
     auto* doc = bridge->bindingsForView(window.findChild<SimplifiedCabView*>());
@@ -1106,7 +1097,6 @@ void BindingsTest::separateModelCoversUnmappedChannels()
                                 ":/debug/import/ModelKab.rmp"});
     window.resize(1360, 850);
     window.show();
-    window.findChild<QAction*>("engineeringMode")->trigger();
     const auto button = [&](const char* id) { return window.findChild<QPushButton*>(id); };
     auto* bridge = window.findChild<ModelDataBridge*>();
     auto* view = window.findChild<SimplifiedCabView*>();
@@ -1441,7 +1431,6 @@ void BindingsTest::commonCabinMode()
     bridge->stepSimulation();
     QVERIFY(value(a) != first && value(b) != second);
     capture(&window, "cabin");
-    window.findChild<QAction*>("engineeringMode")->trigger();
     window.findChild<QAction*>("modeRead")->trigger();
     QVERIFY(window.findChild<QCheckBox*>("separateModel")->isChecked());
     QVERIFY(button("ranetConnection")->isEnabled());
@@ -1670,7 +1659,6 @@ void BindingsTest::su27CabinProject()
         QTRY_VERIFY(!frame.readValue(source).toBool());
     }
     QCOMPARE(bridge->commandLog()->rowCount(), 4);
-    window.findChild<QAction*>("engineeringMode")->trigger();
     window.findChild<QAction*>("navInspector")->trigger();
     auto* model = window.findChild<PanelInspectorModel*>();
     QTRY_COMPARE(model->rowCount(), total);
@@ -1694,7 +1682,6 @@ void BindingsTest::sustainedPanelExchange()
     window.setAttribute(Qt::WA_ShowWithoutActivating);
     window.resize(1360, 850);
     window.show();
-    window.findChild<QAction*>("engineeringMode")->trigger();
     const auto button = [&](const char* id) { return window.findChild<QPushButton*>(id); };
     auto* bridge = window.findChild<ModelDataBridge*>();
     auto* view = window.findChild<SimplifiedCabView*>();
@@ -1899,7 +1886,7 @@ void BindingsTest::startScreenAndRecentCabins()
         window.findChild<QAction*>("language_en")->trigger();
         QCOMPARE(view->findChild<QQuickWidget*>()->engine()->uiLanguage(), QString("en"));
         QCOMPARE(bridge->operatingMode(), ModelDataBridge::OperatingMode::Simulation);
-        QVERIFY(!frame.hasData() && !window.findChild<QAction*>("engineeringMode")->isChecked());
+        QVERIFY(!frame.hasData());
         QVERIFY(window.findChild<QAction*>("cabins")->isVisible());
         button("stepSimulation")->click();
         QCOMPARE(bridge->simulationMs(), 1000);
@@ -1942,7 +1929,6 @@ void BindingsTest::startScreenAndRecentCabins()
     QVERIFY(recent->isVisible() && recent->text().contains("Кабина.1"));
     restored.findChild<QPushButton*>("recentCabin1")->click();
     QTRY_COMPARE(bridge->latestSnapshot().sourceCount(), 0);
-    restored.findChild<QAction*>("engineeringMode")->trigger();
     restored.findChild<QAction*>("openPanel")->trigger();
     QCOMPARE(bridge->cabViewsForUi().size(), 2);
     auto* restoredPanel = bridge->cabViewByName("External View 1");
@@ -1994,7 +1980,6 @@ void BindingsTest::connectionAndDiagnostics()
     demo->trigger();
     QCOMPARE(bridge->operatingMode(), Mode::Simulation);
     QVERIFY(window.findChild<QAction*>("modeSimulation")->isChecked() && !go->isVisible());
-    window.findChild<QAction*>("engineeringMode")->trigger();
     window.findChild<QAction*>("navNetwork")->trigger();
     index->setValue(15);
     QVERIFY(!go->isEnabled() && hint->text().contains("8"));
@@ -2051,16 +2036,20 @@ void BindingsTest::simpleInterface()
             QVERIFY(window.grab().save(dir + "/" + name + ".png"));
         }
     };
-    auto* settings = window.findChild<QAction*>("engineeringMode");
     auto* bridge = window.findChild<ModelDataBridge*>();
     auto* view = window.findChild<SimplifiedCabView*>();
-    QVERIFY(settings && bridge && view);
+    QVERIFY(bridge && view);
     using Mode = ModelDataBridge::OperatingMode;
     QTRY_VERIFY(bridge->latestSnapshot().sourceCount() > 0);
     QCOMPARE(bridge->operatingMode(), Mode::Simulation);
-    QVERIFY(!settings->isChecked() && settings->isVisible());
-    for (auto name : {"navSelfCheck", "editComponent"})
-        QVERIFY2(button(name) && !button(name)->isVisible(), name);
+    auto* settings = button("settingsButton");
+    QVERIFY(settings && settings->isVisible() && settings->menu());
+    QStringList languages;
+    for (auto* item : settings->menu()->actions())
+        if (!item->text().isEmpty())
+            languages << item->text();
+    QCOMPARE(languages, QStringList({"Русский", "English"}));
+    QVERIFY(!button("navSelfCheck")->isVisible());
     for (auto name : {"navFiles", "navPanel", "navBindings", "navInspector", "navNetwork"})
         QVERIFY2(button("sectionsButton")->menu()->actions().contains(window.findChild<QAction*>(name)), name);
     for (auto name : {"cabinMode", "toggleSidebar", "viewButton", "panelsButton", "pauseSimulation", "stepSimulation"})
@@ -2100,23 +2089,19 @@ void BindingsTest::simpleInterface()
     const auto elapsed = bridge->simulationMs();
     QTest::keyClick(&window, Qt::Key_F, Qt::ControlModifier);
     QTRY_VERIFY(window.findChild<QLineEdit*>("componentSearch")->hasFocus());
-    QVERIFY(!button("editComponent")->isVisible());
+    QVERIFY(readout->isVisible());
+    QTRY_VERIFY(readout->mapTo(&window, QPoint()).y() >= view->mapTo(&window, QPoint(0, view->height())).y());
     const auto* instruments = window.findChild<QTableWidget*>("components");
     QVERIFY(instruments && !instruments->item(0, 0)->toolTip().contains("tbl_gears"));
     capture("simple-list");
-    settings->trigger();
-    QVERIFY(button("editComponent")->isVisible());
-    QVERIFY(button("sectionsButton")->isVisible());
-    QVERIFY(!button("navSelfCheck")->isVisible());
+    button("toggleSidebar")->click();
+    QVERIFY(!instruments->isVisible() && readout->isVisible());
     QCOMPARE(window.width(), 1024);
-    capture("engineer");
-    QVERIFY(instruments->item(0, 0)->toolTip().contains("tbl_gears"));
     window.findChild<QAction*>("navInspector")->trigger();
     QVERIFY(window.findChild<QAction*>("navInspector")->isChecked());
-    settings->trigger();
     QVERIFY(!button("cabinMode")->isVisible());
     window.findChild<QAction*>("navPanel")->trigger();
-    QVERIFY(!settings->isChecked() && button("cabinMode")->isVisible());
+    QVERIFY(button("cabinMode")->isVisible());
     QTest::qWait(100);
     QCOMPARE(window.width(), 1024);
     QCOMPARE(bridge->simulationMs(), elapsed);
@@ -2129,13 +2114,13 @@ void BindingsTest::simpleInterface()
     capture("simple-connect");
     QCOMPARE(window.width(), 1390);
     window.findChild<QAction*>("navPanel")->trigger();
-    QVERIFY(!settings->isChecked() && window.findChild<QAction*>("modeSimulation")->isChecked());
+    QVERIFY(window.findChild<QAction*>("modeSimulation")->isChecked());
     QCOMPARE(bridge->simulationMs(), elapsed);
     window.findChild<QAction*>("modeRead")->trigger();
     button("ranetConnection")->click();
     QTRY_VERIFY(bridge->latestSnapshot().simulated() && bridge->latestSnapshot().writable());
     QCOMPARE(bridge->operatingMode(), Mode::Read);
-    QVERIFY(!settings->isChecked() && window.findChild<QAction*>("interruptTestFrames")->isVisible());
+    QVERIFY(window.findChild<QAction*>("interruptTestFrames")->isVisible());
     capture("simple-read");
     QTRY_VERIFY(signal->text().contains("Сигнал получен"));
     QVERIFY(status->text().contains("Тестовая память"));
@@ -2174,8 +2159,11 @@ void BindingsTest::simpleInterface()
     QCOMPARE(writes.count(), 1);
     property->setCurrentIndex(property->findData("timeSeconds"));
     property->activated(property->currentIndex());
-    settings->trigger();
+    window.findChild<QAction*>("language_en")->trigger();
+    QCOMPARE(bridge->operatingMode(), Mode::Write);
+    window.findChild<QAction*>("navBindings")->trigger();
     QTRY_COMPARE(bridge->operatingMode(), Mode::Read);
+    window.findChild<QAction*>("navPanel")->trigger();
     QVERIFY(window.findChild<QAction*>("interruptTestFrames")->isVisible());
     QTRY_VERIFY(window.findChild<QAction*>("interruptTestFrames")->isEnabled());
     window.findChild<QAction*>("interruptTestFrames")->trigger();
@@ -2186,7 +2174,6 @@ void BindingsTest::simpleInterface()
     window.findChild<QAction*>("interruptTestFrames")->trigger();
     QTRY_VERIFY(signal->text().contains("Сигнал получен"));
     QCOMPARE(bridge->operatingMode(), Mode::Read);
-    settings->trigger();
     auto* disconnect = button("disconnectPanel");
     QVERIFY(disconnect && disconnect->isVisible());
     QTRY_VERIFY(disconnect->isEnabled());
@@ -2257,7 +2244,7 @@ void BindingsTest::operatorModes()
     checkLanguage("ru", "ВРЕМЯ");
     select(settings, "language_en");
     checkLanguage("en", "TIME");
-    QVERIFY(play->isVisible() && !window.findChild<QAction*>("engineeringMode")->isChecked());
+    QVERIFY(play->isVisible() && !window.findChild<QPushButton*>("toggleSidebar")->isChecked());
     select(settings, "language_ru");
     checkLanguage("ru", "ВРЕМЯ");
     board->fitPanel();
@@ -2324,7 +2311,6 @@ void BindingsTest::scenarioEditorAndFiles()
     const QString scene = QStringLiteral(TEST_WORKSPACE_ROOT "/confJson/Su27.json");
     MainWindow window(nullptr, { scene, QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary"), {} });
     window.show();
-    window.findChild<QAction*>("engineeringMode")->trigger();
     const auto button = [&](const char* name) { return window.findChild<QPushButton*>(name); };
     auto* scenario = window.findChild<PanelScenario*>();
     auto* bridge = window.findChild<ModelDataBridge*>();
@@ -2454,7 +2440,6 @@ void BindingsTest::scenarioOperatorRoundTrip()
     MainWindow window(nullptr, { scene, QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary"), {} });
     window.resize(1360, 850);
     window.show();
-    window.findChild<QAction*>("engineeringMode")->trigger();
     const auto button = [&](const char* name) { return window.findChild<QPushButton*>(name); };
     auto* bridge = window.findChild<ModelDataBridge*>();
     auto* view = window.findChild<SimplifiedCabView*>();
@@ -2578,7 +2563,6 @@ void BindingsTest::simulationStartsInIsolationAndRestarts()
     settings.sync();
     MainWindow window(nullptr, {{}, {}, QStringLiteral(TEST_MODEL_KAB)});
     window.show();
-    window.findChild<QAction*>("engineeringMode")->trigger();
     auto* view = window.findChild<SimplifiedCabView*>();
     auto* bridge = window.findChild<ModelDataBridge*>();
     auto* button = window.findChild<QPushButton*>("ranetConnection");
@@ -2630,7 +2614,6 @@ void BindingsTest::simulationStartsInIsolationAndRestarts()
     auto* componentSearch = window.findChild<QLineEdit*>("componentSearch");
     auto* list = window.findChild<QTableWidget*>("components");
     QVERIFY(componentSearch && list);
-    action("toggleSidebar")->click();
     QVERIFY(!componentSearch->isVisible());
     QTest::keyClick(&window, Qt::Key_F, Qt::ControlModifier);
     QTRY_VERIFY(componentSearch->hasFocus());
