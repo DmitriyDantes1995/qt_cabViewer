@@ -17,11 +17,11 @@ QStringList identity(const QJsonObject& r)
 {
     const auto type = r["kind"].toString();
     if (type == "property" && !r["id"].toString().isEmpty() && !r["key"].toString().isEmpty())
-        return {type, r["id"].toString(), r["key"].toString()};
+        return {type, r["panel"].toString(), r["id"].toString(), r["key"].toString()};
     if (type == "model" && !r["source"].toString().isEmpty())
         return {type, r["source"].toString()};
     if (type == "file" && !r["file"].toString().isEmpty())
-        return {type, r["file"].toString().toCaseFolded()};
+        return {type, r["panel"].toString(), r["file"].toString().toCaseFolded()};
     return {};
 }
 
@@ -78,6 +78,8 @@ QJsonObject PanelCheck::Report::json(bool summaryOnly) const
         QJsonObject item{{"kind", kind(r)}, {"id", r.id}, {"key", r.key}, {"title", r.title},
                          {"source", r.source}, {"file", r.file}, {"status", statuses.at(r.status)},
                          {"verifiedWrites", r.verifiedWrites}, {"result", r.result}};
+        if (panels.size() > 1)
+            item["panel"] = r.panel;
         // Keep the replay sequence in the baseline. Equal file names and step counts
         // do not guarantee the same properties, values, order or timing.
         if (!summaryOnly || !r.file.isEmpty())
@@ -88,10 +90,15 @@ QJsonObject PanelCheck::Report::json(bool summaryOnly) const
         }
         list.append(item);
     }
-    return {{"format", "cabina.check"}, {"version", 1}, {"scene", scene}, {"model", model},
+    QJsonObject report{{"format", "cabina.check"}, {"version", 1}, {"model", model},
             {"completed", completed}, {"comparedTo", comparedTo}, {"objects", objects},
             {"instruments", instruments}, {"properties", properties}, {"bindings", bindings},
             {"rows", list}, {"removed", QJsonArray::fromStringList(removed)}};
+    if (panels.size() == 1)
+        report["scene"] = panels.first();
+    else
+        report["panels"] = QJsonArray::fromStringList(panels);
+    return report;
 }
 
 QString PanelCheck::Report::compare(const QJsonObject& previous)
@@ -101,13 +108,16 @@ QString PanelCheck::Report::compare(const QJsonObject& previous)
     if (previous["format"] != "cabina.check" || previous["version"].toInt() != 1
         || !QDateTime::fromString(date, Qt::ISODateWithMs).isValid() || list.isEmpty())
         return tr("Нужен JSON завершённой самопроверки Viewer.");
-    if (previous["scene"].toString() != scene || previous["model"].toInt(-2) != model)
-        return tr("Выберите отчёт для той же сцены и индекса модели.");
+    const auto scenes = previous.contains("panels") ? previous["panels"].toArray()
+                                                    : QJsonArray{previous["scene"]};
+    if (scenes != QJsonArray::fromStringList(panels) || previous["model"].toInt(-2) != model)
+        return tr("Выберите отчёт для того же набора панелей и индекса модели.");
     QMap<QStringList, QJsonObject> old;
     for (const auto& value : list) {
         const auto item = value.toObject();
         const auto key = identity(item);
-        if (key.isEmpty() || old.contains(key) || !statuses.contains(item["status"].toString())
+        if ((panels.size() > 1 && !panels.contains(item["panel"].toString()))
+            || key.isEmpty() || old.contains(key) || !statuses.contains(item["status"].toString())
             || !item["title"].isString() || !item["result"].isString() || item["verifiedWrites"].toInt(-1) < 0)
             return tr("Отчёт содержит неполные или повторяющиеся строки.");
         old.insert(key, item);
@@ -136,7 +146,7 @@ QString PanelCheck::Report::compare(const QJsonObject& previous)
             row.change = "changed";
     }
     for (const auto& prior : std::as_const(old))
-        removed.append(prior["title"].toString());
+        removed.append((panels.size() > 1 ? prior["panel"].toString() + " · " : QString()) + prior["title"].toString());
     return {};
 }
 
@@ -163,7 +173,8 @@ QString PanelCheck::Report::coverage() const
     int commands = 0;
     for (const auto& r : rows)
         commands += !r.scenario && r.status == Passed && r.verifiedWrites > 0;
-    return tr("Объектов %1   ·   Приборов %2   ·   Свойств %3   ·   Привязок %4   ·   Проверено команд %5")
+    return (panels.size() > 1 ? tr("Панелей %1   ·   ").arg(panels.size()) : QString())
+        + tr("Объектов %1   ·   Приборов %2   ·   Свойств %3   ·   Привязок %4   ·   Проверено команд %5")
         .arg(objects).arg(instruments).arg(properties).arg(bindings).arg(commands);
 }
 
@@ -222,7 +233,7 @@ em{color:#4258a0;margin-left:10px}table{border-collapse:collapse;width:100%;font
 td,th{text-align:left;padding:7px;border-bottom:1px solid #dfe7ef;overflow-wrap:anywhere}
 th{background:#e8eef5}code{color:#4258a0}details p{white-space:pre-line}
 </style><header><small>VIEWER &nbsp; / &nbsp; ИМИТАЦИЯ БЕЗ СТЕНДА</small>)html");
-    body += "<h1>" + escaped(scene) + " · " + displayTime(completed) + "</h1>";
+    body += "<h1>" + escaped(panels.join(" · ")) + " · " + displayTime(completed) + "</h1>";
     body += escaped(summary());
     body += "</header><p>" + escaped(coverage())
         + (model < 0 ? tr(" · Без карты") : tr(" · Модель %1").arg(model)) + "</p>";
@@ -234,7 +245,8 @@ th{background:#e8eef5}code{color:#4258a0}details p{white-space:pre-line}
                "Обратные сигналы проверяются во встроенных сценариях модели.</p>");
     for (const auto& r : rows) {
         body += "<details class=\"" + statuses.at(r.status) + "\"" + (r.status == Failed ? " open" : "")
-            + "><summary><b>" + r.statusLabel() + "</b> " + escaped(r.title)
+            + "><summary><b>" + r.statusLabel() + "</b> "
+            + (panels.size() > 1 ? escaped(r.panel) + " · " : QString()) + escaped(r.title)
             + " · " + escaped(r.result) + "<em>" + r.changeLabel() + "</em></summary>";
         const auto target = r.id.isEmpty() ? QString() : r.id + "." + r.key;
         body += "<p><code>" + escaped(target + "  " + r.source) + "</code>\n" + escaped(r.detail) + "</p>";

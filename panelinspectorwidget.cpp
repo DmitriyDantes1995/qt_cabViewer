@@ -322,7 +322,7 @@ QWidget* PanelInspectorWidget::createOverview(QPushButton* checksTab)
     actions->setContentsMargins(22, 18, 22, 18);
     actions->setSpacing(12);
     auto* info = new QVBoxLayout;
-    auto* heading = new QLabel(tr("Самопроверка панели"));
+    auto* heading = new QLabel(tr("Самопроверка кабины"));
     heading->setObjectName("cardTitle");
     info->addWidget(heading);
     m_checkScope = new QLabel;
@@ -377,8 +377,9 @@ void PanelInspectorWidget::setMapState(bool loading, bool available, const QStri
 void PanelInspectorWidget::updateOverviewStatus()
 {
     m_checkNow->setEnabled(m_checks->canStart());
-    m_checkScope->setText(m_checks->scope(m_model->wholeCabin()));
     const auto& report = m_checks->report();
+    m_checkScope->setText(report.rows.isEmpty() ? m_checks->scope() : report.coverage());
+    m_checkNow->setText(report.rows.isEmpty() ? tr("Запустить самопроверку") : tr("Повторить проверку"));
     const int failed = report.failureCount();
     m_report->setText(failed ? tr("Показать ошибки") : tr("Открыть отчёт"));
     m_report->setVisible(!report.rows.isEmpty());
@@ -414,7 +415,7 @@ void PanelInspectorWidget::updateOverviewStatus()
     else if (!report.error.isEmpty())
         state("error", "!", tr("Самопроверка прервана"), report.error);
     else if (failed)
-        state("error", "!", tr("Самопроверка панели · ошибок %1").arg(failed),
+        state("error", "!", tr("Самопроверка кабины · ошибок %1").arg(failed),
               tr("Нажмите «Показать ошибки», чтобы увидеть причину и перейти к прибору."));
     else if (pending)
         state("warning", "!", tr("Для проверки адресов нужна карта RMP"),

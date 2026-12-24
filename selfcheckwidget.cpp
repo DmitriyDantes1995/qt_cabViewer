@@ -109,13 +109,15 @@ SelfCheckWidget::SelfCheckWidget(ModelDataBridge* bridge)
     m_search = new QLineEdit;
     m_search->setObjectName("checkSearch");
     m_search->setClearButtonEnabled(true);
-    m_search->setPlaceholderText(tr("Прибор, свойство или сигнал   ·   Ctrl+F"));
+    m_search->setPlaceholderText(tr("Панель, прибор или сигнал   ·   Ctrl+F"));
     m_search->setMinimumWidth(280);
     filters->addWidget(m_search);
     layout->addLayout(filters);
-    m_table = new QTableWidget(0, 5);
+    m_table = new QTableWidget(0, 6);
     m_table->setObjectName("checkReport");
-    m_table->setHorizontalHeaderLabels({tr("Статус"), tr("Прибор / сценарий"), tr("Сигнал"), tr("Результат"), tr("Изменение")});
+    m_table->setHorizontalHeaderLabels({tr("Статус"), tr("Прибор / сценарий"), tr("Сигнал"), tr("Результат"), tr("Изменение"), tr("Панель")});
+    m_table->horizontalHeader()->moveSection(5, 1);
+    m_table->setColumnWidth(5, 128);
     m_table->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     m_table->verticalHeader()->hide();
     m_table->verticalHeader()->setDefaultSectionSize(34);
@@ -157,38 +159,45 @@ SelfCheckWidget::SelfCheckWidget(ModelDataBridge* bridge)
     connect(m_table, &QTableWidget::currentCellChanged, this, &SelfCheckWidget::select);
     connect(m_show, &QPushButton::clicked, this, [this] {
         const auto row = m_report.rows.at(m_table->currentRow());
-        emit panelRequested(row.id, row.key);
+        emit panelRequested(row.id, row.key, m_views.value(row.panel));
     });
     connect(m_edit, &QPushButton::clicked, this, [this] {
         const auto row = m_report.rows.at(m_table->currentRow());
-        emit editRequested(row.id, row.key);
+        emit editRequested(row.id, row.key, m_views.value(row.panel));
     });
-    const auto invalidate = [this](SimplifiedCabView* view) {
-        if (view == m_panel)
-            reset();
-    };
-    connect(bridge, &ModelDataBridge::bindingsChanged, this, invalidate);
-    connect(bridge, &ModelDataBridge::viewsChanged, this, invalidate);
+    connect(bridge, &ModelDataBridge::bindingsChanged, this, &SelfCheckWidget::reset);
+    connect(bridge, &ModelDataBridge::viewsChanged, this, &SelfCheckWidget::reloadPanels);
+    reloadPanels();
+}
+
+void SelfCheckWidget::reloadPanels()
+{
+    const auto owner = m_views.value(m_filePanel);
+    m_views.clear();
+    for (const auto& entry : m_bridge->cabViewsForUi()) {
+        const auto info = entry.toMap();
+        const auto key = info["panelKey"].toString();
+        if (!key.isEmpty() && info["valid"].toBool())
+            m_views.insert(key, info["name"].toString());
+    }
+    if (m_views.value(m_filePanel) != owner) {
+        m_filePanel.clear();
+        m_files.clear();
+    }
+    m_lastRun = {};
     reset();
 }
 
-void SelfCheckWidget::setContext(SimplifiedCabView* panel, int index, bool offline)
+void SelfCheckWidget::setContext(const QString& activeView, int index, bool offline)
 {
-    const auto path = panel ? panel->scenePath() : QString();
-    const bool changedScene = path != m_scenePath;
-    if (changedScene) {
-        m_scenePath = path;
-        m_lastRun = {};
-        m_files.clear();
-    }
+    m_activeView = activeView;
     const auto& frame = m_bridge->latestSnapshot();
     offline = offline && !frame.hasData();
     if (!frame.sourceCount() || !frame.matchesModel(index))
         index = -1;
-    if (!changedScene && m_panel == panel && m_index == index && m_offline == offline
+    if (m_index == index && m_offline == offline
         && (!offline || m_catalog.sharesCatalog(frame)))
         return;
-    m_panel = panel;
     m_index = index;
     m_offline = offline;
     m_catalog = offline ? frame : ReadRanet::Snapshot{};
@@ -197,19 +206,19 @@ void SelfCheckWidget::setContext(SimplifiedCabView* panel, int index, bool offli
 
 bool SelfCheckWidget::canStart() const
 {
-    return !m_run && m_offline && m_panel && !m_panel->getSceneItems().isEmpty()
+    return !m_run && m_offline && !m_views.isEmpty()
         && !m_bridge->latestSnapshot().hasData();
 }
 
-QString SelfCheckWidget::scope(bool multiple) const
+QString SelfCheckWidget::scope() const
 {
     if (!m_offline)
         return tr("Отключите обмен в разделе «Подключение» и дождитесь окончания загрузки.");
-    if (!m_panel || m_panel->getSceneItems().isEmpty())
+    if (m_views.isEmpty())
         return tr("Откройте сцену в разделе «Проект».");
-    const auto target = multiple ? tr("Панель %1. ").arg(QFileInfo(m_scenePath).fileName()) : QString();
+    const auto target = m_views.size() > 1 ? tr("Панелей в проверке — %1. ").arg(m_views.size()) : QString();
     return target + (m_index < 0 ? tr("Без подходящей карты RMP проверим положения и шкалы.")
-                                 : tr("Проверим шкалы и отклик приборов на копии панели, без стенда."));
+                                 : tr("Проверим шкалы и отклик приборов на копии кабины, без стенда."));
 }
 
 void SelfCheckWidget::reset()
@@ -235,9 +244,9 @@ void SelfCheckWidget::reset()
     m_pick->setToolTip(names.isEmpty() ? tr("Дополнить проверку файлами из редактора сценариев") : names.join("\n"));
     m_start->setEnabled(ready);
     m_start->setText(tr("Запустить проверку"));
-    m_summary->setText(ready ? tr("Проверка без стенда  ·  копия сцены и отдельная память") : tr("Проверка недоступна"));
-    m_hint->setText(ready && m_index >= 0 ? tr("Проверка не меняет файлы, рабочую панель и журнал команд.")
-                                           : scope(false));
+    m_summary->setText(ready ? tr("Самопроверка всей кабины без стенда") : tr("Проверка недоступна"));
+    m_hint->setText(scope() + (m_files.isEmpty() || m_views.size() == 1
+        ? QString() : tr(" Сценарии из файлов · %1").arg(m_filePanel)));
     m_empty->setText(tr("1. Проверим загрузку компонентов, положения, шкалы и привязки.\n\n"
                         "2. С картой ModelKab проверим отклик приборов на действия в кабине.\n\n")
         + (names.isEmpty() ? tr("3. Для пакетного прогона добавьте файлы кнопкой «+ Сценарии».")
@@ -249,8 +258,9 @@ void SelfCheckWidget::reset()
 
 void SelfCheckWidget::setScenarioFiles(const QStringList& files)
 {
-    if (m_run || files == m_files)
+    if (m_run)
         return;
+    m_filePanel = files.isEmpty() ? QString() : m_views.key(m_activeView);
     m_files = files;
     m_files.removeDuplicates();
     reset();
@@ -282,7 +292,7 @@ QString SelfCheckWidget::compareWith(const QString& path)
 void SelfCheckWidget::exportReport(bool html)
 {
     const auto suffix = html ? QStringLiteral(".html") : QStringLiteral(".check.json");
-    const auto name = QFileInfo(m_report.scene).completeBaseName() + "-"
+    const auto name = (m_report.panels.size() == 1 ? QFileInfo(m_report.panels.first()).completeBaseName() : tr("Кабина")) + "-"
         + QDateTime::fromString(m_report.completed, Qt::ISODateWithMs).toLocalTime().toString("yyyyMMdd-HHmmss");
     auto path = QFileDialog::getSaveFileName(this, tr("Сохранить отчёт"), name + suffix,
         html ? tr("Отчёт HTML (*.html)") : tr("Отчёт JSON (*.check.json)"));
@@ -317,8 +327,8 @@ void SelfCheckWidget::start()
     m_pick->setEnabled(false);
     m_clear->setEnabled(false);
     m_start->setText(tr("Остановить"));
-    m_summary->setText(tr("Проверка панели"));
-    m_hint->setText(tr("Создаём копию открытой сцены"));
+    m_summary->setText(tr("Проверка кабины · панелей %1").arg(m_views.size()));
+    m_hint->setText(tr("Создаём копию кабины"));
     m_progress->setValue(0);
     m_progress->show();
     m_empty->setText(tr("Переход на другую вкладку остановит проверку."));
@@ -339,10 +349,7 @@ void SelfCheckWidget::start()
         display();
     });
     QTimer::singleShot(0, m_run, [this] {
-        auto* doc = m_bridge->bindingsForView(m_panel);
-        if (!m_panel || !doc)
-            return reset();
-        m_run->start(*m_panel, *doc, m_index, m_files);
+        m_run->start(*m_bridge, m_views, m_index, m_files, m_filePanel);
     });
 }
 
@@ -371,6 +378,12 @@ void SelfCheckWidget::display()
     m_delta->setToolTip(m_report.removed.join("\n"));
     m_delta->setVisible(!m_report.comparedTo.isEmpty());
     m_table->setColumnHidden(4, m_report.comparedTo.isEmpty());
+    m_table->setColumnHidden(5, m_report.panels.size() < 2);
+    QMap<QString, QString> titles;
+    for (const auto& entry : m_bridge->cabViewsForUi()) {
+        const auto info = entry.toMap();
+        titles.insert(info["panelKey"].toString(), info["title"].toString());
+    }
     auto& rows = m_report.rows;
     std::stable_sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) {
         if ((a.status == PanelCheck::Failed) != (b.status == PanelCheck::Failed))
@@ -381,10 +394,10 @@ void SelfCheckWidget::display()
     for (int i = 0; i < rows.size(); ++i) {
         const auto& r = rows.at(i);
         const QStringList cells{r.statusLabel(), r.title, r.file.isEmpty() ? r.source : tr("Локальный сценарий"),
-                                r.result, r.changeLabel()};
+                                r.result, r.changeLabel(), titles.value(r.panel)};
         for (int j = 0; j < cells.size(); ++j) {
             auto* cell = new QTableWidgetItem(cells.at(j));
-            cell->setToolTip(j == 0 ? r.detail : cells.at(j));
+            cell->setToolTip(j == 0 ? r.detail : j == 5 ? r.panel : cells.at(j));
             m_table->setItem(i, j, cell);
         }
     }
@@ -417,8 +430,8 @@ void SelfCheckWidget::filter()
             || (id == Changes && !r.change.isEmpty())
             || (id == Scenarios && r.scenario)
             || (id == Incomplete && (r.status == PanelCheck::Missing || r.status == PanelCheck::Unchecked));
-        const bool visible = category && (text.isEmpty()
-            || QStringList{r.id, r.key, r.title, r.source, r.result, r.detail}.join(" ").contains(text, Qt::CaseInsensitive));
+        const bool visible = category && (text.isEmpty() || m_table->item(i, 5)->text().contains(text, Qt::CaseInsensitive)
+            || QStringList{r.panel, r.id, r.key, r.title, r.source, r.result, r.detail}.join(" ").contains(text, Qt::CaseInsensitive));
         m_table->setRowHidden(i, !visible);
         if (visible && first < 0)
             first = i;
@@ -452,7 +465,9 @@ void SelfCheckWidget::select()
     if (!selected)
         return;
     const auto& row = m_report.rows.at(i);
-    m_details->setText((row.id.isEmpty() ? QString() : row.id + "." + row.key + "   ·   ") + row.detail);
-    m_show->setEnabled(m_panel && m_panel->objectById(row.id));
+    const auto* view = m_bridge->cabViewByName(m_views.value(row.panel));
+    m_details->setText((m_views.size() > 1 ? row.panel + " · " : QString())
+        + (row.id.isEmpty() ? QString() : row.id + "." + row.key + "   ·   ") + row.detail);
+    m_show->setEnabled(view && view->objectById(row.id));
     m_edit->setEnabled(!row.id.isEmpty() && !row.key.isEmpty());
 }

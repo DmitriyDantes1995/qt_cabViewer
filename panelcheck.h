@@ -4,6 +4,7 @@
 #include "panelscenario.h"
 #include <QElapsedTimer>
 #include <QJsonArray>
+#include <deque>
 
 // One disposable run. Only this object's private reader can be used by its bridge.
 class PanelCheck final : public QObject {
@@ -11,11 +12,11 @@ class PanelCheck final : public QObject {
 public:
     enum Status { Passed, Missing, Unchecked, Failed };
     struct Row {
-        QString id, key, title, source, result, detail;
+        QString panel, id, key, title, source, result, detail;
         Status status = Passed;
         bool scenario = false;
         int verifiedWrites = 0;
-        QString file, change, faultId, faultKey;
+        QString file, change, faultPanel, faultId, faultKey;
         QJsonArray observations;
         void observe(const QString& stage, const QVariant& expected, const QVariant& actual,
                      const QString& signal = {}, const QString& target = {}, int delay = -1);
@@ -26,7 +27,8 @@ public:
         QList<Row> rows;
         int objects = 0, instruments = 0, properties = 0, bindings = 0;
         QString error;
-        QString scene, completed, comparedTo;
+        QStringList panels;
+        QString completed, comparedTo;
         int model = -1;
         QStringList removed;
         QJsonObject json(bool summaryOnly = false) const;
@@ -40,8 +42,8 @@ public:
     };
 
     PanelCheck(const ReadRanet::Snapshot& catalog, QObject* parent);
-    void start(const SimplifiedCabView& source, const BindingManager& document, int index,
-               const QStringList& files = {});
+    void start(const ModelDataBridge& source, const QMap<QString, QString>& views, int index,
+               const QStringList& files, const QString& filePanel);
     const Report& report() const { return m_report; }
 
 signals:
@@ -58,8 +60,16 @@ private:
         double response = 0;
         double x = .5;
     };
-    void probe(int index);
-    void checkBinding(const PropertyBinding& link, const QList<QVariant>& samples, int row);
+    struct Panel {
+        QString key;
+        SimplifiedCabView view;
+        BindingManager bindings;
+        QMap<QPair<QString, QString>, int> destinations;
+    };
+    void probe();
+    void probeProperties(Panel& panel);
+    void probeBindings(Panel& panel);
+    void checkBinding(Panel& panel, const PropertyBinding& link, const QList<QVariant>& samples, int row);
     void planScenarios();
     void sendStep();
     void verifyStep();
@@ -68,15 +78,15 @@ private:
     QString checkFeedback(const Step& step);
     void finish(const QString& error = {});
     void fail(int row, const QString& reason);
-    SimplifiedCabView m_panel;
-    BindingManager m_bindings;
+    std::deque<Panel> m_panels;
     ReadRanet m_reader;
     ModelDataBridge m_bridge;
-    PanelScenario m_replay;
+    std::unique_ptr<PanelScenario> m_replay;
+    QString m_filePanel;
     QStringList m_files;
     int m_fileIndex = 0;
     Report m_report;
-    QHash<QString, QList<PropertyBinding>> m_bySignal;
+    QHash<QString, QList<int>> m_bySignal;
     QHash<QString, QStringList> m_responses;
     QList<Step> m_steps;
     QElapsedTimer m_wait;

@@ -235,8 +235,8 @@ MainWindow::MainWindow(QWidget* parent, const Simulation& simulation)
             if (selectPanel(name))
                 editProperty(id, key);
         });
-    connect(m_selfCheck, &SelfCheckWidget::panelRequested, this, showInstrument);
-    connect(m_selfCheck, &SelfCheckWidget::editRequested, this, editProperty);
+    connect(m_selfCheck, &SelfCheckWidget::panelRequested, m_inspector, &PanelInspectorWidget::panelRequested);
+    connect(m_selfCheck, &SelfCheckWidget::editRequested, m_inspector, &PanelInspectorWidget::editRequested);
     // The operator list has its own refresh budget, independent of the model frame rate.
     auto* timer = new QTimer(this);
     connect(timer, &QTimer::timeout, this, &MainWindow::refreshValues);
@@ -682,7 +682,7 @@ void MainWindow::updateStatus()
                                || (several && !home && m_pages->currentIndex() != Bindings));
     m_toggle->setVisible(panel);
     if (m_pages->currentIndex() == Diagnostics) {
-        m_selfCheck->setContext(activeView(), m_ranetModelIndexSpinBox->value(), available && !m_loading);
+        m_selfCheck->setContext(m_viewName, m_ranetModelIndexSpinBox->value(), available && !m_loading);
         m_inspector->setMapState(m_loading, available, m_catalogError);
     }
     m_modeButton->setVisible(loaded && panel);

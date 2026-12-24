@@ -2,7 +2,6 @@
 #include "modeldatabridge.h"
 #include "interfaceappearance.h"
 #include <QColor>
-#include <QFileInfo>
 #include <algorithm>
 
 PanelInspectorModel::PanelInspectorModel(ModelDataBridge* bridge, QObject* parent)
@@ -192,26 +191,9 @@ void PanelInspectorModel::rebuild()
         if (!view || (!m_wholeCabin && view != m_view))
             continue;
         auto* manager = m_bridge->bindingsForView(view);
-        const QFileInfo file(view->scenePath());
-        auto title = file.completeBaseName();
-        // Keep the full file name searchable even for a short caption.
-        const auto words = title.toLower().replace('-', '_').split('_');
-        if (words.contains("left"))
-            title = tr("Левый борт");
-        else if (words.contains("right"))
-            title = tr("Правый борт");
-        else if (title == "Su27")
-            title = tr("Центр");
         const auto bindings = m_audit ? manager->bindings() : manager->frameBindings(*view, m_frame);
-        panels.append({view, manager, name, file.fileName(), title, bindings});
+        panels.append({view, manager, name, info["panelKey"].toString(), info["title"].toString(), bindings});
     }
-    // Retain distinct names when more than one board has the same orientation.
-    QHash<QString, int> names;
-    for (const auto& panel : std::as_const(panels))
-        ++names[panel.title];
-    for (auto& panel : panels)
-        if (names.value(panel.title) > 1)
-            panel.title = QFileInfo(panel.file).completeBaseName();
 
     // Count each shared RANET cell once across all the selected panels.
     if (m_audit) {

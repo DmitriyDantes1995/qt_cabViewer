@@ -38,15 +38,8 @@ QVariant actualValue(const SimplifiedCabView& view, const QString& id, const QSt
 }
 
 PanelCheck::PanelCheck(const ReadRanet::Snapshot& catalog, QObject* parent)
-    : QObject(parent), m_reader(catalog), m_bridge(&m_reader, &m_panel, &m_bindings),
-      m_replay(&m_panel, &m_bridge, this)
+    : QObject(parent), m_reader(catalog), m_bridge(&m_reader, nullptr, nullptr)
 {
-    m_panel.setAttribute(Qt::WA_DontShowOnScreen);
-    m_panel.setAttribute(Qt::WA_QuitOnClose, false);
-    m_panel.setAttribute(Qt::WA_ShowWithoutActivating);
-    m_panel.setOperatorView(true);
-    m_panel.setSignalsOnly(true);
-    m_panel.setDisplayTestEnabled(true);
     connect(&m_reader, &ReadRanet::newData, &m_bridge, &ModelDataBridge::onNewData);
     connect(&m_reader, &ReadRanet::newData, this, [this] {
         if (m_active)
@@ -65,56 +58,43 @@ PanelCheck::PanelCheck(const ReadRanet::Snapshot& catalog, QObject* parent)
             else
                 m_written = true;
         });
-    connect(&m_replay, &PanelScenario::stepApplied, this, [this](int index) {
-        const auto& step = m_replay.steps().at(index);
-        auto& row = m_report.rows.last();
-        const auto actual = actualValue(m_panel, step.id, step.key);
-        row.observe("replay", step.value, actual, {}, step.id + "." + step.key, step.delayMs);
-        if (row.status != Failed && !sameValue(actual, step.value)) {
-            row.id = step.id;
-            row.key = step.key;
-            fail(m_report.rows.size() - 1, tr("Шаг %1 · ожидалось %2, на приборе %3")
-                .arg(index + 1).arg(step.value.toString(), actual.toString()));
-        }
-        emit progress(80 + 20 * (m_fileIndex - 1) / m_files.size(),
-            tr("%1 · шаг %2/%3").arg(row.file).arg(index + 1).arg(m_replay.steps().size()));
-    });
-    connect(&m_replay, &PanelScenario::stateChanged, this, [this] {
-        if (m_replay.state() != PanelScenario::Finished)
-            return;
-        auto& row = m_report.rows.last();
-        if (m_replay.played() < m_replay.steps().size()) {
-            const auto& step = m_replay.steps().at(m_replay.played());
-            row.id = step.id;
-            row.key = step.key;
-            fail(m_report.rows.size() - 1, m_replay.progress());
-        } else if (row.status == Passed) {
-            row.result = tr("Проверено шагов %1/%1").arg(m_replay.played());
-        }
-        QTimer::singleShot(0, this, &PanelCheck::nextFile);
-    });
 }
 
-void PanelCheck::start(const SimplifiedCabView& source, const BindingManager& document, int index,
-                       const QStringList& files)
+void PanelCheck::start(const ModelDataBridge& source, const QMap<QString, QString>& views, int index,
+                       const QStringList& files, const QString& filePanel)
 {
     m_files = files;
-    m_report.scene = QFileInfo(source.scenePath()).fileName();
+    m_filePanel = filePanel;
+    m_report.panels = views.keys();
     m_report.model = index;
-    if (!m_panel.loadSceneCopy(source))
-        return finish(m_panel.restorationErrors().join("\n"));
-    m_panel.resize(1360, 850);
-    m_panel.show();
-    m_report.objects = m_panel.getSceneItems().size();
-    if (!m_report.objects || m_report.objects != source.getSceneItems().size()
-        || m_panel.objectIds().size() != m_report.objects || m_panel.objectIds() != source.objectIds())
-        return finish(tr("Состав копии не совпадает со сценой. Проверьте имена компонентов и библиотеку."));
-    for (const auto& link : document.bindings()) {
-        m_bindings.addBinding(link);
-        m_bySignal[link.sourceName].append(link);
+    for (auto it = views.cbegin(); it != views.cend(); ++it) {
+        const auto* original = source.cabViewByName(it.value());
+        const auto* document = source.bindingsForView(original);
+        auto& panel = m_panels.emplace_back();
+        panel.key = it.key();
+        auto& view = panel.view;
+        view.setAttribute(Qt::WA_DontShowOnScreen);
+        view.setAttribute(Qt::WA_QuitOnClose, false);
+        view.setAttribute(Qt::WA_ShowWithoutActivating);
+        view.setOperatorView(true);
+        view.setSignalsOnly(true);
+        view.setDisplayTestEnabled(true);
+        if (!view.loadSceneCopy(*original))
+            return finish(panel.key + " · " + view.restorationErrors().join("\n"));
+        view.resize(1360, 850);
+        view.show();
+        const int count = view.getSceneItems().size();
+        if (!count || count != original->getSceneItems().size()
+            || view.objectIds().size() != count || view.objectIds() != original->objectIds())
+            return finish(tr("%1 · Состав копии не совпадает со сценой. Проверьте имена компонентов и библиотеку.").arg(panel.key));
+        m_report.objects += count;
+        for (const auto& link : document->bindings())
+            panel.bindings.addBinding(link);
+        m_report.bindings += panel.bindings.bindings().size();
+        m_bridge.addCabView(&view, panel.key, &panel.bindings);
     }
     emit progress(8, tr("Перебираем положения переключателей и проверяем шкалы"));
-    QTimer::singleShot(0, this, [this, index] { probe(index); });
+    QTimer::singleShot(0, this, &PanelCheck::probe);
 }
 
 void PanelCheck::fail(int i, const QString& reason)
@@ -127,29 +107,29 @@ void PanelCheck::fail(int i, const QString& reason)
     row.detail = reason + (row.detail.isEmpty() ? QString() : "\n" + row.detail);
 }
 
-void PanelCheck::probe(int index)
+void PanelCheck::probeProperties(Panel& panel)
 {
-    const auto& channels = m_panel.channels().dynamic();
+    const auto& channels = panel.view.channels().dynamic();
     QSet<QString> instruments;
     auto& rows = m_report.rows;
-    QMap<QPair<QString, QString>, int> destinations;
-    m_panel.setAutomaticPlayback(true);
+    panel.view.setAutomaticPlayback(true);
     for (const auto& ch : channels) {
         instruments.insert(ch.id);
         const auto i = rows.size();
-        destinations.insert({ch.id, ch.key}, i);
+        panel.destinations.insert({ch.id, ch.key}, i);
         Row row;
+        row.panel = panel.key;
         row.id = ch.id;
         row.key = ch.key;
-        row.title = m_panel.componentTitle(ch.id) + " · " + ch.title;
+        row.title = panel.view.componentTitle(ch.id) + " · " + ch.title;
         row.status = Missing;
         rows.append(row);
         const auto samples = testValues(ch);
-        const auto original = actualValue(m_panel, ch.id, ch.key);
+        const auto original = actualValue(panel.view, ch.id, ch.key);
         QStringList labels;
         for (const auto& value : samples) {
-            const bool set = m_panel.setObjectCustomProperty(ch.id, ch.key, value);
-            const auto actual = actualValue(m_panel, ch.id, ch.key);
+            const bool set = panel.view.setObjectCustomProperty(ch.id, ch.key, value);
+            const auto actual = actualValue(panel.view, ch.id, ch.key);
             rows[i].observe("position", value, actual);
             if (!set || !sameValue(actual, value)) {
                 fail(i, tr("Ожидалось %1, на приборе %2").arg(value.toString(), actual.toString()));
@@ -157,20 +137,27 @@ void PanelCheck::probe(int index)
             }
             labels << ch.label(value);
         }
-        m_panel.setObjectCustomProperty(ch.id, ch.key, original);
+        panel.view.setObjectCustomProperty(ch.id, ch.key, original);
         if (rows[i].status != Failed) {
             rows[i].result = (ch.positions.isEmpty() ? tr("Шкала %1/%2") : tr("Положения %1/%2"))
                 .arg(labels.size()).arg(samples.size());
             rows[i].detail = labels.join(" → ");
         }
     }
-    m_panel.setAutomaticPlayback(false);
-    m_report.instruments = instruments.size();
-    m_report.properties = channels.size();
-    m_report.bindings = m_bindings.bindings().size();
-    if (!m_panel.restorationErrors().isEmpty())
-        return finish(m_panel.restorationErrors().join("\n"));
+    panel.view.setAutomaticPlayback(false);
+    m_report.instruments += instruments.size();
+    m_report.properties += channels.size();
+}
 
+void PanelCheck::probe()
+{
+    // Finish exercising every scale before the first shared frame sets the instruments.
+    for (auto& panel : m_panels) {
+        probeProperties(panel);
+        if (!panel.view.restorationErrors().isEmpty())
+            return finish(panel.key + " · " + panel.view.restorationErrors().join("\n"));
+    }
+    const auto index = m_report.model;
     emit progress(20, tr("Проверяем привязки и чтение в отдельной тестовой памяти"));
     if (m_report.bindings && index >= 0) {
         m_reader.connectIsolated(index, false);
@@ -178,50 +165,60 @@ void PanelCheck::probe(int index)
             return finish(tr("Не удалось открыть отдельную тестовую память."));
     }
     const auto& frame = m_bridge.latestSnapshot();
-    QHash<QString, QStringList> writable;
-    for (const auto& link : m_bindings.bindings()) {
-        const auto i = destinations.value({link.objectId, link.propertyName}, rows.size());
-        const auto* ch = m_panel.channels().find(link.objectId, link.propertyName);
-        if (i == rows.size()) {
-            Row row;
-            row.id = link.objectId;
-            row.key = link.propertyName;
-            row.title = m_panel.componentTitle(row.id) + " · " + row.key;
-            row.result = tr("Без шкалы");
-            rows.append(row);
-        }
-        rows[i].source = link.sourceName;
-        if (rows[i].status == Failed)
-            continue;
-        if (m_panel.channels().field(link.objectId, link.propertyName) && !frame.hasData()) {
-            rows[i].status = Unchecked;
-            rows[i].detail += tr(" · Для проверки обмена нужны карта RMP и верный индекс модели.");
-            continue;
-        }
-        checkBinding(link, ch ? testValues(*ch) : QList<QVariant>{}, i);
-        if (rows[i].status == Passed && link.canWrite(true))
-            writable[link.objectId] << link.propertyName;
-    }
-    if (rows.isEmpty())
+    for (auto& panel : m_panels)
+        probeBindings(panel);
+    if (m_report.rows.isEmpty())
         return finish(tr("В сцене нет динамических свойств или привязок для проверки."));
     if (!frame.hasData() || !frame.simulated() || !frame.writable())
         return startBatch();
-    m_panel.setWritableProperties(writable);
     if (index == MODEL_INDEX_KAB)
         planScenarios();
     m_bridge.setOperatingMode(ModelDataBridge::OperatingMode::Write);
     sendStep();
 }
 
-void PanelCheck::checkBinding(const PropertyBinding& link, const QList<QVariant>& samples, int i)
+void PanelCheck::probeBindings(Panel& panel)
 {
     const auto& frame = m_bridge.latestSnapshot();
-    const auto issue = m_bindings.issue(link, &m_panel, frame);
+    auto& rows = m_report.rows;
+    QHash<QString, QStringList> writable;
+    for (const auto& link : panel.bindings.bindings()) {
+        const auto i = panel.destinations.value({link.objectId, link.propertyName}, rows.size());
+        const auto* ch = panel.view.channels().find(link.objectId, link.propertyName);
+        if (i == rows.size()) {
+            Row row;
+            row.panel = panel.key;
+            row.id = link.objectId;
+            row.key = link.propertyName;
+            row.title = panel.view.componentTitle(row.id) + " · " + row.key;
+            row.result = tr("Без шкалы");
+            rows.append(row);
+        }
+        rows[i].source = link.sourceName;
+        m_bySignal[link.sourceName].append(i);
+        if (rows[i].status == Failed)
+            continue;
+        if (panel.view.channels().field(link.objectId, link.propertyName) && !frame.hasData()) {
+            rows[i].status = Unchecked;
+            rows[i].detail += tr(" · Для проверки обмена нужны карта RMP и верный индекс модели.");
+            continue;
+        }
+        checkBinding(panel, link, ch ? testValues(*ch) : QList<QVariant>{}, i);
+        if (rows[i].status == Passed && link.canWrite(true))
+            writable[link.objectId] << link.propertyName;
+    }
+    panel.view.setWritableProperties(writable);
+}
+
+void PanelCheck::checkBinding(Panel& panel, const PropertyBinding& link, const QList<QVariant>& samples, int i)
+{
+    const auto& frame = m_bridge.latestSnapshot();
+    const auto issue = panel.bindings.issue(link, &panel.view, frame);
     if (!issue.isEmpty())
         return fail(i, issue);
     const auto raw = frame.readValue(link.sourceName);
     const auto expected = link.toComponent(raw);
-    const auto actual = actualValue(m_panel, link.objectId, link.propertyName);
+    const auto actual = actualValue(panel.view, link.objectId, link.propertyName);
     m_report.rows[i].observe("read", expected, actual, link.sourceName);
     if (!sameValue(actual, expected))
         return fail(i, tr("Чтение · ожидалось %1, получено %2").arg(expected.toString(), actual.toString()));
@@ -258,34 +255,47 @@ void PanelCheck::planScenarios()
     const auto scenario = [this](const QString& name, const QString& source, const QStringList& responses,
                                  const QString& description, QList<Step> steps) {
         const auto controls = m_bySignal.value(source);
-        if (controls.isEmpty() && std::none_of(responses.begin(), responses.end(),
-                [this](const QString& s) { return m_bySignal.contains(s); }))
+        int target = controls.value(0, -1);
+        for (const auto& name : responses)
+            if (target < 0)
+                target = m_bySignal.value(name).value(0, -1);
+        if (target < 0)
             return;
-        const int i = m_report.rows.size();
+
+        const auto& instrument = m_report.rows.at(target);
         Row row;
         row.scenario = true;
         row.title = name;
         row.source = source;
         row.result = description;
         row.detail = description + "\n" + source + " → " + responses.join(", ");
-        const auto control = controls.value(0);
-        row.id = control.objectId;
-        row.key = control.propertyName;
+        row.panel = instrument.panel;
+        row.id = instrument.id;
+        row.key = instrument.key;
+        const int i = m_report.rows.size();
         m_report.rows.append(row);
-        if (controls.size() != 1 || !control.canWrite(true))
+        const auto writable = [this](const Row& r) {
+            const auto* panel = m_bridge.cabViewByName(r.panel);
+            return m_bridge.bindingsForView(panel)->lookup(r.id, r.key).canWrite(true);
+        };
+        if (controls.size() != 1 || !writable(row))
             return fail(i, tr("Нужна одна привязка для записи %1").arg(source));
-        const auto& frame = m_bridge.latestSnapshot();
-        const auto issue = m_bindings.issue(control, &m_panel, frame);
-        if (!issue.isEmpty())
-            return fail(i, issue);
+        const auto& control = m_report.rows.at(target);
+        if (control.status == Failed)
+            return fail(i, control.result);
         for (const auto& response : responses) {
             const auto links = m_bySignal.value(response);
             if (links.isEmpty())
                 return fail(i, tr("Нет привязки индикатора %1").arg(response));
-            for (const auto& link : links) {
-                const auto problem = m_bindings.issue(link, &m_panel, frame);
-                if (!problem.isEmpty() || link.canWrite(true))
-                    return fail(i, tr("Проверьте привязку для чтения %1. %2").arg(response, problem));
+            for (const int index : links) {
+                const auto& indicator = m_report.rows.at(index);
+                if (indicator.status == Failed || writable(indicator)) {
+                    auto& scenario = m_report.rows[i];
+                    scenario.panel = indicator.panel;
+                    scenario.id = indicator.id;
+                    scenario.key = indicator.key;
+                    return fail(i, tr("Проверьте привязку для чтения %1. %2").arg(response, indicator.result));
+                }
             }
         }
         m_responses.insert(source, responses);
@@ -322,17 +332,18 @@ void PanelCheck::sendStep()
         return startBatch();
     const auto& step = m_steps.at(m_next);
     const auto& row = m_report.rows.at(step.row);
+    auto* panel = m_bridge.cabViewByName(row.panel);
     emit progress(22 + (m_files.isEmpty() ? 77 : 57) * m_next / m_steps.size(),
-        (row.scenario ? tr("Сценарий · ") : tr("Запись · ")) + row.title);
+        (m_panels.size() > 1 ? row.panel + " · " : QString()) + (row.scenario ? tr("Сценарий · ") : tr("Запись · ")) + row.title);
     m_written = false;
     m_active = true;
     m_wait.start();
-    auto* item = qobject_cast<QQuickItem*>(m_panel.objectById(row.id));
+    auto* item = qobject_cast<QQuickItem*>(panel->objectById(row.id));
     if (!item)
         return fail(step.row, tr("Компонент отсутствует в сцене"));
     if (step.gesture == SetValue) {
         // Exercise the same QML signal as a manual change, including the view's access filters.
-        if (!m_panel.setObjectCustomProperty(row.id, row.key, step.position)
+        if (!panel->setObjectCustomProperty(row.id, row.key, step.position)
             || !QMetaObject::invokeMethod(item, "userPropertyChanged", Qt::DirectConnection,
                                           Q_ARG(QString, row.key), Q_ARG(QVariant, step.position)))
             fail(step.row, tr("Не удалось передать положение %1").arg(step.position.toString()));
@@ -342,7 +353,7 @@ void PanelCheck::sendStep()
         item = item->findChild<QQuickItem*>(row.key);
     if (!item)
         return fail(step.row, tr("Не найдена кнопка %1").arg(row.key));
-    auto* quick = m_panel.findChild<QQuickWidget*>();
+    auto* quick = panel->findChild<QQuickWidget*>();
     const auto point = item->mapToScene({item->width() * step.x, item->height() * .5});
     const auto mouse = [&](bool down) {
         QMouseEvent event(down ? QEvent::MouseButtonPress : QEvent::MouseButtonRelease,
@@ -379,15 +390,17 @@ QString PanelCheck::checkFeedback(const Step& step)
                 return tr("%1 · ожидалось %2, получено %3").arg(name).arg(step.response).arg(raw.toString());
         }
         const auto outputs = m_bySignal.value(name);
-        for (const auto& link : outputs) {
+        for (const int index : outputs) {
+            const auto& link = m_report.rows.at(index);
             // The six ModelKab scenarios use direct lamps, pressure units and seconds.
             // Comparing with the configured mapping here would accept an inverted lamp.
-            const auto actual = actualValue(m_panel, link.objectId, link.propertyName);
-            row.observe("indicator", raw, actual, name, link.objectId + "." + link.propertyName);
+            const auto actual = actualValue(*m_bridge.cabViewByName(link.panel), link.id, link.key);
+            row.observe("indicator", raw, actual, name, (m_panels.size() > 1 ? link.panel + " / " : QString()) + link.id + "." + link.key);
             if (!sameValue(actual, raw)) {
                 if (row.status != Failed) {
-                    row.faultId = link.objectId;
-                    row.faultKey = link.propertyName;
+                    row.faultPanel = link.panel;
+                    row.faultId = link.id;
+                    row.faultKey = link.key;
                 }
                 return tr("%1 · ожидалось %2, на приборе %3").arg(name, raw.toString(), actual.toString());
             }
@@ -410,7 +423,7 @@ void PanelCheck::verifyStep()
         return;
     m_active = false;
     const auto raw = frame.readValue(row.source);
-    const auto actual = actualValue(m_panel, row.id, row.key);
+    const auto actual = actualValue(*m_bridge.cabViewByName(row.panel), row.id, row.key);
     row.observe("cell", step.code, raw, row.source);
     row.observe("control", step.position, actual, row.source, row.id + "." + row.key);
     if (!m_written)
@@ -434,19 +447,50 @@ void PanelCheck::startBatch()
     // Drop the isolated writer before replaying local property changes.
     m_bridge.setOperatingMode(ModelDataBridge::OperatingMode::Read);
     m_reader.disconnectFromRanet();
-    m_panel.setWritableProperties({});
+    for (auto& panel : m_panels)
+        panel.view.setWritableProperties({});
     m_bridge.setOperatingMode(ModelDataBridge::OperatingMode::Simulation);
     m_bridge.setSimulationPaused(true);
+    m_replay = std::make_unique<PanelScenario>(m_bridge.cabViewByName(m_filePanel), &m_bridge, nullptr);
+    connect(m_replay.get(), &PanelScenario::stepApplied, this, [this](int index) {
+        const auto& step = m_replay->steps().at(index);
+        auto& row = m_report.rows.last();
+        const auto actual = actualValue(*m_bridge.cabViewByName(m_filePanel), step.id, step.key);
+        row.observe("replay", step.value, actual, {}, step.id + "." + step.key, step.delayMs);
+        if (row.status != Failed && !sameValue(actual, step.value)) {
+            row.id = step.id;
+            row.key = step.key;
+            fail(m_report.rows.size() - 1, tr("Шаг %1 · ожидалось %2, на приборе %3")
+                .arg(index + 1).arg(step.value.toString(), actual.toString()));
+        }
+        emit progress(80 + 20 * (m_fileIndex - 1) / m_files.size(),
+            tr("%1 · шаг %2/%3").arg(row.file).arg(index + 1).arg(m_replay->steps().size()));
+    });
+    connect(m_replay.get(), &PanelScenario::stateChanged, this, [this] {
+        if (m_replay->state() != PanelScenario::Finished)
+            return;
+        auto& row = m_report.rows.last();
+        if (m_replay->played() < m_replay->steps().size()) {
+            const auto& step = m_replay->steps().at(m_replay->played());
+            row.id = step.id;
+            row.key = step.key;
+            fail(m_report.rows.size() - 1, m_replay->progress());
+        } else if (row.status == Passed) {
+            row.result = tr("Проверено шагов %1/%1").arg(m_replay->played());
+        }
+        QTimer::singleShot(0, this, &PanelCheck::nextFile);
+    });
     nextFile();
 }
 
 void PanelCheck::nextFile()
 {
-    m_replay.stop();
+    m_replay->stop();
     if (m_fileIndex == m_files.size())
         return finish();
     const auto path = m_files.at(m_fileIndex++);
     Row& row = m_report.rows.emplaceBack();
+    row.panel = m_filePanel;
     row.scenario = true;
     row.file = QFileInfo(path).fileName();
     row.title = row.file;
@@ -454,14 +498,14 @@ void PanelCheck::nextFile()
     emit progress(80 + 20 * (m_fileIndex - 1) / m_files.size(),
                   tr("Файл %1/%2 · %3").arg(m_fileIndex).arg(m_files.size()).arg(row.file));
     PanelScenario::Step invalid;
-    auto error = m_replay.load(path, &invalid);
-    if (error.isEmpty() && m_replay.steps().isEmpty())
+    auto error = m_replay->load(path, &invalid);
+    if (error.isEmpty() && m_replay->steps().isEmpty())
         error = tr("Сценарий не содержит действий.");
     if (error.isEmpty()) {
-        const auto& first = m_replay.steps().first();
+        const auto& first = m_replay->steps().first();
         row.id = first.id;
         row.key = first.key;
-        if (m_replay.start(false))
+        if (m_replay->start(false))
             return;
         error = tr("Не удалось запустить имитацию.");
     } else {
@@ -477,6 +521,7 @@ void PanelCheck::finish(const QString& error)
     m_active = false;
     for (auto& row : m_report.rows) {
         if (!row.faultId.isEmpty()) {
+            row.panel = row.faultPanel;
             row.id = row.faultId;
             row.key = row.faultKey;
         }

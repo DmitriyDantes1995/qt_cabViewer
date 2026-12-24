@@ -8,6 +8,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QDebug>
+#include <algorithm>
 
 ModelDataBridge::ModelDataBridge(ReadRanet* readRanet,
                                  SimplifiedCabView* cabView,
@@ -535,6 +536,7 @@ void ModelDataBridge::clearHighlights()
 QVariantList ModelDataBridge::cabViewsForUi() const
 {
     QVariantList result;
+    QHash<QString, int> titles;
 
     for (const CabViewEntry& entry : m_cabViews) {
         QVariantMap item;
@@ -542,6 +544,27 @@ QVariantList ModelDataBridge::cabViewsForUi() const
         item["name"] = entry.name;
         item["scenePath"] = entry.scenePath;
         item["valid"] = entry.view != nullptr;
+        // Keep reports portable and unambiguous when two folders contain the same file name.
+        const auto& path = entry.scenePath;
+        int depth = 1;
+        auto key = path.section('/', -depth);
+        while (!key.isEmpty() && std::any_of(m_cabViews.cbegin(), m_cabViews.cend(), [&](const auto& other) {
+            return other.scenePath != path && other.scenePath.endsWith('/' + key);
+        })) {
+            ++depth;
+            key = path.section('/', -depth);
+        }
+        item["panelKey"] = key;
+        auto title = QFileInfo(path).completeBaseName();
+        const auto words = title.toLower().replace('-', '_').split('_');
+        if (words.contains("left"))
+            title = tr("Левый борт");
+        else if (words.contains("right"))
+            title = tr("Правый борт");
+        else if (title == "Su27")
+            title = tr("Центр");
+        item["title"] = title;
+        ++titles[title];
 
         if (entry.view) {
             item["objectCount"] = entry.view->objectIds().size();
@@ -551,6 +574,12 @@ QVariantList ModelDataBridge::cabViewsForUi() const
 
         result.append(item);
     }
-
+    for (auto& value : result) {
+        auto info = value.toMap();
+        if (titles.value(info["title"].toString()) > 1) {
+            info["title"] = info["panelKey"];
+            value = info;
+        }
+    }
     return result;
 }

@@ -268,6 +268,9 @@ private slots:
     void regressionCombinesModelAndEditor();
     void regressionKeepsLastCompleteRun();
     void selfCheckExercisesFullPanel();
+    void selfCheckCoversCabin();
+    void selfCheckDistinguishesPanels();
+    void selfCheckTracksFeedbackAcrossPanels();
     void selfCheckHandlesMissingSignals();
     void selfCheckRejectsWrongFeedback();
     void separateModelCoversUnmappedChannels();
@@ -1265,6 +1268,180 @@ void BindingsTest::selfCheckExercisesFullPanel()
     window.findChild<QAction*>("navInspector")->trigger();
     nav->click();
     QVERIFY(!run->isEnabled());
+}
+
+void BindingsTest::selfCheckCoversCabin()
+{
+    IsolatedSettings isolated;
+    QVERIFY(isolated.valid());
+    MainWindow window(nullptr, {QStringLiteral(TEST_WORKSPACE_ROOT "/confJson/Su27UB.cabin"),
+                                QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary"), {}});
+    window.resize(1152, 760);
+    window.show();
+    const auto button = [&](const char* id){ return window.findChild<QPushButton*>(id); };
+    auto* bridge = window.findChild<ModelDataBridge*>();
+    auto* views = window.findChild<QMenu*>("activePanel");
+    auto* check = window.findChild<SelfCheckWidget*>();
+    auto* table = window.findChild<QTableWidget*>("checkReport");
+    QCOMPARE(views->actions().size(), 3);
+    QTRY_VERIFY(bridge->latestSnapshot().hasSource("tbl_gears"));
+    bridge->setSimulationPaused(true);
+    const auto elapsed = bridge->simulationMs();
+    views->actions().last()->trigger();
+    window.findChild<QAction*>("navInspector")->trigger();
+    const auto capture = [&](const QString& name) {
+        QTest::qWait(100);
+        if (const auto out = qEnvironmentVariable("PANEL_TEST_OUTPUT"); !out.isEmpty())
+            QVERIFY(window.grab().save(out + "/cabin-check-" + name + ".png"));
+    };
+    capture("start");
+    QTest::mouseClick(button("overviewCheck"), Qt::LeftButton);
+    QTRY_VERIFY_WITH_TIMEOUT(button("checkExport")->isEnabled(), 60000);
+    const auto& report = check->report();
+    QCOMPARE(report.properties, 391);
+    QCOMPARE(report.bindings, 236);
+    QCOMPARE(table->rowCount(), 391 + 6);
+    capture("report");
+    QSet<QString> panels;
+    for (const auto& entry : report.json()["rows"].toArray()) {
+        const auto row = entry.toObject();
+        panels.insert(row["panel"].toString());
+        if (row["status"] == "failed")
+            qWarning() << row["panel"] << row["id"] << row["source"] << row["result"];
+    }
+    QCOMPARE(panels.size(), 3);
+    QVERIFY(panels.contains("Su27.json"));
+    QCOMPARE(report.failureCount(), 0);
+    auto* search = window.findChild<QLineEdit*>("checkSearch");
+    search->setText("Правый борт");
+    QTRY_VERIFY(table->isVisible() && table->currentRow() >= 0);
+    QCOMPARE(table->item(table->currentRow(), 5)->text(), "Правый борт");
+    capture("right");
+    search->clear();
+    QCOMPARE(bridge->commandLog()->rowCount(), 0);
+    QVERIFY(bridge->simulationPaused() && !bridge->latestSnapshot().hasData());
+    QCOMPARE(bridge->simulationMs(), elapsed);
+    button("inspectOverview")->click();
+    QVERIFY(button("overviewReport")->isVisible());
+    capture("done");
+}
+
+void BindingsTest::selfCheckDistinguishesPanels()
+{
+    IsolatedSettings isolated;
+    QVERIFY(isolated.valid());
+    QTemporaryDir tmp;
+    const auto gear = "elements/Controls/Su30/Su30LandingGear/Su30LandingGear.qml";
+    QVERIFY(writeSceneFixture(tmp, "Left.json", 1, gear));
+    QVERIFY(writeSceneFixture(tmp, "Right.json", 0, gear));
+    MainWindow window(nullptr, {tmp.filePath("Left.json"), QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary"), {}});
+    window.show();
+    auto* right = window.openPanel(tmp.filePath("Right.json"));
+    QVERIFY(right);
+    auto* bridge = window.findChild<ModelDataBridge*>();
+    auto* check = window.findChild<SelfCheckWidget*>();
+    auto* table = window.findChild<QTableWidget*>("checkReport");
+    auto* views = window.findChild<QMenu*>("activePanel");
+    const auto button = [&](const char* name){ return window.findChild<QPushButton*>(name); };
+    const auto open = [&] {
+        window.findChild<QAction*>("navInspector")->trigger();
+        button("navSelfCheck")->click();
+    };
+    open();
+    PanelScenario editor(right->cabView(), bridge, &window);
+    const auto file = tmp.filePath("right.scenario.json");
+    QCOMPARE(editor.setStep(0, {"lamp", "value", 1, 0}), QString());
+    QCOMPARE(editor.save(file), QString());
+    views->actions().last()->trigger();
+    check->setScenarioFiles({file});
+    views->actions().first()->trigger();
+    button("runSelfCheck")->click();
+    QTRY_VERIFY(button("checkExport")->isEnabled());
+    QCOMPARE(table->rowCount(), 3);
+    const auto json = tmp.filePath("cabin.check.json");
+    QCOMPARE(check->saveReport(json), QString());
+    const auto saved = QJsonDocument::fromJson(readFile(json)).object();
+    for (const auto& value : saved["rows"].toArray()) {
+        const auto row = value.toObject();
+        if (row["kind"] == "file")
+            QCOMPARE(row["panel"].toString(), "Right.json");
+    }
+    QCOMPARE(check->compareWith(json), QString());
+    QVERIFY(check->report().differences().contains("Без изменений"));
+    window.findChild<QLineEdit*>("checkSearch")->setText("Right.json");
+    button("checkMissing")->click();
+    QVERIFY(button("checkPanel")->isEnabled());
+    button("checkPanel")->click();
+    QCOMPARE(right->cabView()->highlightedObjectId(), "lamp");
+    open();
+    QCOMPARE(table->rowCount(), 3);
+    views->actions().first()->trigger();
+    button("checkEdit")->click();
+    QCOMPARE(window.findChild<QComboBox*>("bindingScene")->currentData().toString(), right->viewName());
+    open();
+    views->actions().first()->trigger();
+    QVERIFY(right->bindingManager()->addOrUpdateBinding("missing", "gone", "value"));
+    QTRY_COMPARE(table->rowCount(), 0);
+    button("runSelfCheck")->click();
+    QTRY_VERIFY(button("checkExport")->isEnabled());
+    QCOMPARE(check->report().failureCount(), 1);
+    button("checkErrors")->click();
+    QVERIFY(!button("checkPanel")->isEnabled());
+    button("runSelfCheck")->click();
+    right->close();
+    QTRY_COMPARE(views->actions().size(), 1);
+    QTRY_VERIFY(!button("checkExport")->isEnabled() && button("runSelfCheck")->isEnabled());
+    button("runSelfCheck")->click();
+    QTRY_VERIFY(button("checkExport")->isEnabled());
+    QCOMPARE(table->rowCount(), 1);
+    QVERIFY(!check->compareWith(json).isEmpty());
+}
+
+void BindingsTest::selfCheckTracksFeedbackAcrossPanels()
+{
+    IsolatedSettings isolated;
+    QVERIFY(isolated.valid());
+    QTemporaryDir tmp;
+    const auto base = QStringLiteral(TEST_WORKSPACE_ROOT "/confJson/Su27");
+    const auto scene = QJsonDocument::fromJson(readFile(base + ".json")).object();
+    const auto left = tmp.filePath("Left.json"), right = tmp.filePath("Right.json");
+    QVERIFY(writeFile(left, QJsonDocument(scene["Su30RetractExtend"].toArray()).toJson()));
+    QVERIFY(writeFile(right, QJsonDocument(scene["WingConfigurationFace"].toArray()).toJson()));
+    MainWindow window(nullptr, {left, QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary"),
+                                ":/debug/import/ModelKab.rmp"});
+    window.show();
+    auto* bridge = window.findChild<ModelDataBridge*>();
+    auto* check = window.findChild<SelfCheckWidget*>();
+    auto* board = window.openPanel(right);
+    QVERIFY(board);
+    QTRY_VERIFY(bridge->latestSnapshot().hasSource("tbl_leading_edge"));
+    BindingManager bindings;
+    QVERIFY(bindings.loadFromJson(base + ".bindings.json"));
+    auto* control = bridge->bindingsForView(bridge->cabViewByName("Main View"));
+    QVERIFY(control->addOrUpdateBinding(bindings.lookup("Su30RetractExtend_1", "value")));
+    auto* lamps = board->bindingManager();
+    auto lamp = bindings.lookup("WingConfigurationFace_2", "leftUpperFlapOn");
+    QVERIFY(lamps->addOrUpdateBinding(lamp));
+    QVERIFY(lamps->addOrUpdateBinding(bindings.lookup("WingConfigurationFace_2", "rightUpperFlapOn")));
+    window.findChild<QAction*>("navInspector")->trigger();
+    const auto button = [&](const char* id){ return window.findChild<QPushButton*>(id); };
+    button("overviewCheck")->click();
+    QTRY_VERIFY(button("checkExport")->isEnabled());
+    QCOMPARE(check->report().failureCount(), 0);
+    QCOMPARE(check->report().rows.first().verifiedWrites, 3);
+    lamp.states = {1, 0};
+    QVERIFY(lamps->addOrUpdateBinding(lamp));
+    button("runSelfCheck")->click();
+    QTRY_VERIFY(button("checkExport")->isEnabled());
+    QCOMPARE(check->report().failureCount(), 1);
+    QCOMPARE(check->report().rows.first().panel, "Right.json");
+    QCOMPARE(check->report().rows.first().change, "regression");
+    button("checkErrors")->click();
+    if (const auto out = qEnvironmentVariable("PANEL_TEST_OUTPUT"); !out.isEmpty())
+        QVERIFY(window.grab().save(out + "/cabin-check-feedback.png"));
+    button("checkPanel")->click();
+    QCOMPARE(board->cabView()->highlightedObjectId(), "WingConfigurationFace_2");
+    QCOMPARE(bridge->commandLog()->rowCount(), 0);
 }
 
 void BindingsTest::selfCheckHandlesMissingSignals()
