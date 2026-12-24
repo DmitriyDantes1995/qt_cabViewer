@@ -108,7 +108,7 @@ ScenarioEditor::ScenarioEditor(PanelScenario* scenario, SimplifiedCabView* view,
     layout->addLayout(controls);
     auto* back = button(tr("К панели"), "scenarioBack");
     controls->addWidget(back);
-    controls->addWidget(label(tr("Только локальная имитация · без РАНЕТ"), "hint"));
+    controls->addWidget(label(tr("Только локальная имитация · без RaNET"), "hint"));
     controls->addStretch();
     controls->addWidget(m_record = button(tr("●  Записать действия"), "recordScenario"));
     controls->addWidget(m_play = button(tr("▶  Воспроизвести"), "playScenario"));

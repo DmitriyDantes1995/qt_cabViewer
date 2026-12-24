@@ -111,7 +111,7 @@ BindingEditorWidget::BindingEditorWidget(ModelDataBridge* bridge, QWidget* paren
     instrument->addLayout(property);
 
     auto* right = card("bindingSignal");
-    right->addWidget(label(tr("Сигнал РАНЕТ"), "signalHeading"));
+    right->addWidget(label(tr("Сигнал RaNET"), "signalHeading"));
     right->addWidget(m_source = label({}, "bindingSource"));
     right->addWidget(m_description = label({}, "bindingDescription"));
     right->addWidget(m_value = label({}, "bindingValue"));
@@ -367,7 +367,7 @@ void BindingEditorWidget::chooseSource()
 
     auto* dialog = new QDialog(this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
-    dialog->setWindowTitle(tr("Выбор сигнала РАНЕТ"));
+    dialog->setWindowTitle(tr("Выбор сигнала RaNET"));
     dialog->resize(860, 540);
     auto* layout = new QVBoxLayout(dialog);
     layout->setContentsMargins(18, 16, 18, 16);

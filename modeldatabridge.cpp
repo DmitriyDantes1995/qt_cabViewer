@@ -61,7 +61,7 @@ void ModelDataBridge::setOperatingMode(OperatingMode mode)
         m_writeEnabled = std::make_shared<std::atomic_bool>(true);
 
     if (mode == OperatingMode::Read) {
-        // Force the next Ranet frame to refresh properties that may have been
+        // Force the next RaNET frame to refresh properties that may have been
         // changed by the operator while WRITE mode was active.
         for (auto& entry : m_cabViews)
             entry.delivered.clear();
@@ -118,7 +118,7 @@ void ModelDataBridge::onUserPropertyChanged(const QString& objectId,
         return;
     if (m_operatingMode != OperatingMode::Write) {
         // A user-capable QML component may still change its local property in
-        // READ mode. Invalidate the cache so the next Ranet frame restores it.
+        // READ mode. Invalidate the cache so the next RaNET frame restores it.
         const auto* sourceView = qobject_cast<SimplifiedCabView*>(sender());
         for (auto& entry : m_cabViews)
             if (!sourceView || entry.view == sourceView)
@@ -132,7 +132,7 @@ void ModelDataBridge::onUserPropertyChanged(const QString& objectId,
     auto* view = qobject_cast<SimplifiedCabView*>(sender());
     auto* manager = bindingsForView(view);
     if (!manager || !m_readRanet) {
-        qWarning() << "WRITE rejected: Ranet or bindings are unavailable"
+        qWarning() << "WRITE rejected: RaNET or bindings are unavailable"
                    << "objectId:" << objectId
                    << "property:" << propertyName;
         return;
@@ -186,7 +186,7 @@ bool ModelDataBridge::dispatchRanetWrite(ReadRanet* readRanet,
                                          const std::shared_ptr<std::atomic_bool>& enabled, quint64 id)
 {
     if (!readRanet || !readRanet->hasSource(sourceName)) {
-        qWarning() << "WRITE rejected: Ranet source does not exist"
+        qWarning() << "WRITE rejected: RaNET source does not exist"
                    << "source:" << sourceName;
         return false;
     }
@@ -224,7 +224,7 @@ bool ModelDataBridge::dispatchRanetWrite(ReadRanet* readRanet,
     }
 
     qWarning().noquote()
-        << QStringLiteral("WRITE rejected: unsupported Ranet type %1")
+        << QStringLiteral("WRITE rejected: unsupported RaNET type %1")
                .arg(sourceType.isEmpty() ? QStringLiteral("<unknown>")
                                          : sourceType)
         << "source:" << sourceName;

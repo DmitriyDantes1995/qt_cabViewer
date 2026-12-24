@@ -40,13 +40,13 @@ QVariant PanelInspectorModel::headerData(int section, Qt::Orientation orientatio
     if (m_audit) {
         if (section == WireValue) return tr("Тип RMP");
         if (section == PanelValue) return tr("Коды / масштаб");
-        if (section == Access) return tr("Доступ к РАНЕТ");
+        if (section == Access) return tr("Доступ к RaNET");
     } else {
         if (section == Component) return tr("Прибор");
         if (section == Signal) return tr("Сигнал");
         if (section == WireValue) return tr("Значение");
     }
-    static const QStringList captions { tr("Компонент"), tr("Свойство"), tr("Сигнал РАНЕТ"), tr("Байт.бит"),
+    static const QStringList captions { tr("Компонент"), tr("Свойство"), tr("Сигнал RaNET"), tr("Байт.бит"),
         tr("В ячейке"), tr("На панели"), tr("Доступ по привязке"), tr("Панель") };
     return captions.value(section);
 }
@@ -218,7 +218,7 @@ void PanelInspectorModel::rebuild()
         panels.append({view, manager, name, info["panelKey"].toString(), info["title"].toString(), bindings});
     }
 
-    // Count each shared RANET cell once across all the selected panels.
+    // Count each shared RaNET cell once across all the selected panels.
     if (m_audit) {
         for (const auto& panel : panels) {
             for (const auto& b : panel.bindings) {
@@ -324,8 +324,8 @@ void PanelInspectorModel::rebuild()
                 }
             }
         } else if (m_audit && !linked) {
-            row.cells[Access] = tr("Нет адреса РАНЕТ");
-            row.advice = tr("Уточните сигнал у разработчика модели. Временная ячейка SIM не заменяет адрес РАНЕТ.");
+            row.cells[Access] = tr("Нет адреса RaNET");
+            row.advice = tr("Уточните сигнал у разработчика модели. Временная ячейка SIM не заменяет адрес RaNET.");
         }
         row.matches = { true, linked && !temporary, !linked, writable, error,
                         !linked || needsMap || error, temporary };

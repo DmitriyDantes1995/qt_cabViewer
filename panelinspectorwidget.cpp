@@ -107,7 +107,7 @@ PanelInspectorWidget::PanelInspectorWidget(ModelDataBridge* bridge, QWidget* par
     if (m_checks)
         m_overview = tab(tr("Обзор"), "inspectOverview");
     m_signals = tab(tr("Сигналы"), "inspectSignals");
-    auto* audit = tab(tr("Аудит РАНЕТ"), "inspectAudit");
+    auto* audit = tab(tr("Аудит RaNET"), "inspectAudit");
     audit->setToolTip(tr("Проверить адреса по карте RMP без временных ячеек SIM и тестовой записи"));
     auto* checksTab = m_checks ? tab(tr("Самопроверка и отчёты"), "navSelfCheck") : nullptr;
     m_journal = tab(tr("Журнал команд"), "inspectCommands");

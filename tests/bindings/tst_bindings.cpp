@@ -2314,6 +2314,7 @@ void BindingsTest::operatorMustRearmAfterLostHeartbeat()
     QTest::mouseClick(button("ranetConnection"), Qt::LeftButton);
     QTRY_VERIFY(hint->text().contains(missing));
     QVERIFY(hint->text().contains("не найдена"));
+    QVERIFY(hint->text().contains("RaNET"));
     QVERIFY(hint->isVisible() && read->isChecked() && !write->isEnabled());
     capture("connection-failed");
     name->setText(memory.name);
@@ -2321,6 +2322,7 @@ void BindingsTest::operatorMustRearmAfterLostHeartbeat()
     QVERIFY(button("ranetConnection")->isEnabled());
     button("ranetConnection")->click();
     QTRY_COMPARE(frame.link(), ReadRanet::Link::Waiting);
+    QTRY_VERIFY(window.windowTitle().contains("RaNET"));
     QVERIFY(!window.findChild<QAction*>("modeWrite")->isEnabled());
     QVERIFY(!window.findChild<QAction*>("interruptTestFrames")->isVisible());
     ++h.FrameCount;
@@ -2331,7 +2333,8 @@ void BindingsTest::operatorMustRearmAfterLostHeartbeat()
         QTimer timer;
         connect(&timer, &QTimer::timeout, &window, [&] {
             if (auto* message = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
-                seen = message->text().contains(memory.name) && message->defaultButton() == message->button(QMessageBox::Cancel);
+                seen = message->windowTitle().contains("RaNET") && message->text().contains(memory.name)
+                    && message->defaultButton() == message->button(QMessageBox::Cancel);
                 message->button(answer)->click();
             }
         });
@@ -2543,7 +2546,14 @@ void BindingsTest::connectionAndDiagnostics()
     auto* checks = button("navSelfCheck");
     QVERIFY(checks->isVisible() && button("inspectCommands")->isVisible() && button("inspectAudit")->isVisible());
     button("inspectAudit")->click();
-    QVERIFY(window.findChild<PanelInspectorModel*>()->audit());
+    auto* audit = window.findChild<PanelInspectorModel*>();
+    QVERIFY(audit->audit());
+    for (const auto* language : {"language_en", "language_ru"}) {
+        window.findChild<QAction*>(language)->trigger();
+        QVERIFY(button("inspectAudit")->text().contains("RaNET"));
+        for (int column : {PanelInspectorModel::Signal, PanelInspectorModel::Access})
+            QVERIFY(audit->headerData(column, Qt::Horizontal, Qt::DisplayRole).toString().contains("RaNET"));
+    }
     capture("audit");
     checks->click();
     QVERIFY(!button("runSelfCheck")->isEnabled());

@@ -164,7 +164,7 @@ void ReadRanet::connectToRanet(
         }
 
         const auto reason = error == ERROR_FILE_NOT_FOUND
-            ? tr("Общая память «%1» не найдена. Проверьте имя и убедитесь, что РАНЕТ запущен.").arg(trimmedMemoryName)
+            ? tr("Общая память «%1» не найдена. Проверьте имя и убедитесь, что RaNET запущен.").arg(trimmedMemoryName)
             : error == ERROR_ACCESS_DENIED
                 ? tr("Нет доступа к общей памяти «%1». Проверьте права доступа.").arg(trimmedMemoryName)
                 : tr("Не удалось открыть память «%1» для модели %2. Код ошибки Windows %3.")
@@ -620,7 +620,7 @@ QVariant ReadRanet::Snapshot::readValue(const QString& sourceName) const
         return QVariant();
     const auto it = m_sources.constFind(sourceName);
     if (it == m_sources.cend()) {
-        qDebug() << "Unknown Ranet source:" << sourceName;
+        qDebug() << "Unknown RaNET source:" << sourceName;
         return QVariant();
     }
 
@@ -628,7 +628,7 @@ QVariant ReadRanet::Snapshot::readValue(const QString& sourceName) const
     const qsizetype memorySize = m_bytes.size();
     if (info.type == "bit" && (info.bitOffset < 0 || info.bitOffset > 7
                               || info.bitLength < 1 || info.bitLength > 32)) {
-        qWarning() << "Ranet bit source has invalid bit range:"
+        qWarning() << "RaNET bit source has invalid bit range:"
                    << sourceName << info.bitOffset << info.bitLength;
         return QVariant();
     }
@@ -647,7 +647,7 @@ QVariant ReadRanet::Snapshot::readValue(const QString& sourceName) const
     if (requiredBytes > 0
         && !RanetIntegerReader::isReadable(
             m_bytes.constData(), memorySize, info.offset, requiredBytes)) {
-        qWarning() << "Ranet source offset is outside mapped model:"
+        qWarning() << "RaNET source offset is outside mapped model:"
                    << sourceName << "type:" << info.type
                    << "offset:" << info.offset;
         return QVariant();
@@ -690,7 +690,7 @@ QVariant ReadRanet::Snapshot::readValue(const QString& sourceName) const
             );
     }
 
-    qDebug() << "Unsupported Ranet source type:" << info.type;
+    qDebug() << "Unsupported RaNET source type:" << info.type;
     return QVariant();
 }
 

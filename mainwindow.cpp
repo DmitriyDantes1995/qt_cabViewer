@@ -373,7 +373,7 @@ void MainWindow::requestMode(Mode mode)
         }
         if (!frame.simulated()) {
             const auto before = frame;
-            const auto answer = QMessageBox::question(this, tr("Включить запись в РАНЕТ?"),
+            const auto answer = QMessageBox::question(this, tr("Включить запись в RaNET?"),
                 tr("Клики во всех окнах будут изменять общую память «%1», модель %2. Всего команд — %3.\n"
                    "Убедитесь, что управление со стенда разрешено.")
                     .arg(m_ranetMemoryNameEdit->text().trimmed()).arg(m_ranetModelIndexSpinBox->value()).arg(m_writable),
@@ -735,7 +735,7 @@ void MainWindow::updateStatus()
     if (m_status->styleSheet() != statusStyle)
         m_status->setStyleSheet(statusStyle);
     const auto source = snap.modelPid() ? tr("CabinaModel · тест")
-        : isolated ? tr("Тестовая память") : tr("Стенд РАНЕТ");
+        : isolated ? tr("Тестовая память") : tr("Стенд RaNET");
     const auto status = home && !loaded ? QString()
             : recording ? tr("●  Запись действий · без стенда")
             : scenario ? (finished ? tr("Сценарий остановлен") : paused ? tr("Сценарий · пауза") : tr("▶  Повтор без стенда"))
@@ -761,9 +761,12 @@ void MainWindow::updateStatus()
     const bool preview = !m_previewScene.isEmpty() && (m_cabView->scenePath() == m_previewScene
         || (m_cabView->scenePath().isEmpty() && activeView()->scenePath() == m_previewScene));
     const auto context = preview ? tr(" · КОПИЯ ИЗ CONSTRUCTOR") : QString();
+    // Keep source names such as RaNET and CabinaModel in their original case.
+    const auto titleStatus = status.startsWith(source)
+        ? source + status.sliced(source.size()).toUpper() : status.toUpper();
     setWindowTitle(home ? tr("Cabina Viewer — Выберите кабину")
         : (loaded ? "Cabina Viewer — " + m_title->text() : QStringLiteral("Cabina Viewer"))
-          + context + " · " + status.toUpper());
+          + context + " · " + titleStatus);
     for (auto* window : m_panels)
         window->setCabinStatus(status, m_cabView->scenePath().isEmpty() && !scenario);
 }

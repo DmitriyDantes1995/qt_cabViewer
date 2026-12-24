@@ -15,7 +15,7 @@ QVariant CommandLogModel::headerData(int section, Qt::Orientation orientation, i
 {
     if (orientation != Qt::Horizontal || role != Qt::DisplayRole)
         return QAbstractTableModel::headerData(section, orientation, role);
-    static const QStringList captions { tr("Время"), tr("Прибор"), tr("Сигнал РАНЕТ"), tr("Байт.бит"),
+    static const QStringList captions { tr("Время"), tr("Прибор"), tr("Сигнал RaNET"), tr("Байт.бит"),
         tr("На панели"), tr("В ячейку"), tr("Результат"), tr("Память") };
     return captions.value(section);
 }
@@ -78,7 +78,7 @@ quint64 CommandLogModel::start(const QString& scene, const QString& component, c
         endRemoveRows();
     }
     const auto address = snapshot.sourceInfo(source).value("address").toString();
-    const auto memory = !snapshot.hasData() ? tr("Нет связи") : snapshot.simulated() ? tr("Тест") : tr("РАНЕТ");
+    const auto memory = !snapshot.hasData() ? tr("Нет связи") : snapshot.simulated() ? tr("Тест") : tr("RaNET");
     const auto id = ++m_serial;
     beginInsertRows({}, 0, 0);
     m_entries.prepend({id, QTime::currentTime(), scene, component, property, source, address, memory,

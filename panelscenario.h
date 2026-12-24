@@ -7,7 +7,7 @@
 class ModelDataBridge;
 class SimplifiedCabView;
 
-// One document per main panel. Only channel values can be replayed, never QML or RANET commands.
+// One document per main panel. Only channel values can be replayed, never QML or RaNET commands.
 class PanelScenario : public QObject {
     Q_OBJECT
 public:

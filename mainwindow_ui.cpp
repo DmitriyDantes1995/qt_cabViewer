@@ -183,7 +183,7 @@ void MainWindow::setupUi()
     const QStringList tips {
         tr("Открыть сцену, проверить файлы и выбрать режим работы"),
         tr("Посмотреть кабину, выбрать прибор и управлять режимами"),
-        tr("Связать свойство прибора с сигналом РАНЕТ"),
+        tr("Связать свойство прибора с сигналом RaNET"),
         tr("Состояние кабины, ошибки привязок и самопроверка"),
         tr("Настроить тестовую память или подключение к стенду")
     };
@@ -249,7 +249,7 @@ void MainWindow::setupUi()
         m_modes[int(mode)] = action;
         connect(action, &QAction::triggered, this, [this, mode] { requestMode(mode); });
     };
-    addMode(Mode::Simulation, "modeSimulation", tr("Имитация"), tr("Проверять приборы без подключения к РАНЕТ"));
+    addMode(Mode::Simulation, "modeSimulation", tr("Имитация"), tr("Проверять приборы без подключения к RaNET"));
     addMode(Mode::Read, "modeRead", tr("Чтение"), tr("Получать показания без отправки команд"));
     addMode(Mode::Write, "modeWrite", tr("Запись"), tr("Отправлять команды с доступных органов управления"));
     menu->addSeparator();
@@ -467,7 +467,7 @@ QWidget* MainWindow::panelPage(QHBoxLayout* header)
     panelMenu->addSeparator();
     m_openScenario = panelMenu->addAction(tr("Сценарии…"), this, [this] { m_scenarioEditor->edit(m_id, m_key); });
     m_openScenario->setObjectName("openScenario");
-    m_openScenario->setToolTip(tr("Составьте сценарий или запишите действия мышью на основной панели без РАНЕТ"));
+    m_openScenario->setToolTip(tr("Составьте сценарий или запишите действия мышью на основной панели без RaNET"));
     m_toggle = action(tr("Приборы"), "toggleSidebar");
     m_toggle->setToolTip(tr("Показать или скрыть список приборов · Ctrl+F для поиска"));
     m_toggle->setCheckable(true);
@@ -834,7 +834,7 @@ QWidget* MainWindow::filesPage()
     m_sceneFile.path->setObjectName("scenePath");
     connect(m_sceneFile.browse, &QPushButton::clicked, this, &MainWindow::onLoadJson);
     file(3, m_bindingFile, tr("Привязки приборов"), tr("Открыть JSON…"), "chooseBindings",
-        tr("Выберите файл .bindings.json, который связывает приборы с ячейками РАНЕТ."));
+        tr("Выберите файл .bindings.json, который связывает приборы с ячейками RaNET."));
     connect(m_bindingFile.browse, &QPushButton::clicked, this, &MainWindow::loadBindingsManually);
     connect(m_showPaths, &QCheckBox::toggled, this, &MainWindow::updateProject);
     m_exportBindings = button(tr("Сохранить привязки как…"), "exportBindings");
@@ -847,7 +847,7 @@ QWidget* MainWindow::filesPage()
 void MainWindow::chooseMaps()
 {
     const auto files = QFileDialog::getOpenFileNames(this, tr("Выберите одну или несколько карт"),
-        QFileInfo(m_loadedRmpPaths.value(0)).absolutePath(), tr("Карты РАНЕТ (*.rmp)"));
+        QFileInfo(m_loadedRmpPaths.value(0)).absolutePath(), tr("Карты RaNET (*.rmp)"));
     if (!files.isEmpty()) {
         m_projectFile.clear();
         loadMaps(files);
@@ -942,7 +942,7 @@ void MainWindow::updateProject()
         : library.isEmpty() ? tr("Для сцены выберите папку с приборами")
         : m_issues ? tr("Ошибок в привязках — %1. Откройте «Диагностику».").arg(m_issues)
         : unsaved ? tr("Привязки не сохранены")
-        : !mapped ? tr("Библиотека приборов и данные РАНЕТ")
+        : !mapped ? tr("Библиотека приборов и данные RaNET")
         : summary);
     styleFlag(m_catalogStatus, "invalid", !m_catalogError.isEmpty() || library.isEmpty() || m_issues || unsaved);
     names.sort();
@@ -1037,7 +1037,7 @@ void MainWindow::updateConnectionSummary(Mode startMode)
                : tr("Viewer создаёт тестовые сигналы в отдельной памяти. Стенд не используется."));
     m_activeSource->setVisible(m_connected);
     if (m_connected) {
-        const auto stand = tr("Стенд РАНЕТ  ·  %1  ·  модель %2").arg(m_ranetMemoryNameEdit->text().trimmed()).arg(index);
+        const auto stand = tr("Стенд RaNET  ·  %1  ·  модель %2").arg(m_ranetMemoryNameEdit->text().trimmed()).arg(index);
         m_activeSource->setText(!test ? stand : peer ? tr("Тестовая модель  ·  CabinaModel") : tr("Тестовая модель  ·  Viewer"));
     }
     m_fixConnection->setVisible(editable && (!loaded || !mapped || noBindings));
@@ -1102,7 +1102,7 @@ QWidget* MainWindow::networkPage()
     }
     m_testSource->setChecked(true);
     m_standSource->setToolTip(m_isolatedLaunch ? tr("Доступно только при самостоятельном запуске Viewer")
-                                              : tr("Подключиться к памяти стенда РАНЕТ для чтения"));
+                                              : tr("Подключиться к памяти стенда RaNET для чтения"));
     m_separateModel = new QCheckBox(tr("Запустить CabinaModel отдельно"));
     m_separateModel->setObjectName("separateModel");
     m_separateModel->setToolTip(tr("Для проверки обмена между программами. Без этой опции сигналы создаёт Viewer."));
@@ -1115,7 +1115,7 @@ QWidget* MainWindow::networkPage()
     auto* fields = new QGridLayout(m_connectionInputs);
     fields->setContentsMargins(0, 0, 0, 0);
     fields->setHorizontalSpacing(12);
-    auto* memoryName = label(tr("Имя общей памяти РАНЕТ"), "purpose");
+    auto* memoryName = label(tr("Имя общей памяти RaNET"), "purpose");
     m_ranetMemoryNameEdit = new QLineEdit;
     m_ranetMemoryNameEdit->setObjectName("ranetMemoryName");
     memoryName->setBuddy(m_ranetMemoryNameEdit);
