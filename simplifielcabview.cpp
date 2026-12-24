@@ -195,8 +195,6 @@ struct SimplifiedCabView::PendingScene
     QStringList errors;
     qreal documentWidth = 1920;
     qreal documentHeight = 1080;
-    int baseWidth = 1920;
-    int baseHeight = 1080;
     QUrl backgroundSource;
     QVariant backgroundGeometry;
     qreal backgroundOpacity = 1;
@@ -300,15 +298,23 @@ bool SimplifiedCabView::restoreScene(const QString& path, const QVector<QJsonObj
         m_rootItem->setProperty("backgroundGeometry", scene.backgroundGeometry);
         m_rootItem->setProperty("backgroundOpacity", scene.backgroundOpacity);
         m_rootItem->setProperty("backgroundSource", scene.backgroundSource);
-        m_baseWidth = scene.baseWidth;
-        m_baseHeight = scene.baseHeight;
+        // The drawing and instruments can extend left or above the document origin.
+        // Shift them together, leaving the coordinates stored by Constructor unchanged.
+        QRectF extent(0, 0, scene.documentWidth, scene.documentHeight);
+        if (!scene.backgroundSource.isEmpty()) {
+            const auto geometry = scene.backgroundGeometry.toMap();
+            extent |= QRectF(geometry["x"].toDouble(), geometry["y"].toDouble(),
+                             geometry["width"].toDouble(), geometry["height"].toDouble());
+        }
         for (auto* object : m_objectPaths.keys()) {
             auto* item = qobject_cast<QQuickItem*>(object);
-            const QRectF bounds = item->mapRectToItem(sceneParent, item->boundingRect());
-            m_baseWidth = qMax(m_baseWidth, qCeil(bounds.right()));
-            m_baseHeight = qMax(m_baseHeight, qCeil(bounds.bottom()));
+            extent |= item->mapRectToItem(sceneParent, item->boundingRect());
             activateObject(item);
         }
+        const QRect bounds = extent.toAlignedRect();
+        m_rootItem->setProperty("documentOffset", -QPointF(bounds.topLeft()));
+        m_baseWidth = bounds.width();
+        m_baseHeight = bounds.height();
         m_restorationErrors.clear();
         m_channels = SceneChannels(m_objectsById);
         resetView();
@@ -328,8 +334,6 @@ void SimplifiedCabView::createObject(const QJsonObject& obj, PendingScene& scene
             scene.documentHeight = h;
             scene.content.setWidth(w);
             scene.content.setHeight(h);
-            scene.baseWidth = qCeil(w);
-            scene.baseHeight = qCeil(h);
         }
         const QString source = props["backgroundPath"].toString();
         if (!source.isEmpty()) {
@@ -968,6 +972,7 @@ void SimplifiedCabView::clearScene()
     m_rootItem->setProperty("backgroundSource", QUrl());
     m_rootItem->setProperty("backgroundGeometry", QVariant());
     m_rootItem->setProperty("backgroundOpacity", 1.0);
+    m_rootItem->setProperty("documentOffset", QPointF());
     m_rootItem->setProperty("documentWidth", 1920.0);
     m_rootItem->setProperty("documentHeight", 1080.0);
     m_baseWidth = 1920;
@@ -1306,20 +1311,44 @@ QString SimplifiedCabView::componentTitle(const QString& id) const
         const auto line = object->property(key).toString().simplified();
         if (!line.isEmpty()) return line;
     }
-    static const QHash<QString, const char*> types {
-        {"GuardedControl", QT_TR_NOOP("Под крышкой")}, {"KnurledKnob", QT_TR_NOOP("Регулятор")},
-        {"RotarySelector", QT_TR_NOOP("Селектор")}, {"RoundButton", QT_TR_NOOP("Кнопка")},
-        {"Su27Readout", QT_TR_NOOP("Цифровое табло")}, {"Su27Selector", QT_TR_NOOP("Селектор")},
-        {"Su27AnalogKnob", QT_TR_NOOP("Регулятор")}, {"Su27KshIndicator", QT_TR_NOOP("Указатель КШ")},
-        {"UniversalLamp", QT_TR_NOOP("Лампа")}, {"UniversalButton", QT_TR_NOOP("Кнопка")},
-        {"UniversalLampButton", QT_TR_NOOP("Кнопка с лампой")}, {"UniversalToggleSwitch", QT_TR_NOOP("Тумблер")},
-        {"MultiPositionToggle", QT_TR_NOOP("Переключатель")}, {"Su27UBRightPnkPrep", QT_TR_NOOP("Подготовка ПНК")},
-        {"Su30KNRightPressure", QT_TR_NOOP("Давление")}, {"Su30KNRightNavCheckDisplay", QT_TR_NOOP("Табло навигации")}
-    };
-    if (types.contains(type))
-        return tr(types.value(type)) + " · " + id.section('_', -1);
-    // Instance captions for the original panel, whose drawing stores only technical IDs.
+    // Instance captions where the drawing stores the lettering separately from the control.
     static const QMap<QString, const char*> titles {
+        { "UpperPowerToggle_1", QT_TR_NOOP("Питание ЭКРАН") },
+        { "UpperPowerToggle_2", QT_TR_NOOP("Питание УКВ") },
+        { "UpperPowerToggle_3", QT_TR_NOOP("Питание радио") },
+        { "UpperPowerToggle_4", QT_TR_NOOP("Питание опознавания") },
+        { "UpperPowerToggle_5", QT_TR_NOOP("Питание индикации") },
+        { "UpperPowerToggle_6", QT_TR_NOOP("Питание ОСС") },
+        { "UpperPowerToggle_7", QT_TR_NOOP("Питание наведения") },
+        { "UpperPowerToggle_8", QT_TR_NOOP("Питание СУВ и обороны") },
+        { "UpperReserveToggle", QT_TR_NOOP("Резерв индикатора") },
+        { "UpperStandbyNavToggle", QT_TR_NOOP("Резервная навигация") },
+        { "UpperTgpToggle", QT_TR_NOOP("Прицел") },
+        { "UpperCenterGuard_2", QT_TR_NOOP("Бедствие") },
+        { "UpperRearGuard_1", QT_TR_NOOP("Пиропатроны кресла I") },
+        { "UpperRearGuard_2", QT_TR_NOOP("Пиропатроны кресла II") },
+        { "UpperRearTestGuard_1", QT_TR_NOOP("Проверка СДУ 1") },
+        { "UpperRearTestGuard_2", QT_TR_NOOP("Проверка СДУ 2") },
+        { "UpperReleaseButton", QT_TR_NOOP("Сброс ДО-ЛТЦ") },
+        { "UpperStopButton", QT_TR_NOOP("Стоп ДО-ЛТЦ") },
+        { "UpperTestButton", QT_TR_NOOP("Контроль ДО-ЛТЦ") },
+        { "UpperHighTestButton", QT_TR_NOOP("Контроль «Высокий»") },
+        { "UpperCenterToggle_1", QT_TR_NOOP("Комплект опознавания") },
+        { "UpperCenterToggle_2", QT_TR_NOOP("Работа / резерв") },
+        { "UpperCenterLamp_1", QT_TR_NOOP("Лампа КД") },
+        { "UpperCenterLamp_2", QT_TR_NOOP("Лампа КП") },
+        { "UpperHighLamp", QT_TR_NOOP("Лампа «Высокий»") },
+        { "UpperRearLamp", QT_TR_NOOP("СДУ · лампа Н") },
+        { "UpperIntervalSelector", QT_TR_NOOP("Интервал ДО-ЛТЦ") },
+        { "UpperSalvoSelector", QT_TR_NOOP("Залп ДО-ЛТЦ") },
+        { "UpperCenterSelector", QT_TR_NOOP("Режим опознавания") },
+        { "UpperHighSelector", QT_TR_NOOP("Код запроса") },
+        { "UpperStabilizerTestSelector", QT_TR_NOOP("Контроль напряжения") },
+        { "UpperRearSelector", QT_TR_NOOP("Проверка СДУ") },
+        { "UpperDcVoltmeter", QT_TR_NOOP("Вольтметр постоянного тока") },
+        { "UpperAcVoltmeter", QT_TR_NOOP("Вольтметр переменного тока") },
+        { "UpperStabilizerIndicator_1", QT_TR_NOOP("Стабилизатор слева") },
+        { "UpperStabilizerIndicator_2", QT_TR_NOOP("Стабилизатор справа") },
         { "Su30TrainSelector", QT_TR_NOOP("Серия") }, { "Su30TargetType", QT_TR_NOOP("Тип цели") }, { "TpGain", QT_TR_NOOP("Усиление") },
         { "Su30RingToggle", QT_TR_NOOP("Охлаждение") },
         { "Simple_btn_1", QT_TR_NOOP("Сброс") },
@@ -1336,9 +1365,23 @@ QString SimplifiedCabView::componentTitle(const QString& id) const
         { "FaultAnnunciator_24", QT_TR_NOOP("Шасси выпущены") }, { "RedSafetySwitchVisual_2", QT_TR_NOOP("Неупр. пуск") },
         { "TpGain_1", QT_TR_NOOP("Усиление ТП") }, { "RectangularIndicator_1", QT_TR_NOOP("Блоки пусты") },
         { "RectangularIndicator_2", QT_TR_NOOP("Бленкер взрыва") } };
+    if (const auto* caption = titles.value(id))
+        return tr(caption);
+    static const QHash<QString, const char*> types {
+        {"GuardedControl", QT_TR_NOOP("Под крышкой")}, {"KnurledKnob", QT_TR_NOOP("Регулятор")},
+        {"RotarySelector", QT_TR_NOOP("Селектор")}, {"RoundButton", QT_TR_NOOP("Кнопка")},
+        {"Su27Readout", QT_TR_NOOP("Цифровое табло")}, {"Su27Selector", QT_TR_NOOP("Селектор")},
+        {"Su27AnalogKnob", QT_TR_NOOP("Регулятор")}, {"Su27KshIndicator", QT_TR_NOOP("Указатель КШ")},
+        {"UniversalLamp", QT_TR_NOOP("Лампа")}, {"UniversalButton", QT_TR_NOOP("Кнопка")},
+        {"UniversalLampButton", QT_TR_NOOP("Кнопка с лампой")}, {"UniversalToggleSwitch", QT_TR_NOOP("Тумблер")},
+        {"MultiPositionToggle", QT_TR_NOOP("Переключатель")}, {"Su27UBRightPnkPrep", QT_TR_NOOP("Подготовка ПНК")},
+        {"Su30KNRightPressure", QT_TR_NOOP("Давление")}, {"Su30KNRightNavCheckDisplay", QT_TR_NOOP("Табло навигации")}
+    };
+    if (types.contains(type))
+        return tr(types.value(type)) + " · " + id.section('_', -1);
     if (type == "Su30Mfd" || subtype == "Su30Mfd")
         return object->property("x").toReal() < m_baseWidth / 2 ? tr("Левый МФИ") : tr("Правый МФИ");
     const auto fallback = !subtype.isEmpty() ? subtype : !type.isEmpty() ? type : id;
-    const auto* caption = titles.value(id, titles.value(id.section('_', 0, 0), titles.value(subtype, titles.value(type))));
+    const auto* caption = titles.value(id.section('_', 0, 0), titles.value(subtype, titles.value(type)));
     return caption ? tr(caption) : fallback;
 }

@@ -2064,18 +2064,6 @@ Current bindings are still in memory.</translation>
       <translation>Current cockpit instrument reading</translation>
     </message>
     <message>
-      <source>Причина</source>
-      <translation>Reason</translation>
-    </message>
-    <message>
-      <source>Тип RMP</source>
-      <translation>RMP type</translation>
-    </message>
-    <message>
-      <source>Коды / масштаб</source>
-      <translation>Codes / scale</translation>
-    </message>
-    <message>
       <source>Доступ к RaNET</source>
       <translation>RaNET access</translation>
     </message>
@@ -2090,10 +2078,6 @@ Current bindings are still in memory.</translation>
     <message>
       <source>Значение</source>
       <translation>Value</translation>
-    </message>
-    <message>
-      <source>Компонент</source>
-      <translation>Component</translation>
     </message>
     <message>
       <source>Свойство</source>
@@ -2144,10 +2128,6 @@ Current bindings are still in memory.</translation>
       <translation>SIM · read</translation>
     </message>
     <message>
-      <source>Чтение · запись в тесте</source>
-      <translation>Read · test writes</translation>
-    </message>
-    <message>
       <source>Запись только в тесте</source>
       <translation>Test writes only</translation>
     </message>
@@ -2196,32 +2176,12 @@ Current bindings are still in memory.</translation>
       <translation>ADC codes — %1</translation>
     </message>
     <message>
-      <source>%1 · %2 · %3 · %4</source>
-      <translation>%1 · %2 · %3 · %4</translation>
-    </message>
-    <message>
       <source>индекс не указан</source>
       <translation>no index specified</translation>
     </message>
     <message>
       <source>модель %1</source>
       <translation>model %1</translation>
-    </message>
-    <message>
-      <source> · общая ячейка</source>
-      <translation> · shared cell</translation>
-    </message>
-    <message>
-      <source> · Общая ячейка %1 — %2</source>
-      <translation> · Shared cell %1 — %2</translation>
-    </message>
-    <message>
-      <source>Нет адреса RaNET</source>
-      <translation>No RaNET address</translation>
-    </message>
-    <message>
-      <source>Уточните сигнал у разработчика модели. Временная ячейка SIM не заменяет адрес RaNET.</source>
-      <translation>Ask the model developer for the signal. A temporary SIM cell cannot replace a RaNET address.</translation>
     </message>
     <message>
       <source>Адрес недоступен в текущем кадре</source>
@@ -2234,6 +2194,34 @@ Current bindings are still in memory.</translation>
     <message>
       <source>Нет преобразования для кода %1</source>
       <translation>No conversion for code %1</translation>
+    </message>
+    <message>
+      <source>Адрес</source>
+      <translation>Address</translation>
+    </message>
+    <message>
+      <source>Ошибка</source>
+      <translation>Error</translation>
+    </message>
+    <message>
+      <source>Запись в тесте</source>
+      <translation>Test writes only</translation>
+    </message>
+    <message>
+      <source>%1 · %2</source>
+      <translation>%1 · %2</translation>
+    </message>
+    <message>
+      <source>На стенде доступно только чтение. Команды можно проверить в тестовой модели.</source>
+      <translation>Read-only on the rig. Use the test model to try commands.</translation>
+    </message>
+    <message>
+      <source>Запись разрешена привязкой. Для отправки команды включите режим записи.</source>
+      <translation>This binding allows writes. Switch to Write mode to send commands.</translation>
+    </message>
+    <message>
+      <source>Общая ячейка %1 — %2</source>
+      <translation>Shared address %1 — %2</translation>
     </message>
   </context>
   <context>
@@ -2249,10 +2237,6 @@ Current bindings are still in memory.</translation>
     <message>
       <source>Аудит RaNET</source>
       <translation>RaNET audit</translation>
-    </message>
-    <message>
-      <source>Проверить адреса по карте RMP без временных ячеек SIM и тестовой записи</source>
-      <translation>Check addresses against the RMP map, excluding temporary SIM cells and test writes</translation>
     </message>
     <message>
       <source>Самопроверка и отчёты</source>
@@ -2307,20 +2291,8 @@ Current bindings are still in memory.</translation>
       <translation>Errors</translation>
     </message>
     <message>
-      <source>Требуют внимания</source>
-      <translation>Needs attention</translation>
-    </message>
-    <message>
       <source>SIM</source>
       <translation>SIM</translation>
-    </message>
-    <message>
-      <source>Ошибки, непроверенные адреса и свойства без привязки</source>
-      <translation>Errors, unverified addresses and unbound properties</translation>
-    </message>
-    <message>
-      <source>Расположение прибора. Текущие показания видны в таблице.</source>
-      <translation>Instrument location. The table shows live readings.</translation>
     </message>
     <message>
       <source>Показать в кабине</source>
@@ -2477,24 +2449,12 @@ Read and Simulation send no commands.</translation>
       <translation>No matches. Change your search or filter.</translation>
     </message>
     <message>
-      <source>Нет проблем со свойствами панели</source>
-      <translation>No panel property issues</translation>
-    </message>
-    <message>
-      <source>Для проверки сигналов выберите карту RMP в «Проекте».</source>
-      <translation>Select an RMP map in Project to check signals.</translation>
-    </message>
-    <message>
       <source>Ошибок привязок не найдено</source>
       <translation>No binding errors found</translation>
     </message>
     <message>
       <source>Нет свойств для этого фильтра</source>
       <translation>No properties match this filter</translation>
-    </message>
-    <message>
-      <source>По карте RMP · адресов %1   ·   запись %2   ·   запись только в тесте %3   ·   без адреса %4   ·   без карты %5   ·   ошибок %6. Стенд не проверяется.</source>
-      <translation>RMP map · addresses %1   ·   writable %2   ·   test writes only %3   ·   no address %4   ·   no map %5   ·   errors %6. Rig not tested.</translation>
     </message>
     <message>
       <source>%1 из %2</source>
@@ -2529,6 +2489,58 @@ Read and Simulation send no commands.</translation>
     <message>
       <source>Нет изображения кабины</source>
       <translation>Cockpit preview unavailable</translation>
+    </message>
+    <message>
+      <source>Проверить привязки и права записи по карте RMP без подключения к стенду</source>
+      <translation>Check bindings and write permissions against the RMP map offline</translation>
+    </message>
+    <message>
+      <source>Запись только в тесте</source>
+      <translation>Test writes only</translation>
+    </message>
+    <message>
+      <source>На стенде доступно только чтение. Команды можно проверить в тестовой модели.</source>
+      <translation>Read-only on the rig. Use the test model to try commands.</translation>
+    </message>
+    <message>
+      <source>Расположение прибора на панели</source>
+      <translation>Instrument location on the panel</translation>
+    </message>
+    <message>
+      <source>Не проверено — %1   ·   Ошибок — %2</source>
+      <translation>Unchecked — %1   ·   Errors — %2</translation>
+    </message>
+    <message>
+      <source>Ошибок в привязках — %1</source>
+      <translation>Binding errors — %1</translation>
+    </message>
+    <message>
+      <source>Выберите «Ошибки», чтобы увидеть причину и исправить привязку.</source>
+      <translation>Select Errors to see the cause and fix the binding.</translation>
+    </message>
+    <message>
+      <source>Проверено привязок — %1   ·   Ошибок нет</source>
+      <translation>Bindings checked — %1   ·   No errors</translation>
+    </message>
+    <message>
+      <source>Уникальных адресов по карте RMP — %1. Стенд не проверяется.</source>
+      <translation>Unique RMP addresses — %1. The rig is not tested.</translation>
+    </message>
+    <message>
+      <source>Доступна запись</source>
+      <translation>Writable</translation>
+    </message>
+    <message>
+      <source>Проверка по карте RMP не завершена</source>
+      <translation>RMP check incomplete</translation>
+    </message>
+    <message>
+      <source>Нет привязок с записью только в тестовой модели</source>
+      <translation>No bindings with test-only writes</translation>
+    </message>
+    <message>
+      <source>Нет привязок с разрешением на запись в RaNET</source>
+      <translation>No bindings allow writes to RaNET</translation>
     </message>
   </context>
   <context>
@@ -3518,6 +3530,150 @@ Record actions and use the mouse on the panel.</translation>
     <message>
       <source>Правый МФИ</source>
       <translation>Right MFD</translation>
+    </message>
+    <message>
+      <source>Питание ЭКРАН</source>
+      <translation>EKRAN power</translation>
+    </message>
+    <message>
+      <source>Питание УКВ</source>
+      <translation>VHF power</translation>
+    </message>
+    <message>
+      <source>Питание радио</source>
+      <translation>Radio power</translation>
+    </message>
+    <message>
+      <source>Питание опознавания</source>
+      <translation>IFF power</translation>
+    </message>
+    <message>
+      <source>Питание индикации</source>
+      <translation>Display power</translation>
+    </message>
+    <message>
+      <source>Питание ОСС</source>
+      <translation>OSS power</translation>
+    </message>
+    <message>
+      <source>Питание наведения</source>
+      <translation>Guidance power</translation>
+    </message>
+    <message>
+      <source>Питание СУВ и обороны</source>
+      <translation>Weapon and defence power</translation>
+    </message>
+    <message>
+      <source>Резерв индикатора</source>
+      <translation>Backup indicator</translation>
+    </message>
+    <message>
+      <source>Резервная навигация</source>
+      <translation>Standby navigation</translation>
+    </message>
+    <message>
+      <source>Прицел</source>
+      <translation>Sight</translation>
+    </message>
+    <message>
+      <source>Бедствие</source>
+      <translation>Distress</translation>
+    </message>
+    <message>
+      <source>Пиропатроны кресла I</source>
+      <translation>Seat squibs I</translation>
+    </message>
+    <message>
+      <source>Пиропатроны кресла II</source>
+      <translation>Seat squibs II</translation>
+    </message>
+    <message>
+      <source>Проверка СДУ 1</source>
+      <translation>Flight control test 1</translation>
+    </message>
+    <message>
+      <source>Проверка СДУ 2</source>
+      <translation>Flight control test 2</translation>
+    </message>
+    <message>
+      <source>Сброс ДО-ЛТЦ</source>
+      <translation>Chaff and flare release</translation>
+    </message>
+    <message>
+      <source>Стоп ДО-ЛТЦ</source>
+      <translation>Stop dispensing</translation>
+    </message>
+    <message>
+      <source>Контроль ДО-ЛТЦ</source>
+      <translation>Dispenser test</translation>
+    </message>
+    <message>
+      <source>Контроль «Высокий»</source>
+      <translation>High code test</translation>
+    </message>
+    <message>
+      <source>Комплект опознавания</source>
+      <translation>IFF set</translation>
+    </message>
+    <message>
+      <source>Работа / резерв</source>
+      <translation>Active / standby</translation>
+    </message>
+    <message>
+      <source>Лампа КД</source>
+      <translation>CC light</translation>
+    </message>
+    <message>
+      <source>Лампа КП</source>
+      <translation>FC light</translation>
+    </message>
+    <message>
+      <source>Лампа «Высокий»</source>
+      <translation>High code light</translation>
+    </message>
+    <message>
+      <source>СДУ · лампа Н</source>
+      <translation>Flight controls · N light</translation>
+    </message>
+    <message>
+      <source>Интервал ДО-ЛТЦ</source>
+      <translation>Dispensing interval</translation>
+    </message>
+    <message>
+      <source>Залп ДО-ЛТЦ</source>
+      <translation>Dispenser salvo</translation>
+    </message>
+    <message>
+      <source>Режим опознавания</source>
+      <translation>IFF mode</translation>
+    </message>
+    <message>
+      <source>Код запроса</source>
+      <translation>Interrogation code</translation>
+    </message>
+    <message>
+      <source>Контроль напряжения</source>
+      <translation>Voltage check</translation>
+    </message>
+    <message>
+      <source>Проверка СДУ</source>
+      <translation>Flight control test</translation>
+    </message>
+    <message>
+      <source>Вольтметр постоянного тока</source>
+      <translation>DC voltmeter</translation>
+    </message>
+    <message>
+      <source>Вольтметр переменного тока</source>
+      <translation>AC voltmeter</translation>
+    </message>
+    <message>
+      <source>Стабилизатор слева</source>
+      <translation>Left stabilizer</translation>
+    </message>
+    <message>
+      <source>Стабилизатор справа</source>
+      <translation>Right stabilizer</translation>
     </message>
   </context>
 </TS>

@@ -854,6 +854,10 @@ void BindingsTest::projectGuidesFirstRun()
     QVERIFY(action("overviewMap")->isVisible() && action("overviewMap")->isEnabled());
     QVERIFY(action("overviewCheck")->isEnabled());
     if (!dir.isEmpty()) QVERIFY(window.grab().save(dir + "/overview-no-map.png"));
+    action("inspectAudit")->click();
+    QCOMPARE(window.findChild<QFrame*>("auditBanner")->property("tone").toString(), "warning");
+    QVERIFY(action("auditMap")->isVisible() && action("auditMap")->isEnabled());
+    if (!dir.isEmpty()) QVERIFY(window.grab().save(dir + "/audit-no-map.png"));
     action("inspectSignals")->click();
     auto* filters = window.findChild<QButtonGroup*>("inspectFilters");
     QVERIFY(filters && filters->button(4)->text().endsWith(" 0"));
@@ -1320,9 +1324,9 @@ void BindingsTest::selfCheckCoversCabin()
     QTest::mouseClick(button("overviewCheck"), Qt::LeftButton);
     QTRY_VERIFY_WITH_TIMEOUT(button("checkExport")->isEnabled(), 60000);
     const auto& report = check->report();
-    QCOMPARE(report.properties, 391);
-    QCOMPARE(report.bindings, 236);
-    QCOMPARE(table->rowCount(), 391 + 6);
+    QCOMPARE(report.properties, 454);
+    QCOMPARE(report.bindings, 264);
+    QCOMPARE(table->rowCount(), report.properties + 6);
     capture("report");
     QSet<QString> panels;
     for (const auto& entry : report.json()["rows"].toArray()) {
@@ -1750,7 +1754,7 @@ void BindingsTest::separateModelCoversUnmappedChannels()
     QCOMPARE(inspector->rowCount(), 147);
     QCOMPARE(inspector->count(PanelInspectorModel::Linked), 82);
     QCOMPARE(inspector->uniqueAddresses(), 79);
-    QCOMPARE(inspector->testWriteCount(), 13);
+    QCOMPARE(inspector->count(PanelInspectorModel::TestWrite), 13);
     QCOMPARE(inspector->count(PanelInspectorModel::Writable), 7);
     QCOMPARE(inspector->count(PanelInspectorModel::Unlinked), 65);
     QCOMPARE(inspector->count(PanelInspectorModel::Errors), 0);
@@ -1822,6 +1826,15 @@ void BindingsTest::sidePanelCoverage()
     bridge.setOperatingMode(ModelDataBridge::OperatingMode::Simulation);
     bridge.setSimulationPaused(true);
     view.fitPanel();
+    // A fitted scene must also include controls placed left of the document in Constructor.
+    if (scene == "Su27UBK__right_Draft101") {
+        const auto bounds = view.componentBounds("UpperPowerToggle_1");
+        QVERIFY(!bounds.isEmpty() && QRectF(QPointF(), view.sceneSize()).contains(bounds));
+        QCOMPARE(view.componentIdAt(bounds.center()), "UpperPowerToggle_1");
+        QVERIFY(view.findChild<QQuickWidget*>()->rect().contains(
+            qobject_cast<QQuickItem*>(view.objectById("UpperPowerToggle_1"))->mapToScene(
+                QPointF(bounds.width() / 2, bounds.height() / 2)).toPoint()));
+    }
     QMap<QString, int> instruments;
     QStringList problems;
     int commands = 0;
@@ -1881,7 +1894,7 @@ void BindingsTest::commonCabinMode()
     QVERIFY(QFile::copy(scenes + "Su27UBK__Left_Draft101.json", left));
     QVERIFY(QFile::copy(scenes + "Su27UBK__right_Draft101.json", right));
     QVERIFY(QDir(tmp.path()).mkdir("blueprints"));
-    for (const auto& file : {"blueprints/LEV_PLT_27УБК.svg", "blueprints/PRAV_PLT_10C.svg"})
+    for (const auto& file : {"blueprints/LEV_PLT_27УБК.svg", "blueprints/Su27UBK_Cabin1_Right_Aligned.png"})
         QVERIFY(QFile::copy(scenes + file, tmp.filePath(file)));
     DismissSceneErrors errors;
     MainWindow window(nullptr, {scenes + "Su27.json", library, ":/debug/import/ModelKab.rmp"});
@@ -2137,12 +2150,21 @@ void BindingsTest::su27CabinProject()
     }
     qInfo() << "Cabin" << total << "bound" << assigned << "SIM" << bridge->testChannels().size();
     QVERIFY2(issues.isEmpty(), qPrintable(issues.join('\n')));
-    QCOMPARE(total, 391);
-    QCOMPARE(assigned, 236);
+    QCOMPARE(total, 454);
+    QCOMPARE(assigned, 264);
     const auto volume = bridge->bindingsForView(view(2))->lookup("KnurledKnob_2", "value");
     QCOMPARE(volume.toSource(1.0, true).toDouble(), 65535.0);
     QVERIFY(!volume.toSource(1.0, false).isValid());
     QCOMPARE(assigned + bridge->testChannels().size(), total);
+    auto* rightLinks = bridge->bindingsForView(view(2));
+    QCOMPARE(rightLinks->bindings().size(), 101);
+    QCOMPARE(view(2)->componentTitle("UpperDcVoltmeter"), "Вольтметр постоянного тока");
+    QCOMPARE(rightLinks->lookup("UpperDcVoltmeter", "value").sourceName, "arr_volt_dc");
+    QCOMPARE(rightLinks->lookup("UpperStabilizerIndicator_2", "value").sourceName, "arr_stab_rh");
+    const auto interval = rightLinks->lookup("UpperIntervalSelector", "value");
+    QCOMPARE(interval.sourceName, "tbl_aso_reg");
+    QCOMPARE(interval.toComponent(8).toInt(), 8);
+    QVERIFY(interval.testWrite && !interval.canWrite(false));
     view(1)->window()->resize(710, 584);
     const auto boardSize = view(1)->window()->size();
     const auto result = window.saveCabinProject(saved);
@@ -2172,6 +2194,10 @@ void BindingsTest::su27CabinProject()
     const int first = read();
     QTRY_VERIFY_WITH_TIMEOUT(read() != first, 3500);
     QCOMPARE(read(), frame.readValue("btn_lamptest").toInt());
+    const auto voltage = [&] { return view(2)->objectById("UpperDcVoltmeter")->property("value").toDouble(); };
+    const auto initialVoltage = voltage();
+    QTRY_VERIFY_WITH_TIMEOUT(voltage() != initialVoltage, 3500);
+    QCOMPARE(voltage(), frame.readValue("arr_volt_dc").toDouble());
     window.findChild<QAction*>("modeWrite")->trigger();
     QTRY_COMPARE(bridge->operatingMode(), Mode::Write);
     for (int row : {1, 2}) {
@@ -2197,6 +2223,17 @@ void BindingsTest::su27CabinProject()
     button("inspectAudit")->click();
     QCOMPARE(model->count(PanelInspectorModel::Writable), 7);
     QCOMPARE(model->count(PanelInspectorModel::Unlinked), total - assigned);
+    QCOMPARE(model->count(PanelInspectorModel::TestWrite), 153);
+    QCOMPARE(model->count(PanelInspectorModel::Errors), 0);
+    window.findChild<QButtonGroup*>("inspectFilters")->button(PanelInspectorModel::TestWrite)->click();
+    window.findChild<QLineEdit*>("inspectSearch")->setText("tbl_aso_reg");
+    QCOMPARE(model->rowCount(), 1);
+    QCOMPARE(model->index(0, 0).data(Qt::UserRole).toString(), "UpperIntervalSelector");
+    QCOMPARE(model->index(0, 0).data(PanelInspectorModel::ViewRole).toString(), views->actions().at(2)->data().toString());
+    if (const auto dir = qEnvironmentVariable("PANEL_TEST_OUTPUT"); !dir.isEmpty()) {
+        QTest::qWait(100);
+        QVERIFY(window.grab().save(dir + "/audit-right.png"));
+    }
     QVERIFY(errors.messages.isEmpty());
 }
 
@@ -2582,18 +2619,55 @@ void BindingsTest::connectionAndDiagnostics()
     button("inspectAudit")->click();
     auto* audit = window.findChild<PanelInspectorModel*>();
     QVERIFY(audit->audit());
+    using Model = PanelInspectorModel;
+    auto* banner = window.findChild<QFrame*>("auditBanner");
+    auto* title = window.findChild<QLabel*>("auditTitle");
+    auto* filters = window.findChild<QButtonGroup*>("inspectFilters");
+    auto* table = window.findChild<QTableView*>("signalTable");
+    QVERIFY(banner && banner->isVisible() && title);
+    QCOMPARE(banner->property("tone").toString(), "ok");
+    for (int col = 0; col < Model::ColumnCount; ++col)
+        QCOMPARE(!table->isColumnHidden(col), col == Model::Component || col == Model::Signal
+                 || col == Model::Address || col == Model::Access);
+    for (int i = 0; i < Model::FilterCount; ++i)
+        QCOMPARE(filters->button(i)->isVisible(), i != Model::Linked && i != Model::Temporary);
     for (const auto* language : {"language_en", "language_ru"}) {
         window.findChild<QAction*>(language)->trigger();
         const bool english = window.findChild<QAction*>("language_en")->isChecked();
         QCOMPARE(button("inspectAudit")->text(), english ? "RaNET audit" : "Аудит RaNET");
         QCOMPARE(audit->headerData(PanelInspectorModel::Component, Qt::Horizontal, Qt::DisplayRole).toString(),
-                 english ? "Component" : "Компонент");
+                 english ? "Instrument" : "Прибор");
+        QVERIFY(title->text().contains("82") && title->text().contains(english ? "No errors" : "Ошибок нет"));
+        QVERIFY(filters->button(Model::TestWrite)->text().contains(english ? "Test writes only" : "Запись только в тесте"));
         if (english)
             capture("audit-en");
         for (int column : {PanelInspectorModel::Signal, PanelInspectorModel::Access})
             QVERIFY(audit->headerData(column, Qt::Horizontal, Qt::DisplayRole).toString().contains("RaNET"));
     }
     capture("audit");
+    auto* details = window.findChild<QLabel*>("signalMetadata");
+    QVERIFY(details->isVisible() && details->text().contains("139.7") && details->text().contains("0 →"));
+    QVERIFY(window.findChild<QLabel*>("signalAdvice")->text().contains("ModelKab"));
+    auto* preview = window.findChild<QLabel*>("signalPreview");
+    QTRY_VERIFY(!preview->pixmap().isNull());
+    QVERIFY(preview->geometry().bottom() < window.findChild<QLabel*>("signalSource")->y());
+    filters->button(Model::Errors)->click();
+    QCOMPARE(audit->rowCount(), 0);
+    QVERIFY(!button("inspectEdit")->isVisible());
+    filters->button(Model::Unlinked)->click();
+    QCOMPARE(audit->rowCount(), 65);
+    QCOMPARE(button("inspectEdit")->text(), "Создать привязку");
+    QVERIFY(!details->isVisible());
+    capture("audit-free");
+    filters->button(Model::Writable)->click();
+    QCOMPARE(audit->rowCount(), 7);
+    filters->button(Model::TestWrite)->click();
+    QCOMPARE(audit->rowCount(), 13);
+    QVERIFY(window.findChild<QLabel*>("signalAdvice")->text().contains("только чтение"));
+    capture("audit-test");
+    button("inspectSignals")->click();
+    QCOMPARE(filters->checkedId(), int(Model::All));
+    QVERIFY(!banner->isVisible());
     checks->click();
     QVERIFY(!button("runSelfCheck")->isEnabled());
     QVERIFY(!window.findChild<QTableView*>("signalTable")->isVisible());
@@ -4703,6 +4777,12 @@ void BindingsTest::diagnosticsOpenAndRepairBrokenBinding()
     QVERIFY(reason && reason->isVisible());
     QVERIFY(reason->text().contains(model->index(0, PanelInspectorModel::Access).data().toString()));
     QTRY_VERIFY(!reason->visibleRegion().isEmpty());
+    button("inspectAudit")->click();
+    QCOMPARE(window.findChild<QFrame*>("auditBanner")->property("tone").toString(), "error");
+    QCOMPARE(model->rowCount(), 2);
+    QVERIFY(reason->text().contains("bad_signal"));
+    QCOMPARE(button("inspectEdit")->text(), "Исправить привязку");
+    if (!out.isEmpty()) QVERIFY(window.grab().save(out + "/audit-broken.png"));
     overview->click();
     QTest::mouseClick(button("overviewEdit"), Qt::LeftButton);
     auto* source = window.findChild<QLabel*>("bindingSource");

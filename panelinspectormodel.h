@@ -13,7 +13,7 @@ class PanelInspectorModel final : public QAbstractTableModel {
     Q_OBJECT
 public:
     enum Column { Component, Property, Signal, Address, WireValue, PanelValue, Access, Panel, ColumnCount };
-    enum Filter { All, Linked, Unlinked, Writable, Errors, Diagnostics, Temporary, FilterCount };
+    enum Filter { All, Linked, Unlinked, Writable, Errors, TestWrite, Temporary, FilterCount };
     enum Role { IdentityRole = Qt::UserRole, OnPanelRole, AdviceRole, ViewRole, ErrorRole, TypeRole, ConversionRole };
 
     explicit PanelInspectorModel(ModelDataBridge* bridge, QObject* parent = nullptr);
@@ -29,7 +29,6 @@ public:
     void setAudit(bool enabled);
     bool audit() const { return m_audit; }
     int uniqueAddresses() const { return m_uniqueAddresses; }
-    int testWriteCount() const { return m_testWrites; }
     void setAppearance(const QVariantMap& colors);
     void refresh();
     void retranslate();
@@ -73,7 +72,7 @@ private:
     QString m_query;
     int m_category = All;
     int m_unchecked = 0;
-    int m_uniqueAddresses = 0, m_testWrites = 0;
+    int m_uniqueAddresses = 0;
     bool m_wholeCabin = false;
     bool m_audit = false;
     bool m_dirty = true;

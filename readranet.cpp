@@ -463,6 +463,11 @@ void ReadRanet::updateSimulatedFrame()
         signal("tgl_spo_mode", tick % 11);
         signal("tbl_tks_mode", tick % 4);
         signal("tbl_tks_rang", tick % 3);
+        signal("tbl_aso_reg", tick % 9);
+        signal("tbl_srzo", tick % 4);
+        signal("tbl_srorequest", tick % 4);
+        signal("tbl_acdc_test", tick % 3);
+        signal("tbl_sdu1_test", tick % 3);
         signal("tbl_gears", phase >= 3 && phase < 9);
         signal("tbl_trimrp", (tick / 2) % 3);
         signal("tbl_nearfarndb", (tick / 2 + 1) % 3);
@@ -481,6 +486,10 @@ void ReadRanet::updateSimulatedFrame()
             signal(name, ((tick + shift++) / 2) % 2);
     }
     signal("arr_ksh", 0.5 + 2.5 * sweep);
+    signal("arr_volt_dc", 30 * sweep);
+    signal("arr_volt_ac", 150 * (1 - sweep));
+    signal("arr_stab_lh", -15 + 35 * sweep);
+    signal("arr_stab_rh", 20 - 35 * sweep);
     signal("lmp_rs2ch", 1 + tick % 20);
     signal("lmp_rs1ch", 1 + tick % 20);
     signal("lmp_aimwave", 1 + tick % 40);

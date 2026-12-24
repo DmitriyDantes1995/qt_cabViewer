@@ -6,6 +6,7 @@ Item {
     width: 1920
     height: 1080
     transformOrigin: Item.TopLeft
+    property point documentOffset: Qt.point(0, 0)
     property real documentWidth: 1920
     property real documentHeight: 1080
     property url backgroundSource: ""
@@ -78,6 +79,8 @@ Item {
     }
 
     Rectangle {
+        x: root.documentOffset.x
+        y: root.documentOffset.y
         width: root.documentWidth
         height: root.documentHeight
         z: 0
@@ -95,6 +98,8 @@ Item {
     Item {
         id: document
         objectName: "sceneDocument"
+        x: root.documentOffset.x
+        y: root.documentOffset.y
         width: root.documentWidth
         height: root.documentHeight
         z: 1

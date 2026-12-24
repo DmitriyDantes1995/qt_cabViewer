@@ -2,7 +2,7 @@
 #include "modeldatabridge.h"
 #include "interfaceappearance.h"
 #include <QColor>
-#include <algorithm>
+#include <utility>
 
 PanelInspectorModel::PanelInspectorModel(ModelDataBridge* bridge, QObject* parent)
     : QAbstractTableModel(parent)
@@ -35,18 +35,14 @@ QVariant PanelInspectorModel::headerData(int section, Qt::Orientation orientatio
     }
     if (orientation != Qt::Horizontal || role != Qt::DisplayRole)
         return QAbstractTableModel::headerData(section, orientation, role);
-    if (section == Access && (m_category == Diagnostics || m_category == Errors))
-        return tr("Причина");
     if (m_audit) {
-        if (section == WireValue) return tr("Тип RMP");
-        if (section == PanelValue) return tr("Коды / масштаб");
         if (section == Access) return tr("Доступ к RaNET");
+        if (section == Address) return tr("Адрес");
     } else {
-        if (section == Component) return tr("Прибор");
         if (section == Signal) return tr("Сигнал");
         if (section == WireValue) return tr("Значение");
     }
-    const QStringList captions { tr("Компонент"), tr("Свойство"), tr("Сигнал RaNET"), tr("Байт.бит"),
+    const QStringList captions { tr("Прибор"), tr("Свойство"), tr("Сигнал RaNET"), tr("Байт.бит"),
         tr("В ячейке"), tr("На панели"), tr("Доступ по привязке"), tr("Панель") };
     return captions.value(section);
 }
@@ -203,7 +199,7 @@ void PanelInspectorModel::rebuild()
     m_rows.clear();
     m_counts.fill(0);
     m_unchecked = 0;
-    m_uniqueAddresses = m_testWrites = 0;
+    m_uniqueAddresses = 0;
     struct PanelData {
         SimplifiedCabView* view;
         BindingManager* manager;
@@ -270,12 +266,12 @@ void PanelInspectorModel::rebuild()
         row.cells[Property] = field ? field->title : key;
         row.cells[Signal] = source;
         row.cells[Address] = meta.value("address").toString();
-        row.cells[Access] = error ? issue
+        row.cells[Access] = error ? (m_audit ? tr("Ошибка") : issue)
             : !linked         ? tr("Без привязки")
             : needsMap        ? tr("Нужна карта RMP")
             : temporary
                 ? (binding.testWrite ? tr("SIM · запись") : tr("SIM · чтение"))
-            : binding.testWrite ? (m_audit ? tr("Чтение · запись в тесте") : tr("Запись только в тесте"))
+            : binding.testWrite ? (m_audit ? tr("Запись в тесте") : tr("Запись только в тесте"))
             : binding.readOnly  ? tr("Чтение")
                                 : tr("Чтение / запись");
         row.tone = error ? "error" : !linked || needsMap ? "muted" : writable ? "warning" : "success";
@@ -307,38 +303,26 @@ void PanelInspectorModel::rebuild()
             } else if (!binding.rawCodes.isEmpty()) {
                 row.conversion = tr("Коды АЦП — %1").arg(mapping);
             }
-            if (m_audit) {
-                row.cells[WireValue] = row.type;
-                row.cells[PanelValue] = mapping;
-            }
         }
-        if (m_audit && row.hasSource) {
+        const bool testWrite = m_audit && !error && row.hasSource && binding.testWrite;
+        if (m_audit && !error && row.hasSource) {
             const auto address = row.cells[Address];
             const auto shared = addresses.value(address);
             const auto model = meta.value("modelIndex").toInt();
-            const auto detail = tr("%1 · %2 · %3 · %4")
-                .arg(meta.value("rmpFileName").toString(),
-                     model < 0 ? tr("индекс не указан") : tr("модель %1").arg(model),
-                     row.type, row.conversion);
-            if (!error) {
-                row.advice = detail;
-                m_testWrites += binding.testWrite;
-                if (shared.size() > 1) {
-                    row.cells[Access] += tr(" · общая ячейка");
-                    row.advice += tr(" · Общая ячейка %1 — %2").arg(address, shared.join(", "));
-                    row.tone = "warning";
-                }
-            }
-        } else if (m_audit && !linked) {
-            row.cells[Access] = tr("Нет адреса RaNET");
-            row.advice = tr("Уточните сигнал у разработчика модели. Временная ячейка SIM не заменяет адрес RaNET.");
+            row.advice = tr("%1 · %2").arg(meta.value("rmpFileName").toString(),
+                model < 0 ? tr("индекс не указан") : tr("модель %1").arg(model));
+            if (testWrite)
+                row.advice += "\n" + tr("На стенде доступно только чтение. Команды можно проверить в тестовой модели.");
+            else if (writable)
+                row.advice += "\n" + tr("Запись разрешена привязкой. Для отправки команды включите режим записи.");
+            if (shared.size() > 1)
+                row.advice += "\n" + tr("Общая ячейка %1 — %2").arg(address, shared.join(", "));
         }
-        row.matches = { true, linked && !temporary, !linked, writable, error,
-                        !linked || needsMap || error, temporary };
+        row.matches = { true, linked && !temporary, !linked, writable, error, testWrite, temporary };
         for (int category = 0; category < FilterCount; ++category)
             m_counts[category] += row.matches[category];
         row.searchText = QStringList { panel.file, panel.title, id, key, row.cells[Component], row.cells[Property], source,
-            row.cells[Address], row.cells[Access], row.description, row.advice }.join(" ");
+            row.cells[Address], row.cells[Access], row.type, row.conversion, row.description, row.advice }.join(" ");
         m_rows.append(std::move(row));
     };
     for (const auto& panel : panels) {
@@ -382,10 +366,8 @@ bool PanelInspectorModel::readSignals()
             continue;
         const int delta = int(!issue.isEmpty()) - int(!row.valueIssue.isEmpty());
         row.valueIssue = issue;
-        for (const int filter : { Errors, Diagnostics }) {
-            row.matches[filter] = !issue.isEmpty();
-            m_counts[filter] += delta;
-        }
+        row.matches[Errors] = !issue.isEmpty();
+        m_counts[Errors] += delta;
         changed = true;
     }
     return changed;
@@ -400,8 +382,6 @@ void PanelInspectorModel::filterRows()
                 || row.valueIssue.contains(m_query, Qt::CaseInsensitive)))
             m_visible.append(i);
     }
-    if (m_category == Diagnostics)
-        std::stable_partition(m_visible.begin(), m_visible.end(), [this](int i) { return m_rows.at(i).matches[Errors]; });
     updateValues(false);
 }
 

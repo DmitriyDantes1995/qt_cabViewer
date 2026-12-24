@@ -173,14 +173,15 @@ QPushButton[launch="true"] QLabel#launchArrow:disabled { color: @muted@; }
 QScrollArea#diagnosticOverview, QScrollArea#diagnosticOverview > QWidget > QWidget {
     background: transparent; border: 0;
 }
-QFrame#overviewBanner { background: @surface@; border: 1px solid @outline@; border-radius: 12px; }
+QFrame#overviewBanner, QFrame#auditBanner { background: @surface@; border: 1px solid @outline@; border-radius: 12px; }
+QLabel#auditTitle { font-size: 13pt; font-weight: 700; }
 QLabel#overviewStatus { font-size: 19pt; font-weight: 700; }
 QLabel#overviewBadge { color: @read@; background: rgba(67,145,250,0.12); border-radius: 24px; font-size: 21pt; font-weight: 700; }
-QFrame#overviewBanner[tone="ok"] { background: rgba(26,186,141,0.08); border-color: rgba(26,186,141,0.45); }
+QFrame#overviewBanner[tone="ok"], QFrame#auditBanner[tone="ok"] { background: rgba(26,186,141,0.08); border-color: rgba(26,186,141,0.45); }
 QFrame#overviewBanner[tone="ok"] QLabel#overviewBadge { background: rgba(26,186,141,0.16); color: @simulation@; }
-QFrame#overviewBanner[tone="warning"] { background: rgba(241,164,45,0.08); border-color: rgba(241,164,45,0.5); }
+QFrame#overviewBanner[tone="warning"], QFrame#auditBanner[tone="warning"] { background: rgba(241,164,45,0.08); border-color: rgba(241,164,45,0.5); }
 QFrame#overviewBanner[tone="warning"] QLabel#overviewBadge { background: rgba(241,164,45,0.18); color: @warning@; }
-QFrame#overviewBanner[tone="error"] { background: rgba(230,74,85,0.08); border-color: rgba(230,74,85,0.5); }
+QFrame#overviewBanner[tone="error"], QFrame#auditBanner[tone="error"] { background: rgba(230,74,85,0.08); border-color: rgba(230,74,85,0.5); }
 QFrame#overviewBanner[tone="error"] QLabel#overviewBadge { background: rgba(230,74,85,0.16); color: @error@; }
 QPushButton[metric="true"] { background: @surface@; border-radius: 10px; min-height: 92px; padding: 0; }
 QPushButton[metric="true"]:hover, QPushButton[metric="true"]:focus { background: @hover@; border-color: @link@; }
@@ -253,12 +254,11 @@ QCheckBox#commandsOnly { color: @write@; font-weight: 600; spacing: 8px; }
 QPushButton[category] { border-radius: 7px; padding: 5px 14px; font-size: 10pt; font-weight: 600; }
 QPushButton[category="linked"] { color: @simulation@; }
 QPushButton[category="missing"] { color: @muted@; }
-QPushButton[category="diagnostics"] { color: @write@; border-color: @writeFill@; }
+QPushButton[category="testWrite"] { color: @links@; }
 QPushButton[category="write"] { color: @write@; }
 QPushButton[category="errors"][problems="true"] { color: @error@; }
 QPushButton[category]:checked { background: @readFill@; border-color: @readFill@; color: white; }
 QPushButton[category="linked"]:checked { background: @simulationFill@; border-color: @simulationFill@; }
-QPushButton[category="diagnostics"]:checked { background: @writeFill@; border-color: @writeFill@; color: white; }
 QPushButton[category="write"]:checked { background: @writeFill@; border-color: @writeFill@; }
 QPushButton[category="errors"][problems="true"]:checked { color: white; background: #ad3644; border-color: #ad3644; }
 QLabel#emptyInspector, QLabel#emptyJournal { color: @muted@; font-size: 13pt; }

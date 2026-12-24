@@ -29,7 +29,7 @@ public:
 
     void paint(QPainter* painter, const QStyleOptionViewItem& option, const QModelIndex& index) const override
     {
-        if (m_model->audit() || index.column() != Model::Component) {
+        if (index.column() != Model::Component) {
             QStyledItemDelegate::paint(painter, option, index);
             if (index.column() != Model::WireValue && index.column() != Model::PanelValue)
                 return;
@@ -108,7 +108,7 @@ PanelInspectorWidget::PanelInspectorWidget(ModelDataBridge* bridge, QWidget* par
         m_overview = m_texts.caption(tab(QString(), "inspectOverview"), QT_TR_NOOP("Обзор"));
     m_signals = m_texts.caption(tab(QString(), "inspectSignals"), QT_TR_NOOP("Сигналы"));
     auto* audit = m_texts.caption(tab(QString(), "inspectAudit"), QT_TR_NOOP("Аудит RaNET"));
-    m_texts.bind([=] { audit->setToolTip(tr("Проверить адреса по карте RMP без временных ячеек SIM и тестовой записи")); });
+    m_texts.bind([=] { audit->setToolTip(tr("Проверить привязки и права записи по карте RMP без подключения к стенду")); });
     auto* checksTab = m_checks ? m_texts.caption(tab(QString(), "navSelfCheck"), QT_TR_NOOP("Самопроверка и отчёты")) : nullptr;
     m_journal = m_texts.caption(tab(QString(), "inspectCommands"), QT_TR_NOOP("Журнал команд"));
     navigation->addStretch();
@@ -150,15 +150,16 @@ PanelInspectorWidget::PanelInspectorWidget(ModelDataBridge* bridge, QWidget* par
             m_checks->stop();
         m_timer->stop();
         m_commandSearch->setVisible(tab == m_journal);
-        if (tab != m_signals)
+        if (tab != m_signals && tab != audit)
             m_previews.clear();
         if (signalsPage) {
             if (tab == m_overview && !m_cabin->isHidden()) {
                 m_cabin->setCurrentIndex(0);
                 m_model->setWholeCabin(true);
             }
-            if ((tab == audit && m_filters->checkedId() == Model::Temporary)
-                || (tab != audit && m_filters->checkedId() == Model::Diagnostics))
+            const int filter = m_filters->checkedId();
+            if ((tab == audit && (filter == Model::Temporary || filter == Model::Linked))
+                || (tab != audit && filter == Model::TestWrite))
                 m_filters->button(PanelInspectorModel::All)->click();
             m_model->setAudit(tab == audit);
             pages->setCurrentWidget(tab == m_overview ? overview : inspector);
@@ -185,6 +186,27 @@ void PanelInspectorWidget::retranslateUi()
 
 void PanelInspectorWidget::setupInspector(QVBoxLayout* layout)
 {
+    m_auditBanner = new QFrame;
+    m_auditBanner->setObjectName("auditBanner");
+    auto* banner = new QHBoxLayout(m_auditBanner);
+    banner->setContentsMargins(15, 10, 15, 10);
+    banner->setSpacing(14);
+    m_auditTitle = new QLabel;
+    m_auditTitle->setWordWrap(true);
+    m_auditTitle->setObjectName("auditTitle");
+    m_auditDetail = new QLabel;
+    m_auditDetail->setObjectName("purpose");
+    m_auditDetail->setTextFormat(Qt::PlainText);
+    m_auditDetail->setWordWrap(true);
+    m_auditDetail->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    banner->addWidget(m_auditTitle, 1);
+    banner->addWidget(m_auditDetail, 1);
+    m_auditMap = m_texts.caption(new QPushButton, QT_TR_NOOP("Выбрать RMP…"));
+    m_auditMap->setObjectName("auditMap");
+    connect(m_auditMap, &QPushButton::clicked, this, &PanelInspectorWidget::mapRequested);
+    banner->addWidget(m_auditMap);
+    layout->addWidget(m_auditBanner);
+
     m_head = new QBoxLayout(QBoxLayout::LeftToRight);
     layout->addLayout(m_head);
     auto* head = new QHBoxLayout;
@@ -215,9 +237,11 @@ void PanelInspectorWidget::setupInspector(QVBoxLayout* layout)
     m_head->addLayout(filters);
     m_filters = new QButtonGroup(this);
     m_filters->setObjectName("inspectFilters");
-    const QList<const char*> names { QT_TR_NOOP("Все"), QT_TR_NOOP("С привязкой"), QT_TR_NOOP("Без привязки"), QT_TR_NOOP("Запись"), QT_TR_NOOP("Ошибки"), QT_TR_NOOP("Требуют внимания"), QT_TR_NOOP("SIM") };
-    const char* styles[] = { "all", "linked", "missing", "write", "errors", "diagnostics", "temporary" };
-    for (int i : { Model::All, Model::Errors, Model::Unlinked, Model::Linked, Model::Writable, Model::Diagnostics, Model::Temporary }) {
+    const char* names[] = { QT_TR_NOOP("Все"), QT_TR_NOOP("С привязкой"), QT_TR_NOOP("Без привязки"),
+                            QT_TR_NOOP("Запись"), QT_TR_NOOP("Ошибки"), QT_TR_NOOP("Запись только в тесте"),
+                            QT_TR_NOOP("SIM") };
+    const char* styles[] = { "all", "linked", "missing", "write", "errors", "testWrite", "temporary" };
+    for (int i : { Model::All, Model::Errors, Model::Unlinked, Model::Linked, Model::Writable, Model::TestWrite, Model::Temporary }) {
         auto* button = new QPushButton;
         button->setProperty("category", styles[i]);
         m_texts.bind([button, title = names[i]] { button->setProperty("caption", tr(title)); });
@@ -227,7 +251,7 @@ void PanelInspectorWidget::setupInspector(QVBoxLayout* layout)
         filters->addWidget(button);
     }
     m_filters->button(Model::All)->setChecked(true);
-    m_texts.bind([=] { m_filters->button(Model::Diagnostics)->setToolTip(tr("Ошибки, непроверенные адреса и свойства без привязки")); });
+    m_texts.bind([=] { m_filters->button(Model::TestWrite)->setToolTip(tr("На стенде доступно только чтение. Команды можно проверить в тестовой модели.")); });
     m_more = new QPushButton;
     m_more->setObjectName("inspectMore");
     auto* menu = new QMenu(m_more);
@@ -239,18 +263,13 @@ void PanelInspectorWidget::setupInspector(QVBoxLayout* layout)
     }
     filters->addWidget(m_more);
     filters->addStretch();
-    m_help = new QLabel;
-    m_help->setObjectName("purpose");
-    m_help->setWordWrap(true);
-    m_help->setTextFormat(Qt::PlainText);
-    layout->addWidget(m_help);
     m_empty = new QLabel;
     m_empty->setObjectName("emptyInspector");
     m_empty->setAlignment(Qt::AlignCenter);
     layout->addWidget(m_empty, 1);
-    m_content = new QBoxLayout(QBoxLayout::LeftToRight);
-    m_content->setSpacing(14);
-    layout->addLayout(m_content, 1);
+    auto* content = new QHBoxLayout;
+    content->setSpacing(14);
+    layout->addLayout(content, 1);
     m_table = new QTableView;
     m_table->setObjectName("signalTable");
     m_table->setModel(m_model);
@@ -266,10 +285,11 @@ void PanelInspectorWidget::setupInspector(QVBoxLayout* layout)
     m_table->horizontalHeader()->setStretchLastSection(true);
     m_table->horizontalHeader()->moveSection(Model::Panel, 0);
     m_table->setMouseTracking(true);
-    m_content->addWidget(m_table, 2);
+    m_table->verticalHeader()->setDefaultSectionSize(48);
+    content->addWidget(m_table, 2);
     auto* side = new QVBoxLayout;
     side->setSpacing(8);
-    m_content->addLayout(side, 1);
+    content->addLayout(side, 1);
     m_details = new QScrollArea;
     m_details->setObjectName("signalDetails");
     m_details->setWidgetResizable(true);
@@ -282,9 +302,9 @@ void PanelInspectorWidget::setupInspector(QVBoxLayout* layout)
     const auto label = [info](const char* name) {
         auto* value = new QLabel;
         value->setObjectName(name);
+        value->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         value->setWordWrap(true);
         value->setTextFormat(Qt::PlainText);
-        value->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         value->setTextInteractionFlags(Qt::TextSelectableByMouse);
         info->addWidget(value);
         return value;
@@ -295,7 +315,7 @@ void PanelInspectorWidget::setupInspector(QVBoxLayout* layout)
     m_preview->setObjectName("signalPreview");
     m_preview->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
     m_preview->setMinimumHeight(108);
-    m_texts.bind([=] { m_preview->setToolTip(tr("Расположение прибора. Текущие показания видны в таблице.")); });
+    m_texts.bind([=] { m_preview->setToolTip(tr("Расположение прибора на панели")); });
     m_preview->setAlignment(Qt::AlignCenter);
     info->addWidget(m_preview, 1);
     m_source = label("signalSource");
@@ -303,22 +323,12 @@ void PanelInspectorWidget::setupInspector(QVBoxLayout* layout)
     m_advice = label("signalAdvice");
     m_details->setWidget(card);
     side->addWidget(m_details, 1);
-    m_actions = new QBoxLayout(QBoxLayout::TopToBottom);
-    m_actions->setSpacing(8);
-    side->addLayout(m_actions);
-    m_selection = new QLabel;
-    m_selection->setObjectName("inspectSelection");
-    m_selection->setTextFormat(Qt::PlainText);
-    m_selection->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    m_selection->setWordWrap(true);
-    m_selection->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    m_actions->addWidget(m_selection, 1);
     m_panel = m_texts.caption(new QPushButton(), QT_TR_NOOP("Показать в кабине"));
     m_panel->setObjectName("inspectPanel");
-    m_actions->addWidget(m_panel);
+    side->addWidget(m_panel);
     m_edit = new QPushButton;
     m_edit->setObjectName("inspectEdit");
-    m_actions->addWidget(m_edit);
+    side->addWidget(m_edit);
     m_table->viewport()->installEventFilter(this);
     m_preview->installEventFilter(this);
     connect(m_table, &QTableView::entered, this, [this](const QModelIndex& index) {
@@ -505,11 +515,13 @@ QWidget* PanelInspectorWidget::createOverview(QPushButton* checksTab)
 void PanelInspectorWidget::setMapState(bool loading, bool available, const QString& error)
 {
     m_map->setEnabled(!loading && available);
+    m_auditMap->setEnabled(!loading && available);
     if (m_loading == loading && m_mapError == error)
         return;
     m_loading = loading;
     m_mapError = error;
     updateOverview();
+    updateAuditStatus();
 }
 
 void PanelInspectorWidget::updateOverviewStatus()
@@ -716,31 +728,14 @@ bool PanelInspectorWidget::eventFilter(QObject* watched, QEvent* event)
 void PanelInspectorWidget::sizeSignalColumns()
 {
     const int width = m_table->viewport()->width();
-    if (!m_model->audit()) {
-        m_table->setColumnWidth(Model::Component, width * 32 / 100);
-        m_table->setColumnWidth(Model::Signal, width * 30 / 100);
+    // The property and panel share the instrument cell on both tabs.
+    const bool audit = m_model->audit();
+    m_table->setColumnWidth(Model::Component, width * 32 / 100);
+    m_table->setColumnWidth(Model::Signal, width * (audit ? 29 : 30) / 100);
+    if (audit)
+        m_table->setColumnWidth(Model::Address, qMax(78, width * 13 / 100));
+    else
         m_table->setColumnWidth(Model::WireValue, qMax(90, width * 17 / 100));
-        return;
-    }
-    // Allocate spare space only when the layout changes. The user can still
-    // resize individual columns without incoming frames undoing the adjustment.
-    static constexpr struct { int column, minimum, weight; } widths[] = {
-        { Model::Panel, 118, 0 }, { Model::Component, 160, 2 }, { Model::Property, 132, 2 },
-        { Model::Signal, 180, 2 }, { Model::Address, 96, 0 }, { Model::WireValue, 102, 1 },
-        { Model::PanelValue, 120, 1 }, { Model::Access, 170, 2 }
-    };
-    int extra = width;
-    int totalWeight = 0;
-    for (const auto& col : widths) {
-        if (m_table->isColumnHidden(col.column))
-            continue;
-        extra -= col.minimum;
-        totalWeight += col.weight;
-    }
-    const int unit = qMax(0, extra) / totalWeight;
-    for (const auto& col : widths)
-        if (!m_table->isColumnHidden(col.column))
-            m_table->setColumnWidth(col.column, col.minimum + col.weight * unit);
 }
 
 void PanelInspectorWidget::showEvent(QShowEvent* event)
@@ -792,28 +787,66 @@ void PanelInspectorWidget::setAppearance(const QVariantMap& colors)
     m_log->setAppearance(colors);
 }
 
+void PanelInspectorWidget::updateAuditStatus()
+{
+    m_auditBanner->setVisible(m_model->audit());
+    if (!m_model->audit())
+        return;
+
+    const int linked = m_model->count(Model::Linked);
+    const int pending = m_model->uncheckedCount();
+    const int errors = m_model->count(Model::Errors);
+    const bool missingMap = pending || !m_mapError.isEmpty();
+    m_auditMap->setVisible(m_overview && missingMap && !m_loading);
+    QString title, detail, tone = "neutral";
+    if (m_loading) {
+        title = tr("Проверяем карту RMP");
+        detail = tr("Сверяем адреса сигналов с привязками.");
+    } else if (!m_mapError.isEmpty()) {
+        tone = "error";
+        title = tr("Не удалось загрузить карту RMP");
+        detail = m_mapError;
+    } else if (pending) {
+        tone = "warning";
+        title = tr("Для проверки адресов нужна карта RMP");
+        detail = tr("Не проверено — %1   ·   Ошибок — %2").arg(pending).arg(errors);
+    } else if (!linked) {
+        title = tr("Привязок пока нет");
+        detail = tr("Для имитации сигналы не нужны. Для обмена настройте привязки.");
+    } else if (errors) {
+        tone = "error";
+        title = tr("Ошибок в привязках — %1").arg(errors);
+        detail = tr("Выберите «Ошибки», чтобы увидеть причину и исправить привязку.");
+    } else {
+        tone = "ok";
+        title = tr("Проверено привязок — %1   ·   Ошибок нет").arg(linked);
+        detail = tr("Уникальных адресов по карте RMP — %1. Стенд не проверяется.").arg(m_model->uniqueAddresses());
+    }
+    m_auditTitle->setText(title);
+    m_auditDetail->setText(detail);
+    if (m_auditBanner->property("tone") != tone) {
+        m_auditBanner->setProperty("tone", tone);
+        m_auditBanner->style()->unpolish(m_auditBanner);
+        m_auditBanner->style()->polish(m_auditBanner);
+    }
+}
+
 void PanelInspectorWidget::updateSummary()
 {
     const int n = m_model->rowCount();
     const auto query = m_search->text().trimmed();
     const int mode = m_filters->checkedId();
     const bool audit = m_model->audit();
-    const bool problems = mode == Model::Diagnostics || mode == Model::Errors;
     m_head->setDirection(audit ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
-    m_content->setDirection(audit ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
-    m_content->setStretch(1, audit ? 0 : 1);
-    m_actions->setDirection(audit ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
-    m_selection->setVisible(audit && n);
-    m_details->setVisible(!audit && n);
-    m_help->setVisible(audit);
+    m_details->setVisible(n);
     m_panel->setVisible(n);
     m_edit->setVisible(n);
-    m_table->verticalHeader()->setDefaultSectionSize(audit ? 35 : 48);
+    updateAuditStatus();
     bool layoutChanged = false;
     for (int col = 0; col < Model::ColumnCount; ++col) {
-        const bool hide = col == Model::Panel ? !audit || !m_model->wholeCabin()
-            : col == Model::WireValue || col == Model::PanelValue ? audit && problems
-            : !audit && col != Model::Component && col != Model::Signal;
+        const bool hide = col != Model::Component && col != Model::Signal
+            && (audit ? col != Model::Address && col != Model::Access
+                      : col != Model::WireValue && col != Model::PanelValue);
         if (m_table->isColumnHidden(col) != hide) {
             m_table->setColumnHidden(col, hide);
             layoutChanged = true;
@@ -823,10 +856,11 @@ void PanelInspectorWidget::updateSummary()
         sizeSignalColumns();
     for (int i = 0; i < Model::FilterCount; ++i) {
         auto* button = m_filters->button(i);
-        const auto title = button->property("caption").toString();
+        const auto title = audit && i == Model::Writable ? tr("Доступна запись")
+                                                         : button->property("caption").toString();
         button->setText(tr("%1   %2").arg(title).arg(m_model->count(i)));
         button->setVisible(i == Model::All || i == Model::Unlinked || i == Model::Errors
-                           || (audit && i != Model::Temporary));
+                           || (audit && (i == Model::Writable || i == Model::TestWrite)));
     }
     auto* errorsButton = m_filters->button(Model::Errors);
     const bool problemsFound = m_model->count(Model::Errors) > 0;
@@ -847,18 +881,12 @@ void PanelInspectorWidget::updateSummary()
         action->setVisible(category != Model::Temporary || m_model->testCount() || mode == Model::Temporary);
     }
     m_empty->setText(!query.isEmpty() ? tr("Совпадений нет. Измените запрос или фильтр.")
-        : mode == PanelInspectorModel::Diagnostics ? tr("Нет проблем со свойствами панели")
-        : mode == PanelInspectorModel::Errors && m_model->uncheckedCount() ? tr("Для проверки сигналов выберите карту RMP в «Проекте».")
-        : mode == PanelInspectorModel::Errors ? tr("Ошибок привязок не найдено") : tr("Нет свойств для этого фильтра"));
-    const int pending = m_model->uncheckedCount();
-    const int missing = m_model->count(PanelInspectorModel::Unlinked);
-    const int errors = m_model->count(PanelInspectorModel::Errors);
-    if (m_model->audit()) {
-        m_help->setText(tr("По карте RMP · адресов %1   ·   запись %2   ·   запись только в тесте %3   ·   "
-                           "без адреса %4   ·   без карты %5   ·   ошибок %6. Стенд не проверяется.")
-            .arg(m_model->uniqueAddresses()).arg(m_model->count(PanelInspectorModel::Writable))
-            .arg(m_model->testWriteCount()).arg(missing).arg(pending).arg(errors));
-    }
+        : mode == Model::Errors && (m_model->uncheckedCount() || m_loading || !m_mapError.isEmpty())
+            ? tr("Проверка по карте RMP не завершена")
+        : mode == Model::Errors ? tr("Ошибок привязок не найдено")
+        : mode == Model::TestWrite ? tr("Нет привязок с записью только в тестовой модели")
+        : mode == Model::Writable && audit ? tr("Нет привязок с разрешением на запись в RaNET")
+        : tr("Нет свойств для этого фильтра"));
     m_empty->setVisible(!n);
     m_table->setVisible(n > 0);
     if (n)
@@ -903,25 +931,10 @@ void PanelInspectorWidget::updateSelection()
         : current.siblingAtColumn(Model::Signal).data(Model::IdentityRole).toString().isEmpty()
             ? tr("Создать привязку") : tr("Открыть привязку"));
     m_panel->setEnabled(current.data(PanelInspectorModel::OnPanelRole).toBool());
-    if (!current.isValid()) {
-        m_selection->clear();
-        m_selection->setToolTip({});
-        return;
-    }
-    if (!m_model->audit()) {
+    if (current.isValid())
         showDetails(current.row());
-        return;
-    }
-    const auto id = current.siblingAtColumn(PanelInspectorModel::Component).data(Qt::UserRole).toString()
-        + "." + current.siblingAtColumn(PanelInspectorModel::Property).data(Qt::UserRole).toString();
-    const auto description = current.siblingAtColumn(PanelInspectorModel::Signal).data(Qt::ToolTipRole).toString();
-    const auto advice = current.data(PanelInspectorModel::AdviceRole).toString();
-    const auto file = current.siblingAtColumn(PanelInspectorModel::Panel).data(Qt::ToolTipRole).toString();
-    const auto prefix = m_model->wholeCabin() ? QFileInfo(file).fileName() + "  ·  " : QString();
-    const auto identity = prefix + id + (description.isEmpty() ? QString() : "  ·  " + description);
-    const auto label = advice.isEmpty() ? identity : advice + "\n" + identity;
-    m_selection->setToolTip(label);
-    m_selection->setText(label);
+    else
+        m_detailRow = -1;
 }
 
 void PanelInspectorWidget::showDetails(int row)
@@ -956,7 +969,7 @@ void PanelInspectorWidget::showDetails(int row)
 
 void PanelInspectorWidget::updatePreview()
 {
-    if (!m_preview->isVisible() || !m_signals->isChecked())
+    if (!m_preview->isVisible() || m_detailRow < 0)
         return;
     const auto item = m_model->index(m_detailRow, Model::Component);
     const auto name = item.data(Model::ViewRole).toString();
