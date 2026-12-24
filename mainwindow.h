@@ -87,18 +87,20 @@ private:
     QList<QPushButton*> m_recent;
     QLabel *m_recentEmpty, *m_homeHint;
     QWidget *m_connectionOptions, *m_connectionInputs;
-    QPushButton *m_addProjectPanel, *m_saveCabin;
+    QWidget *m_projectBody, *m_projectStart, *m_projectOverview;
+    QPushButton *m_chooseScene, *m_saveCabin, *m_filesToggle, *m_setupExchange;
     QAction *m_addPanel, *m_panelButton, *m_focus, *m_mark;
     QString m_projectFile;
     QLabel *m_signal, *m_activeSource, *m_connectionNote, *m_connectionMap;
     QLabel *m_title, *m_status, *m_count, *m_filename, *m_total;
     struct ProjectFile {
+        QWidget* container;
         QLabel *state, *name, *path;
         QPushButton *browse;
         void display(const QStringList& paths, bool showPaths, bool ready, const QString& emptyText);
     };
     ProjectFile m_libraryFile, m_sceneFile, m_mapFile, m_bindingFile;
-    QLabel *m_catalogStatus, *m_projectHint, *m_preview, *m_previewTitle, *m_aircraft;
+    QLabel *m_catalogStatus, *m_projectTitle, *m_exchangeHint, *m_preview, *m_previewTitle, *m_aircraft;
     QWidget* m_footer;
     QCheckBox* m_showPaths;
     QList<QPushButton*> m_launch;
@@ -120,7 +122,7 @@ private:
     QPushButton *m_pauseScenario, *m_stepScenario, *m_stopScenario;
     QLabel *m_noResults, *m_action, *m_purpose;
     QCheckBox* m_commandsOnly;
-    QPushButton *m_externalButton, *m_toggle;
+    QPushButton* m_toggle;
     void filterComponents();
     void updateZoomLabel();
     QTableWidget* m_components;
@@ -128,6 +130,7 @@ private:
     PanelInspectorWidget* m_inspector;
     SelfCheckWidget* m_selfCheck;
 
+    static void styleFlag(QWidget* widget, const char* property, bool enabled);
     void setupUi();
     QWidget* homePage();
     void updateHome();
@@ -161,8 +164,10 @@ private:
     void saveSession();
     void restoreSession();
     void restoreRanetConnectionSettings();
+    void chooseMaps();
     void loadMaps(const QStringList& paths, bool newProject = false);
     void onLoadJson();
+    void openSelectedFile(const QString& path);
     void loadBindingsManually();
     void exportBindingsAs();
     void saveBindings();

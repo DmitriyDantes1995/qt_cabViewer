@@ -4,6 +4,7 @@
         <file>viewer.qss</file>
         <file>icons/aircraft.svg</file>
         <file>icons/cockpit.svg</file>
+        <file>icons/instruments.svg</file>
         <file>icons/links.svg</file>
         <file>icons/inspect.svg</file>
         <file>icons/check.svg</file>

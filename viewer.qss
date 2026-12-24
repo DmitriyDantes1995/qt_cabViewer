@@ -124,7 +124,18 @@ QFrame#projectCard { background: @surface@; border: 1px solid @outline@; border-
 QFrame#projectLine { background: @outline@; }
 QLabel#cardTitle { font-size: 14pt; font-weight: 600; }
 QLabel#purpose { font-size: 10pt; color: @muted@; }
-QLabel#stepNumber { background: rgba(79,152,250,0.17); color: @read@; border-radius: 8px; font-size: 12pt; font-weight: 700; }
+QFrame#projectStart {
+    background: rgba(67,145,250,0.065); border: 2px dashed rgba(87,155,230,0.62); border-radius: 16px;
+}
+QFrame#projectStart[dragging="true"] { background: rgba(67,145,250,0.19); border: 2px solid @read@; }
+QFrame#projectStart QLabel#pageTitle { font-size: 23pt; }
+QPushButton#chooseScene {
+    min-height: 32px; min-width: 180px; padding: 8px 24px; border-radius: 9px;
+    font-size: 12pt; font-weight: 600;
+}
+QPushButton#chooseScene:enabled { background: @accent@; border-color: @accent@; color: white; }
+QPushButton#chooseScene:focus, QPushButton#chooseScene:hover { border-color: @read@; }
+QLabel#fileHeading { font-size: 11pt; font-weight: 600; }
 QLabel#fileState { background: @button@; border-radius: 11px; font-size: 11pt; color: @muted@; font-weight: 600; }
 QLabel#fileState[ready="true"] { background: rgba(26,186,141,0.17); color: @simulation@; }
 QLabel#fileTitle { color: @muted@; font-size: 10pt; }
@@ -133,26 +144,32 @@ QLabel#fileName[ready="true"] { color: @foreground@; font-weight: 600; }
 QLabel#scenePath, QLabel#filePath { color: @muted@; background: @base@; padding: 6px; border-radius: 4px; font-size: 9pt; }
 QLabel#catalogStatus, QLabel#previewTitle { color: @muted@; font-size: 10pt; }
 QLabel#catalogStatus[invalid="true"] { color: @error@; }
-QLabel#scenePreview { color: @muted@; background: @base@; border-radius: 8px; }
+QLabel#scenePreview { color: @muted@; background: @base@; border-radius: 12px; }
 QFrame#projectCard QPushButton { padding: 5px 13px; font-weight: 600; }
-QFrame#projectCard QPushButton[launch="true"] { text-align: left; min-height: 66px; padding: 0 15px; border-radius: 8px; }
-QPushButton#startSimulation { background: rgba(26,186,141,0.12); border: 1px solid rgba(30,184,139,0.54); }
-QPushButton#startRead { background: rgba(67,145,250,0.11); border: 1px solid rgba(67,145,250,0.42); }
-QPushButton#startWrite { background: rgba(241,164,45,0.10); border: 1px solid rgba(241,164,45,0.41); }
-QPushButton#startSimulation:hover, QPushButton#startSimulation:focus { background: rgba(26,186,141,0.20); border-color: @simulation@; }
-QPushButton#startRead:hover, QPushButton#startRead:focus { background: rgba(67,145,250,0.20); border-color: @read@; }
-QPushButton#startWrite:hover, QPushButton#startWrite:focus { background: rgba(241,164,45,0.19); border-color: @write@; }
-QLabel#modeTitle { font-size: 12pt; font-weight: 700; }
+QFrame#projectCard QPushButton#projectFiles {
+    text-align: left; min-height: 50px; border-radius: 10px; padding: 0 16px;
+    border: 1px solid transparent; background: transparent;
+}
+QFrame#projectCard QPushButton#projectFiles:hover { background: @hover@; }
+QFrame#projectCard QPushButton#projectFiles:focus { border-color: @link@; }
+QPushButton[launch="true"] { text-align: left; min-height: 76px; padding: 0 17px; border-radius: 10px; }
+QPushButton#startSimulation { background: @simulationFill@; border: 1px solid @simulationFill@; }
+QPushButton#startRead, QPushButton#setupExchange { background: rgba(67,145,250,0.12); border: 1px solid rgba(67,145,250,0.54); }
+QPushButton#startWrite { background: rgba(241,164,45,0.12); border: 1px solid rgba(241,164,45,0.52); }
+QPushButton#startSimulation:hover, QPushButton#startSimulation:focus { background: #098165; border-color: @simulation@; }
+QPushButton#startRead:hover, QPushButton#startRead:focus,
+QPushButton#setupExchange:hover, QPushButton#setupExchange:focus { background: rgba(67,145,250,0.22); border-color: @read@; }
+QPushButton#startWrite:hover, QPushButton#startWrite:focus { background: rgba(241,164,45,0.21); border-color: @write@; }
+QLabel#modeTitle { font-size: 13pt; font-weight: 700; }
 QLabel#modeHint { font-size: 10pt; }
-QLabel#launchArrow { font-size: 16pt; }
-QPushButton#startSimulation QLabel#modeTitle, QPushButton#startSimulation QLabel#launchArrow { color: @simulation@; }
-QPushButton#startRead QLabel#modeTitle, QPushButton#startRead QLabel#launchArrow { color: @read@; }
+QLabel#launchArrow { font-size: 17pt; }
+QPushButton#startSimulation QLabel { color: white; }
+QPushButton#startRead QLabel#modeTitle, QPushButton#startRead QLabel#launchArrow,
+QPushButton#setupExchange QLabel#modeTitle, QPushButton#setupExchange QLabel#launchArrow { color: @read@; }
 QPushButton#startWrite QLabel#modeTitle, QPushButton#startWrite QLabel#launchArrow { color: @write@; }
-QFrame#projectCard QPushButton[launch="true"]:disabled { background: @card@; border-color: @card@; }
-QPushButton#startRead QLabel#modeTitle:disabled, QPushButton#startWrite QLabel#modeTitle:disabled,
-QPushButton#startSimulation QLabel#modeTitle:disabled, QPushButton#startRead QLabel#launchArrow:disabled,
-QPushButton#startWrite QLabel#launchArrow:disabled, QPushButton#startSimulation QLabel#launchArrow:disabled,
-QLabel#modeHint:disabled { color: @muted@; }
+QPushButton[launch="true"]:disabled { background: @card@; border-color: @card@; }
+QPushButton[launch="true"] QLabel#modeHint:disabled, QPushButton[launch="true"] QLabel#modeTitle:disabled,
+QPushButton[launch="true"] QLabel#launchArrow:disabled { color: @muted@; }
 
 /* Component selection and signal diagnostics */
 QFrame#instrumentCard { background: @base@; border: 1px solid @outline@; border-radius: 9px; }

@@ -10,6 +10,8 @@
 #include "simplifielcabview.h"
 #include "bindingeditorwidget.h"
 #include <QFileDialog>
+#include <QDragEnterEvent>
+#include <QMimeData>
 #include <QDebug>
 #include "viewersettings.h"
 #include <QFileInfo>
@@ -455,7 +457,7 @@ void MainWindow::showPage(Page page)
     if (page != Panel && m_bridge->operatingMode() == Mode::Write) {
         requestMode(Mode::Read);
     }
-    if (page == Files)
+    if (page == Files && m_pages->currentIndex() != Files)
         updatePreview();
     if (page == Diagnostics) {
         m_inspector->setView(activeView(), m_views->actions().size() > 1);
@@ -653,10 +655,7 @@ void MainWindow::updateStatus()
     m_addPanel->setEnabled(available && !scenario && loaded);
     m_addPanel->setToolTip(!available ? tr("Для добавления панели отключите обмен")
         : tr("Открыть сцены Constructor в отдельных окнах с общим режимом кабины"));
-    m_addProjectPanel->setEnabled(m_addPanel->isEnabled());
-    m_addProjectPanel->setToolTip(m_addPanel->toolTip());
     m_panelButton->setEnabled(!scenario && activeView() == m_cabView && !m_cabView->scenePath().isEmpty());
-    m_externalButton->setEnabled(m_panelButton->isEnabled());
     const bool home = m_pages->currentIndex() == Home;
     m_sections->setEnabled(canNavigate);
     m_settings->setEnabled(canNavigate);
@@ -677,7 +676,8 @@ void MainWindow::updateStatus()
         m_nav[page]->setEnabled(canNavigate && (loaded || page == Files || page == Network));
     m_nav[Network]->setText(m_connecting ? tr("Подключение…") : tr("Подключение"));
     m_viewButton->setVisible(panel);
-    m_panelsButton->setVisible(panel || (several && !home && m_pages->currentIndex() != Bindings));
+    m_panelsButton->setVisible(panel || (loaded && m_pages->currentIndex() == Files)
+                               || (several && !home && m_pages->currentIndex() != Bindings));
     m_toggle->setVisible(panel);
     if (m_pages->currentIndex() == Diagnostics)
         m_selfCheck->setContext(activeView(), m_ranetModelIndexSpinBox->value(), available && !m_loading);
@@ -828,6 +828,8 @@ void MainWindow::rebuildComponents()
     m_count->setText(tr("Компонентов %1   ·   Свойств %2").arg(ids.size()).arg(view->channels().dynamic().size()));
     selectComponent(ids.contains(m_id) ? m_id : ids.value(0), ids.contains(m_id) ? m_key : QString());
     view->setMarkers(m_mark->isChecked());
+    if (m_pages->currentIndex() == Files)
+        updatePreview();
     updateAccess();
 }
 
@@ -1291,9 +1293,12 @@ void MainWindow::onLoadJson()
         this, tr("Открыть кабину или сцену"), lastDir,
         tr("Кабины и сцены (*.cabin *.json);;Кабины Viewer (*.cabin);;Сцены Constructor (*.json)"));
 
-    if (fileName.isEmpty())
-        return;
+    if (!fileName.isEmpty())
+        openSelectedFile(fileName);
+}
 
+void MainWindow::openSelectedFile(const QString& fileName)
+{
     if (m_pages->currentIndex() == Home || fileName.endsWith(".cabin", Qt::CaseInsensitive)) {
         openCabin(fileName);
     } else if (mayLeavePreview() && loadScene(fileName)) {
@@ -1374,6 +1379,30 @@ void MainWindow::saveSession()
 
 bool MainWindow::eventFilter(QObject* watched, QEvent* event)
 {
+    if (watched == m_projectStart) {
+        const auto type = event->type();
+        if (type == QEvent::DragLeave)
+            styleFlag(m_projectStart, "dragging", false);
+        if (type == QEvent::DragEnter || type == QEvent::Drop) {
+            auto* drop = static_cast<QDropEvent*>(event);
+            const auto urls = drop->mimeData()->urls();
+            const auto file = urls.size() == 1 ? urls.first().toLocalFile() : QString();
+            const bool valid = m_chooseScene->isEnabled() && m_projectStart->isVisible()
+                && drop->possibleActions().testFlag(Qt::CopyAction)
+                && (file.endsWith(".cabin", Qt::CaseInsensitive) || (file.endsWith(".json", Qt::CaseInsensitive)
+                    && !file.endsWith(".bindings.json", Qt::CaseInsensitive))) && QFileInfo(file).isFile();
+            styleFlag(m_projectStart, "dragging", valid && type == QEvent::DragEnter);
+            if (valid) {
+                drop->setDropAction(Qt::CopyAction);
+                drop->accept();
+                if (type == QEvent::Drop)
+                    openSelectedFile(file);
+            } else {
+                drop->ignore();
+            }
+            return true;
+        }
+    }
     if (event->type() == QEvent::Close && qobject_cast<SceneWindow*>(watched)
         && static_cast<SceneWindow*>(watched)->scenePath() == m_previewScene
         && m_cabView->scenePath() != m_previewScene

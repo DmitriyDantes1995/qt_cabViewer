@@ -392,6 +392,10 @@ void SimplifiedCabView::createObject(const QJsonObject& obj, PendingScene& scene
         return;
     }
     if (hasShape) {
+        // Viewer captures the hidden scene once, before the first window frame.
+        // Finish the static panel geometry with that frame, including on the GPU backend.
+        if (auto* shape = item->findChild<QQuickItem*>("backgroundVectorShape"))
+            shape->setProperty("asynchronous", false);
         item->setProperty("componentService", QVariant::fromValue(static_cast<QObject*>(m_panelGeometry)));
         item->setProperty("shapeOverride", obj["backgroundShape"].toObject().toVariantMap());
         item->setProperty("instanceId", obj["instanceId"].toString());

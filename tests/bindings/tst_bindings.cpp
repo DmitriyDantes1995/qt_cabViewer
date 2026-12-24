@@ -2,6 +2,8 @@
 #include <QMenu>
 #include <QQmlEngine>
 #include <QFrame>
+#include <QDragEnterEvent>
+#include <QMimeData>
 #include <QButtonGroup>
 #include <QJSValue>
 #include <QtMath>
@@ -255,6 +257,7 @@ private slots:
     void portableLibraryOverridesSharedSettings();
     void componentNavigation();
     void projectGuidesFirstRun();
+    void projectShowsMapErrorWithFilesCollapsed();
     void operatorModes();
     void simpleInterface();
     void connectionAndDiagnostics();
@@ -558,18 +561,51 @@ void BindingsTest::projectGuidesFirstRun()
     QVERIFY(window.findChild<QAction*>("navFiles")->isChecked());
     QVERIFY(!action("cabinMode")->isVisible());
     QVERIFY(!action("startSimulation")->isEnabled());
-    QVERIFY(action("chooseScene")->isEnabled());
+    auto* dropZone = window.findChild<QFrame*>("projectStart");
+    auto* files = action("projectFiles");
+    QVERIFY(dropZone && dropZone->isVisible() && files && !files->isChecked());
+    QVERIFY(action("chooseScene")->isEnabled() && action("chooseScene")->isVisible());
+    QVERIFY(!action("startSimulation")->isVisible() && !action("saveCabin")->isVisible());
+    QVERIFY(!action("chooseMaps")->isVisible() && !paths->isVisible());
     QVERIFY(hint->text().contains("сцен", Qt::CaseInsensitive));
     const auto dir = qEnvironmentVariable("PANEL_TEST_OUTPUT");
     QTest::qWait(100);
     if (!dir.isEmpty()) QVERIFY(window.grab().save(dir + "/viewer-empty.png"));
     QCOMPARE(window.width(), 1024);
+    QTest::mouseClick(files, Qt::LeftButton);
+    QVERIFY(action("chooseLibrary")->isVisible() && action("chooseMaps")->isVisible());
+    QVERIFY(!action("chooseBindings")->isVisible() && !action("exportBindings")->isVisible());
+    QTest::mouseClick(files, Qt::LeftButton);
+    window.resize(1366, 768);
+    QTest::qWait(100);
+    if (!dir.isEmpty()) QVERIFY(window.grab().save(dir + "/viewer-empty-wide.png"));
     window.findChild<QAction*>("navNetwork")->trigger();
     QVERIFY(!action("cabinMode")->isVisible());
     QVERIFY(!action("ranetConnection")->isEnabled());
     window.findChild<QAction*>("navFiles")->trigger();
-    QVERIFY(window.loadScene(QStringLiteral(TEST_WORKSPACE_ROOT "/confJson/Su27.json")));
+    const auto scene = QUrl::fromLocalFile(QStringLiteral(TEST_WORKSPACE_ROOT "/confJson/Su27.json"));
+    QMimeData data;
+    const auto enter = [&](const QList<QUrl>& files) {
+        data.setUrls(files);
+        QDragEnterEvent event(dropZone->rect().center(), Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(dropZone, &event);
+        return event.isAccepted();
+    };
+    QVERIFY(!enter({scene, scene}));
+    QVERIFY(!enter({QUrl::fromLocalFile(QStringLiteral(TEST_WORKSPACE_ROOT "/confJson/Su27.bindings.json"))}));
+    QVERIFY(enter({scene}));
+    QVERIFY(dropZone->property("dragging").toBool());
+    QDropEvent drop(dropZone->rect().center(), Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(dropZone, &drop);
+    QVERIFY(drop.isAccepted());
     QCOMPARE(title->text(), QString("Су-27УБ"));
+    QVERIFY(!dropZone->isVisible() && action("startSimulation")->isVisible());
+    QVERIFY(action("setupExchange")->isVisible() && !action("startRead")->isVisible());
+    QVERIFY(action("panelsButton")->isVisible() && action("saveCabin")->isVisible());
+    QVERIFY(!files->isChecked());
+    QTest::qWait(100);
+    if (!dir.isEmpty()) QVERIFY(window.grab().save(dir + "/viewer-project-wide.png"));
+    window.resize(1024, 710);
     QVERIFY(action("startSimulation")->isEnabled());
     QVERIFY(!action("startRead")->isEnabled());
     window.findChild<QAction*>("navFiles")->trigger();
@@ -581,11 +617,25 @@ void BindingsTest::projectGuidesFirstRun()
     QVERIFY(!preview.isNull());
     // Su27 is 1327 x 926. A stale size of the hidden canvas cuts off the bottom of the panel.
     QVERIFY(qAbs(double(preview.width()) / preview.height() - 1327.0 / 926) < 0.02);
+    // Compare the panel below the clock to the cutout alongside it. A snapshot taken
+    // before the vector shapes finish rendering shows the same background in both.
+    const auto image = preview.toImage();
+    const int y = qRound(image.height() * 0.77);
+    const auto panel = image.pixelColor(qRound(image.width() * 0.45), y);
+    const auto cutout = image.pixelColor(qRound(image.width() * 0.53), y);
+    QVERIFY(qAbs(panel.lightness() - cutout.lightness()) > 60);
     auto* path = window.findChild<QLabel*>("scenePath");
     QVERIFY(path && !path->isVisible());
-    paths->click();
+    QTest::mouseClick(files, Qt::LeftButton);
+    QVERIFY(paths->isVisible() && action("chooseBindings")->isVisible() && action("chooseMaps")->isVisible());
+    QTest::mouseClick(paths, Qt::LeftButton);
     QVERIFY(path->isVisible() && path->text().endsWith("Su27.json"));
-    paths->click();
+    QTest::qWait(100);
+    if (!dir.isEmpty()) QVERIFY(window.grab().save(dir + "/viewer-paths-small.png"));
+    QVERIFY(path->width() > window.width() * 0.75);
+    QTest::mouseClick(paths, Qt::LeftButton);
+    QTest::mouseClick(files, Qt::LeftButton);
+    QVERIFY(!action("chooseMaps")->isVisible());
     QTest::mouseClick(action("startSimulation"), Qt::LeftButton);
     QTRY_VERIFY(window.findChild<QAction*>("navPanel")->isChecked());
     QVERIFY(action("cabinMode")->isVisible());
@@ -603,6 +653,30 @@ void BindingsTest::projectGuidesFirstRun()
     filters->button(4)->click();
     QVERIFY(!action("inspectPanel")->isEnabled());
     QVERIFY(window.findChild<QLabel*>("emptyInspector")->isVisible());
+}
+
+void BindingsTest::projectShowsMapErrorWithFilesCollapsed()
+{
+    IsolatedSettings isolated;
+    QVERIFY(isolated.valid());
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto path = dir.filePath("MissingModelKab.rmp");
+    MainWindow window(nullptr, {QStringLiteral(TEST_WORKSPACE_ROOT "/confJson/Su27.json"),
+                                QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary"), path});
+    window.resize(1024, 710);
+    window.show();
+    auto* status = window.findChild<QLabel*>("catalogStatus");
+    auto* files = window.findChild<QPushButton*>("projectFiles");
+    QVERIFY(status && files);
+    QTRY_VERIFY(status->isVisible() && status->text().contains("MissingModelKab.rmp"));
+    QVERIFY(!files->isChecked() && status->property("invalid").toBool());
+    QVERIFY(window.findChild<QPushButton*>("startSimulation")->isEnabled());
+    QVERIFY(window.findChild<QPushButton*>("setupExchange")->isVisible());
+    QTest::qWait(100);
+    if (const auto out = qEnvironmentVariable("PANEL_TEST_OUTPUT"); !out.isEmpty())
+        QVERIFY(window.grab().save(out + "/project-map-error.png"));
+    QVERIFY(status->height() >= status->heightForWidth(status->width()));
 }
 
 void BindingsTest::regressionReplaysFilesAndComparesReports()
@@ -2706,8 +2780,9 @@ void BindingsTest::simulationStartsInIsolationAndRestarts()
     window.findChild<QAction*>("navFiles")->trigger();
     window.resize(1920, 805);
     capture("files");
-    QVERIFY(action("startRead")->isEnabled());
-    QVERIFY(action("startWrite")->isEnabled());
+    QVERIFY(action("startRead")->isEnabled() && action("startRead")->isVisible());
+    QVERIFY(action("startWrite")->isEnabled() && action("startWrite")->isVisible());
+    QVERIFY(!action("setupExchange")->isVisible());
     QVERIFY(!action("pauseSimulation")->isVisible());
     QTest::mouseClick(action("startWrite"), Qt::LeftButton);
     QVERIFY(window.findChild<QAction*>("navNetwork")->isChecked());
@@ -2717,10 +2792,13 @@ void BindingsTest::simulationStartsInIsolationAndRestarts()
     QVERIFY(!bridge->latestSnapshot().hasData());
     window.findChild<QAction*>("navFiles")->trigger();
     auto* showPaths = window.findChild<QCheckBox*>("showPaths");
-    QVERIFY(showPaths);
+    QVERIFY(showPaths && !showPaths->isVisible());
+    QTest::mouseClick(action("projectFiles"), Qt::LeftButton);
+    QVERIFY(showPaths->isVisible());
     showPaths->click();
     capture("files-paths");
     showPaths->click();
+    QTest::mouseClick(action("projectFiles"), Qt::LeftButton);
     window.resize(1390, 880);
     window.findChild<QAction*>("navBindings")->trigger();
     capture("bindings");
