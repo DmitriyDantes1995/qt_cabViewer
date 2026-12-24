@@ -56,7 +56,7 @@ public:
     QString commandHint(const QString& id, const QString& key = {}) const;
     QString componentCaption(const QString& id) const;
     QSize sceneSize() const { return {m_baseWidth, m_baseHeight}; }
-    QRectF highlightedBounds() const;
+    QRectF componentBounds(const QString& id) const;
     QString componentIdAt(const QPointF& documentPoint) const;
     void setMarkers(bool showAll);
     QImage scenePreview() const;

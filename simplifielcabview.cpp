@@ -870,15 +870,13 @@ void SimplifiedCabView::updateHighlightGeometry()
     if (!m_highlightedItem || !m_highlightOverlay || !m_rootItem)
         return;
 
-    const QRectF rootRect = m_highlightedItem->mapRectToItem(m_rootItem, m_highlightedItem->boundingRect());
+    const auto rootRect = componentBounds(m_highlightedObjectId);
 
     m_highlightOverlay->setX(rootRect.x());
     m_highlightOverlay->setY(rootRect.y());
     m_highlightOverlay->setWidth(rootRect.width());
     m_highlightOverlay->setHeight(rootRect.height());
-    m_highlightOverlay->setVisible(m_highlightedItem->isVisible()
-                                   && rootRect.width() > 0.0
-                                   && rootRect.height() > 0.0);
+    m_highlightOverlay->setVisible(!rootRect.isEmpty());
 }
 
 void SimplifiedCabView::setSignalsOnly(bool enabled)
@@ -1213,11 +1211,12 @@ QString SimplifiedCabView::componentCaption(const QString& id) const
     return labels.value(text).toMap().value("ru").toString().simplified();
 }
 
-QRectF SimplifiedCabView::highlightedBounds() const
+QRectF SimplifiedCabView::componentBounds(const QString& id) const
 {
-    if (!m_highlightOverlay || !m_highlightOverlay->isVisible())
+    auto* item = qobject_cast<QQuickItem*>(objectById(id));
+    if (!item || !item->isVisible())
         return {};
-    return {m_highlightOverlay->position(), m_highlightOverlay->size()};
+    return item->mapRectToItem(m_rootItem, item->boundingRect());
 }
 
 void SimplifiedCabView::setMarkers(bool showAll)
@@ -1231,11 +1230,10 @@ void SimplifiedCabView::setMarkers(bool showAll)
         const auto& id = channel.id;
         if (drawn.contains(id) || (!showAll && !m_writable.contains(id)))
             continue;
-        auto* item = qobject_cast<QQuickItem*>(objectById(id));
-        if (!item || !item->isVisible())
+        const auto rect = componentBounds(id);
+        if (rect.isEmpty())
             continue;
         drawn.insert(id);
-        const auto rect = item->mapRectToItem(m_rootItem, item->boundingRect());
         marks.append(QVariantMap { { "rect", rect }, { "write", m_writable.contains(id) } });
     }
     m_rootItem->setProperty("markers", marks);

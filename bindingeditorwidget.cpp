@@ -99,6 +99,11 @@ BindingEditorWidget::BindingEditorWidget(ModelDataBridge* bridge, QWidget* paren
     heading->addWidget(m_actual, 1);
     instrument->addLayout(heading);
     m_id = combo(tr("Прибор"), "bindingObject");
+    m_id->view()->installEventFilter(this);
+    connect(m_id, &QComboBox::highlighted, this, [this](int index) {
+        if (m_id->view()->isVisible())
+            refreshOverview(index);
+    });
     instrument->addWidget(m_id);
     instrument->addWidget(m_identity = label({}, "bindingIdentity"));
     auto* property = new QHBoxLayout;
@@ -328,7 +333,7 @@ QTransform BindingEditorWidget::overviewTransform() const
     return transform.scale(scale, scale);
 }
 
-void BindingEditorWidget::refreshOverview()
+void BindingEditorWidget::refreshOverview(int previewIndex)
 {
     auto* view = currentView();
     if (!view || m_scene.isNull()) {
@@ -344,7 +349,8 @@ void BindingEditorWidget::refreshOverview()
     painter.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
     const auto scene = transform.mapRect(QRectF(QPointF(), view->sceneSize()));
     painter.drawImage(scene, m_scene);
-    const auto bounds = view->highlightedBounds();
+    const auto id = previewIndex < 0 ? m_id->currentData() : m_id->itemData(previewIndex);
+    const auto bounds = view->componentBounds(id.toString());
     if (!bounds.isEmpty()) {
         // Keep even the smallest lamp visible at fit-to-window scale.
         const auto frame = transform.mapRect(bounds).adjusted(-6, -6, 6, 6);
@@ -363,6 +369,8 @@ void BindingEditorWidget::refreshOverview()
 
 bool BindingEditorWidget::eventFilter(QObject* watched, QEvent* event)
 {
+    if (event->type() == QEvent::Hide && watched != m_image)
+        refreshOverview();
     if (watched != m_image)
         return QWidget::eventFilter(watched, event);
     if (event->type() == QEvent::Resize) {

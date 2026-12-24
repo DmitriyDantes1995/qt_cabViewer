@@ -621,8 +621,36 @@ void BindingsTest::componentNavigation()
     const auto gear = ring();
     QVERIFY(gear.height() > 30 && gear.height() > gear.width());
     QVERIFY(gear.center().x() < overview->width() / 3);
-    object->setCurrentIndex(object->findData("FaultAnnunciator_14"));
-    object->activated(object->currentIndex());
+    // Hover another instrument without changing the property, the working view or the draft.
+    auto* states = window.findChild<QLineEdit*>("bindingStates");
+    states->setText("0, 1");
+    auto* list = object->view();
+    const auto target = object->model()->index(object->findData("FaultAnnunciator_14"), 0);
+    const auto hoverLamp = [&] {
+        object->showPopup();
+        QTRY_VERIFY(list->isVisible());
+        list->scrollTo(target, QAbstractItemView::PositionAtCenter);
+        const auto point = list->visualRect(target).center();
+        QTRY_COMPARE(list->indexAt(point), target);
+        QTest::mouseMove(list->viewport(), point - QPoint(0, list->visualRect(target).height()));
+        QTest::mouseMove(list->viewport(), point);
+        QTRY_COMPARE(list->currentIndex(), target);
+    };
+    hoverLamp();
+    const auto preview = ring();
+    QVERIFY(!preview.isEmpty() && !preview.intersects(gear));
+    QCOMPARE(object->currentData().toString(), "Su30LandingGear_1");
+    QCOMPARE(view->highlightedObjectId(), "Su30LandingGear_1");
+    QCOMPARE(states->text(), "0, 1");
+    capture("hover-lamp");
+    QTest::keyClick(list, Qt::Key_Escape);
+    QTRY_VERIFY(!list->isVisible());
+    QCOMPARE(ring(), gear);
+    QCOMPARE(states->text(), "0, 1");
+    hoverLamp();
+    QTest::mouseClick(list->viewport(), Qt::LeftButton, {}, list->visualRect(target).center());
+    QTRY_VERIFY(!list->isVisible());
+    QCOMPARE(ring(), preview);
     QCOMPARE(property->currentData().toString(), QString("m_value"));
     QVERIFY(object->currentText().contains("LIMIT"));
     QVERIFY(!value->text().isEmpty());
