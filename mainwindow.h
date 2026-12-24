@@ -86,12 +86,12 @@ private:
     QPushButton *m_sections, *m_settings, *m_panelsButton, *m_disconnect, *m_openCabin, *m_demo;
     QList<QPushButton*> m_recent;
     QLabel *m_recentEmpty, *m_homeHint;
-    QWidget* m_connectionInputs;
+    QWidget *m_connectionOptions, *m_connectionInputs;
     QPushButton *m_addProjectPanel, *m_saveCabin;
     QAction *m_addPanel, *m_panelButton, *m_focus, *m_mark;
     QString m_projectFile;
-    QLabel *m_signal, *m_connectionTitle, *m_connectionNote, *m_sourceDetails;
-    QLabel *m_title, *m_modeLabel, *m_status, *m_count, *m_filename, *m_total;
+    QLabel *m_signal, *m_activeSource, *m_connectionNote, *m_connectionMap;
+    QLabel *m_title, *m_status, *m_count, *m_filename, *m_total;
     struct ProjectFile {
         QLabel *state, *name, *path;
         QPushButton *browse;
@@ -105,10 +105,10 @@ private:
     QList<QLabel*> m_launchHint;
     void updateProject();
     void updatePreview();
-    QLabel *m_check, *m_ranetStatusLabel, *m_value, *m_selection, *m_feedback;
+    QLabel *m_ranetStatusLabel, *m_value, *m_selection, *m_feedback;
     QLineEdit *m_ranetMemoryNameEdit, *m_search;
     QSpinBox* m_ranetModelIndexSpinBox;
-    QPushButton *m_testSource, *m_standSource, *m_fixConnection, *m_reviewBindings;
+    QPushButton *m_testSource, *m_standSource, *m_fixConnection, *m_reviewBindings, *m_connectionPanel;
     bool testSource() const;
     QCheckBox* m_separateModel;
     QComboBox *m_speed, *m_property;
@@ -147,7 +147,7 @@ private:
     void changeConnection();
     void updateAccess();
     void updateStatus();
-    void updateConnectionSummary();
+    void updateConnectionSummary(Mode startMode);
     void rebuildComponents();
     void selectComponent(const QString& id, const QString& property = {});
     SimplifiedCabView* activeView() const;

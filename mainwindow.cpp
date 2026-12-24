@@ -293,7 +293,10 @@ void MainWindow::setupRanet()
     });
     connect(m_readRanet, &ReadRanet::connected, this, [this] {
         m_connected = true;
-        updateStatus();
+        if (m_pages->currentIndex() == Network)
+            showPage(Panel);
+        else
+            updateStatus();
     });
     connect(m_readRanet, &ReadRanet::disconnected, this, [this] {
         m_connected = false;
@@ -348,6 +351,7 @@ void MainWindow::loadMaps(const QStringList& paths, bool newProject)
     if (newProject)
         m_loadedRmpPaths.clear();
     m_loading = true;
+    m_connectionError.clear();
     updateStatus();
     QMetaObject::invokeMethod(
         m_readRanet, [reader = m_readRanet, paths, newProject] { reader->loadSourcesFromRmpFiles(paths, newProject); });
@@ -377,8 +381,6 @@ void MainWindow::requestMode(Mode mode)
             }
         }
     }
-    if (!m_connected && mode == Mode::Write && !testSource())
-        mode = Mode::Read; // Live writes are armed separately, after a fresh frame.
     m_target = mode;
     m_connectionError.clear();
     m_feedback->clear();
@@ -421,8 +423,6 @@ void MainWindow::changeConnection()
     m_connectionError.clear();
     m_bridge->setOperatingMode(Mode::Read);
     m_connecting = true;
-    if (!m_connected)
-        showPage(Panel);
     if (m_connected) {
         m_target = Mode::Read;
         QMetaObject::invokeMethod(m_readRanet, &ReadRanet::disconnectFromRanet);
@@ -438,6 +438,7 @@ void MainWindow::changeConnection()
                 reader->connectIsolated(index, automatic);
             });
     } else {
+        // Only a test connection can start in Write. The stand requires a fresh frame and confirmation.
         m_target = Mode::Read;
         QMetaObject::invokeMethod(
             m_readRanet, [reader = m_readRanet, name, index] { reader->connectToRanet(name, index); });
@@ -626,9 +627,10 @@ void MainWindow::updateStatus()
     const auto& snap = m_bridge->latestSnapshot();
     const bool available = !m_connected && !m_connecting;
     const bool loaded = !activeView()->scenePath().isEmpty();
-    const bool writeTarget = m_target == Mode::Write && isolated;
     m_mapFile.browse->setEnabled(available && !m_loading);
-    updateConnectionSummary();
+    // Keep the requested test mode when previewing the stand, which always starts in Read.
+    const auto startMode = isolated ? m_target : Mode::Read;
+    updateConnectionSummary(startMode);
     const bool interrupted = snap.link() == ReadRanet::Link::Interrupted;
     const bool blocked = m_connected && !m_connecting && !sim && !snap.writable();
     const auto reason = snap.linkMessage();
@@ -665,12 +667,12 @@ void MainWindow::updateStatus()
                                    : tr("Открыть другую кабину или недавний проект"));
     if (home)
         updateHome();
-    const bool choosing = !m_connected && m_pages->currentIndex() == Network && m_target != Mode::Simulation;
+    const bool network = m_pages->currentIndex() == Network;
+    const bool choosing = network && !m_connected;
     // Drop the previous page's controls before adding the next ones to the same row.
     m_disconnect->setVisible(m_connected && panel && !sim);
     m_disconnect->setEnabled(!m_connecting);
     m_cycle->setVisible(sim && panel);
-    m_modeLabel->setVisible(loaded && choosing);
     for (int page = 0; page < m_nav.size(); ++page)
         m_nav[page]->setEnabled(canNavigate && (loaded || page == Files || page == Network));
     m_nav[Network]->setText(m_connecting ? tr("Подключение…") : tr("Подключение"));
@@ -679,11 +681,10 @@ void MainWindow::updateStatus()
     m_toggle->setVisible(panel);
     if (m_pages->currentIndex() == Diagnostics)
         m_selfCheck->setContext(activeView(), m_ranetModelIndexSpinBox->value(), available && !m_loading);
-    const bool project = m_pages->currentIndex() == Files;
-    m_modeButton->setVisible(loaded && (panel || m_pages->currentIndex() == Network));
-    m_footer->setVisible(!home && !project && !panel && !(multiple && m_pages->currentIndex() == Diagnostics));
+    m_modeButton->setVisible(loaded && panel);
+    m_footer->setVisible(m_pages->currentIndex() == Bindings || (!multiple && m_pages->currentIndex() == Diagnostics));
     updateProject();
-    const auto selectedMode = choosing ? m_target : mode;
+    const auto selectedMode = choosing ? startMode : mode;
     const bool selected = choosing || sim || m_connected;
     m_modeButton->setEnabled(!scenario && !m_connecting);
     m_modeButton->setText(selected ? m_modes[int(selectedMode)]->text() : tr("Выбрать режим"));
@@ -713,9 +714,6 @@ void MainWindow::updateStatus()
             : finished ? tr("Показан последний кадр. Вернитесь к сценарию для правки или повтора.")
             : scenario ? tr("Локальный повтор действий. Пауза позволяет пройти по одному шагу.")
             : blocked ? reason
-            : choosing && writeTarget ? tr("Запись в тестовую память включится после подтверждения.")
-            : choosing && m_target == Mode::Write ? tr("Сначала подключитесь для чтения. Запись включается отдельно на панели.")
-            : choosing ? tr("Чтение начнётся после подтверждения подключения.")
             : sim && m_bridge->simulationPaused() ? (initial
                 ? tr("Нажмите «Запустить» или меняйте показания по шагам.")
                 : tr("Пауза. Нажмите «Продолжить» или «Шаг»."))

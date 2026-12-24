@@ -12,6 +12,7 @@
 #include <QToolBar>
 #include <QAbstractItemModelTester>
 #include <QPushButton>
+#include <QToolButton>
 #include <QSpinBox>
 #include <QTableWidget>
 #include "simplifielcabview.h"
@@ -1778,11 +1779,31 @@ void BindingsTest::operatorMustRearmAfterLostHeartbeat()
     const auto button = [&](const char* id) { return window.findChild<QPushButton*>(id); };
     const auto& frame = bridge->latestSnapshot();
     QTRY_VERIFY(frame.hasSource("tbl_gears"));
-    window.findChild<QAction*>("navNetwork")->trigger();
+    window.resize(1024, 710);
+    const auto capture = [&](const QString& name) {
+        if (const auto dir = qEnvironmentVariable("PANEL_TEST_OUTPUT"); !dir.isEmpty()) {
+            QTest::qWait(100);
+            QVERIFY(window.grab().save(dir + "/" + name + ".png"));
+        }
+    };
+    window.findChild<QAction*>("modeWrite")->trigger();
+    auto* read = window.findChild<QToolButton*>("connectionRead");
+    auto* write = window.findChild<QToolButton*>("connectionWrite");
+    QVERIFY(read && write && write->isVisible() && write->isChecked());
     auto* stand = button("sourceStand");
     QVERIFY(stand && stand->isEnabled());
-    stand->click();
+    QTest::mouseClick(stand, Qt::LeftButton);
     QVERIFY(stand->isChecked());
+    QVERIFY(read->isChecked() && !write->isEnabled());
+    QVERIFY(!window.findChild<QCheckBox*>("separateModel")->isVisible());
+    QVERIFY(window.findChild<QLabel*>("connectionHint")->text().contains("Запись"));
+    QCOMPARE(button("ranetConnection")->text(), QString("Подключить стенд для чтения"));
+    capture("connection-stand");
+    QTest::mouseClick(button("sourceTest"), Qt::LeftButton);
+    QVERIFY(write->isEnabled() && write->isChecked());
+    QVERIFY(!window.findChild<QLineEdit*>("ranetMemoryName")->isVisible());
+    capture("connection-test");
+    QTest::mouseClick(stand, Qt::LeftButton);
     QVERIFY(window.findChild<QAction*>("modeRead")->isChecked() && !window.findChild<QAction*>("modeWrite")->isEnabled());
     // This exercises the ordinary consumer, but only on a fresh, test-owned mapping.
     auto* name = window.findChild<QLineEdit*>("ranetMemoryName");
@@ -1791,7 +1812,16 @@ void BindingsTest::operatorMustRearmAfterLostHeartbeat()
     name->clear();
     QVERIFY(!button("ranetConnection")->isEnabled());
     QVERIFY(window.findChild<QLabel*>("connectionHint")->text().contains("имя"));
+    auto* hint = window.findChild<QLabel*>("connectionHint");
+    const auto missing = memory.name + "_missing";
+    name->setText(missing);
+    QTest::mouseClick(button("ranetConnection"), Qt::LeftButton);
+    QTRY_VERIFY(hint->text().contains(missing));
+    QVERIFY(hint->text().contains("не найдена"));
+    QVERIFY(hint->isVisible() && read->isChecked() && !write->isEnabled());
+    capture("connection-failed");
     name->setText(memory.name);
+    QVERIFY(!hint->text().contains(missing));
     QVERIFY(button("ranetConnection")->isEnabled());
     button("ranetConnection")->click();
     QTRY_COMPARE(frame.link(), ReadRanet::Link::Waiting);
@@ -1976,7 +2006,19 @@ void BindingsTest::connectionAndDiagnostics()
     QVERIFY(test && stand && demo && go);
     QVERIFY(test->isChecked() && test->isVisible() && !stand->isEnabled());
     QVERIFY(go->isEnabled() && !bridge->latestSnapshot().hasData());
+    auto* read = window.findChild<QToolButton*>("connectionRead");
+    auto* write = window.findChild<QToolButton*>("connectionWrite");
+    QVERIFY(read && write && write->isChecked() && !read->isChecked());
+    QVERIFY(!button("cabinMode")->isVisible());
     capture("sources");
+    QTest::mouseClick(read, Qt::LeftButton);
+    QVERIFY(read->isChecked() && !write->isChecked());
+    QCOMPARE(go->text(), QString("Начать чтение"));
+    QTest::mouseClick(write, Qt::LeftButton);
+    QVERIFY(write->isChecked() && !read->isChecked());
+    QCOMPARE(go->text(), QString("Начать запись"));
+    QCOMPARE(bridge->operatingMode(), Mode::Simulation);
+    QVERIFY(!bridge->latestSnapshot().hasData());
     demo->trigger();
     QCOMPARE(bridge->operatingMode(), Mode::Simulation);
     QVERIFY(window.findChild<QAction*>("modeSimulation")->isChecked() && !go->isVisible());
@@ -1989,6 +2031,12 @@ void BindingsTest::connectionAndDiagnostics()
     go->click();
     QTRY_VERIFY(bridge->latestSnapshot().simulated() && bridge->latestSnapshot().writable());
     QVERIFY(!test->isEnabled() && !stand->isEnabled());
+    window.findChild<QAction*>("navNetwork")->trigger();
+    QVERIFY(!read->isVisible() && !write->isVisible() && go->isVisible());
+    QCOMPARE(go->text(), QString("Отключить"));
+    capture("connection-active");
+    QTest::mouseClick(button("connectionPanel"), Qt::LeftButton);
+    QVERIFY(button("cabinMode")->isVisible() && bridge->latestSnapshot().writable());
     auto* diagnostics = window.findChild<QAction*>("navInspector");
     QVERIFY(diagnostics->text().contains("Диагностика"));
     diagnostics->trigger();
@@ -2295,8 +2343,12 @@ void BindingsTest::operatorModes()
     QTest::keyClick(&window, Qt::Key_F11);
     QTRY_VERIFY(!window.isFullScreen());
     select(mode, "modeRead");
-    QCOMPARE(mode->text(), QString("Чтение"));
-    QVERIFY(!play->isVisible() && !step->isVisible());
+    QVERIFY(!mode->isVisible() && !play->isVisible() && !step->isVisible());
+    auto* back = window.findChild<QPushButton*>("connectionPanel");
+    QVERIFY(back && back->isVisible());
+    QTest::mouseClick(back, Qt::LeftButton);
+    QVERIFY(mode->isVisible() && bridge->simulationPaused());
+    QCOMPARE(bridge->simulationMs(), elapsed);
     select(mode, "modeSimulation");
     QCOMPARE(mode->text(), QString("Имитация"));
     QVERIFY(play->isVisible() && step->isVisible() && bridge->simulationPaused());
@@ -2660,7 +2712,7 @@ void BindingsTest::simulationStartsInIsolationAndRestarts()
     QTest::mouseClick(action("startWrite"), Qt::LeftButton);
     QVERIFY(window.findChild<QAction*>("navNetwork")->isChecked());
     QVERIFY(window.findChild<QAction*>("modeWrite")->isChecked());
-    QVERIFY(button->text().contains("тестовую память"));
+    QCOMPARE(button->text(), QString("Начать запись"));
     QCOMPARE(bridge->operatingMode(), Mode::Simulation);
     QVERIFY(!bridge->latestSnapshot().hasData());
     window.findChild<QAction*>("navFiles")->trigger();

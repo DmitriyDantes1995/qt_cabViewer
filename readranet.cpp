@@ -130,7 +130,7 @@ void ReadRanet::connectToRanet(
     }
 
     if (!matchesModel(modelIndex)) {
-        emit connectionFailed(tr("Model index %1 does not match the loaded RMP.").arg(modelIndex));
+        emit connectionFailed(tr("Индекс модели %1 отсутствует в выбранной карте RMP.").arg(modelIndex));
         return;
     }
     HANDLE mapFile = nullptr;
@@ -149,6 +149,7 @@ void ReadRanet::connectToRanet(
         );
 
     if (!mapped) {
+        const DWORD error = GetLastError();
         if (readBuffer) {
             UnmapViewOfFile(readBuffer);
         }
@@ -162,15 +163,13 @@ void ReadRanet::connectToRanet(
             CloseHandle(mapFile);
         }
 
-        emit connectionFailed(
-            QStringLiteral(
-                "Не удалось подключиться к общей памяти \"%1\", "
-                "модель с индексом %2. Убедитесь, что RaNET запущен."
-                )
-                .arg(trimmedMemoryName)
-                .arg(modelIndex)
-            );
-
+        const auto reason = error == ERROR_FILE_NOT_FOUND
+            ? tr("Общая память «%1» не найдена. Проверьте имя и убедитесь, что РАНЕТ запущен.").arg(trimmedMemoryName)
+            : error == ERROR_ACCESS_DENIED
+                ? tr("Нет доступа к общей памяти «%1». Проверьте права доступа.").arg(trimmedMemoryName)
+                : tr("Не удалось открыть память «%1» для модели %2. Код ошибки Windows %3.")
+                    .arg(trimmedMemoryName).arg(modelIndex).arg(error);
+        emit connectionFailed(reason);
         return;
     }
 
@@ -378,7 +377,7 @@ void ReadRanet::connectIsolated(int modelIndex, bool automatic)
         (modelIndex + 1) * sizeof(TCommonModel), name.toLatin1().constData());
     if (!local || GetLastError() == ERROR_ALREADY_EXISTS) {
         if (local) CloseHandle(local);
-        emit connectionFailed(tr("Cannot create isolated simulation memory."));
+        emit connectionFailed(tr("Не удалось создать отдельную память для тестовой модели."));
         return;
     }
     connectToRanet(name, modelIndex);
