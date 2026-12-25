@@ -8,7 +8,7 @@
 #include <QPointer>
 
 class BindingEditorWidget;
-class SelfCheckWidget;
+class QFrame;
 class PanelScenario;
 class ScenarioEditor;
 class QAbstractButton;
@@ -50,9 +50,10 @@ private slots:
     void reloadAppearance();
 
 private:
+    friend class BindingsTest;
     UiTexts m_texts{staticMetaObject};
     using Mode = ModelDataBridge::OperatingMode;
-    enum Page { Panel, Bindings, Diagnostics, Network, Home };
+    enum Page { Panel, Bindings, Diagnostics, Home };
     const bool m_isolatedLaunch;
     const QString m_previewScene;
     const QString m_constructorSession;
@@ -88,13 +89,14 @@ private:
     QString m_language;
     QTranslator m_componentsTranslator, m_viewerTranslator, m_qtTranslator;
     QActionGroup* m_languages = nullptr;
-    QAction *m_cabins, *m_openScenario, *m_showPanel, *m_interrupt;
+    QAction *m_cabins, *m_openScenario, *m_showPanel, *m_network;
     QMenu* m_views;
     QPushButton *m_modeButton, *m_viewButton;
     QPushButton *m_sections, *m_settings, *m_panelsButton, *m_disconnect, *m_openCabin, *m_demo;
     QList<QPushButton*> m_recent;
     QLabel *m_recentEmpty, *m_homeHint;
-    QWidget *m_connectionOptions, *m_connectionInputs, *m_standConfig, *m_modelFields, *m_liveModes;
+    QFrame* m_connection;
+    QWidget *m_connectionOptions, *m_connectionInputs, *m_modelFields, *m_liveModes;
     QComboBox* m_standModels;
     QCheckBox* m_manualStand;
     QLabel* m_iniLabel;
@@ -106,7 +108,7 @@ private:
     QPushButton *m_chooseScene, *m_saveCabin;
     QAction *m_addPanel, *m_panelButton, *m_focus, *m_mark;
     QString m_projectFile;
-    QLabel *m_signal, *m_activeSource, *m_connectionNote, *m_connectionMap;
+    QLabel *m_signal, *m_activeSource, *m_connectionMap;
     QLabel *m_title, *m_status, *m_count, *m_filename;
     struct ProjectFile {
         QWidget* container;
@@ -122,12 +124,11 @@ private:
     QCheckBox* m_showPaths;
     void updateProject();
     void showFiles();
-    QLabel *m_ranetStatusLabel, *m_value, *m_selection, *m_feedback;
+    QTextEdit* m_connectionHint;
+    QLabel *m_value, *m_selection, *m_feedback;
     QLineEdit *m_ranetMemoryNameEdit, *m_search;
     QSpinBox* m_ranetModelIndexSpinBox;
-    QPushButton *m_testSource, *m_standSource, *m_fixConnection, *m_reviewBindings, *m_connectionPanel;
-    bool testSource() const;
-    QCheckBox* m_separateModel;
+    QPushButton* m_fixConnection;
     QComboBox *m_speed, *m_property;
     QPushButton *m_pause, *m_step, *m_ranetConnectionButton, *m_return;
     QWidget *m_cycle, *m_side;
@@ -142,7 +143,6 @@ private:
     QTableWidget* m_components;
     BindingEditorWidget* m_bindingEditor;
     PanelInspectorWidget* m_inspector;
-    SelfCheckWidget* m_selfCheck;
 
     static void styleFlag(QWidget* widget, const char* property, bool enabled);
     void setupUi();
@@ -157,7 +157,9 @@ private:
     QString demoScene() const;
     QWidget* panelPage(QHBoxLayout* header);
     QWidget* projectFiles();
-    QWidget* networkPage();
+    void setupConnection();
+    void showConnection();
+    void closeConnection();
     void showPage(Page page);
     void setupRanet();
     void requestMode(Mode mode);

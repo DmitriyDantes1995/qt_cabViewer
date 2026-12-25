@@ -5,7 +5,6 @@
 #include <QVariantMap>
 
 class ModelDataBridge;
-class SelfCheckWidget;
 class CommandLogModel;
 class PanelInspectorModel;
 class SimplifiedCabView;
@@ -25,7 +24,7 @@ class PanelInspectorWidget final : public QWidget {
     Q_OBJECT
 public:
     void retranslateUi();
-    explicit PanelInspectorWidget(ModelDataBridge* bridge, QWidget* parent = nullptr, SelfCheckWidget* checks = nullptr);
+    explicit PanelInspectorWidget(ModelDataBridge* bridge, QWidget* parent = nullptr, bool withOverview = false);
     void setView(SimplifiedCabView* view, bool multiple = false);
     void limitToPanel();
     void selectProperty(const QString& id, const QString& key);
@@ -46,12 +45,12 @@ signals:
 
 private:
     UiTexts m_texts{staticMetaObject};
-    QWidget* createOverview(QPushButton* checksTab);
+    QWidget* createOverview();
     void updateOverview();
     void updateOverviewStatus();
     QPushButton* m_overview = nullptr;
-    QLabel *m_status, *m_badge, *m_statusDetail, *m_checkScope, *m_result;
-    QPushButton *m_checkNow, *m_report, *m_map;
+    QLabel *m_status, *m_badge, *m_statusDetail;
+    QPushButton* m_map;
     QVBoxLayout* m_problems;
     bool m_loading = false;
     QString m_mapError;
@@ -78,7 +77,6 @@ private:
     QLabel *m_instrument, *m_property, *m_preview, *m_source, *m_metadata, *m_advice;
     QHash<QString, QImage> m_previews;
     int m_detailRow = -1;
-    SelfCheckWidget* m_checks;
     CommandLogModel* m_log;
     void setupJournal(QVBoxLayout* page);
     void updateSelection();

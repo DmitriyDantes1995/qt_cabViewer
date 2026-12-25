@@ -633,7 +633,6 @@ void BindingEditorWidget::updateDraft()
     m_preview->setText(!mapped || invalid ? QString()
             : !codes.isEmpty() ? codes.join("    ·    ")
             : mappedBinding.scale != 1 ? tr("Множитель × %1").arg(mappedBinding.scale)
-            : b.testWrite ? tr("Запись только в тестовую память")
             : b.readOnly ? tr("Только чтение") : tr("Чтение и запись"));
     refreshValue();
 }

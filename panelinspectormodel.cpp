@@ -216,7 +216,7 @@ void PanelInspectorModel::rebuild()
         if (!view || (!m_wholeCabin && view != m_view))
             continue;
         auto* manager = m_bridge->bindingsForView(view);
-        const auto bindings = m_audit ? manager->mappedBindings(m_frame) : manager->frameBindings(*view, m_frame);
+        const auto bindings = manager->mappedBindings(m_frame);
         panels.append({view, manager, name, info["panelKey"].toString(), info["title"].toString(), bindings});
     }
 
@@ -247,16 +247,13 @@ void PanelInspectorModel::rebuild()
         const auto* field = view->channels().field(id, key);
         const auto& source = binding.sourceName;
         const bool linked = !source.isEmpty();
-        const bool temporary = !m_audit && source.startsWith("SIM/")
-            && panel.manager->lookup(id, key).sourceName.isEmpty();
         const auto targetError = linked && !m_frame.sourceCount()
             ? binding.targetIssue(view->channels()) : QString();
         const bool needsMap = linked && !m_frame.sourceCount() && targetError.isEmpty();
         m_unchecked += needsMap;
         const auto issue = !linked || !m_frame.sourceCount() ? targetError : panel.manager->issue(binding, view, m_frame);
         const bool error = !issue.isEmpty();
-        const bool writable = linked && !needsMap && !error
-            && binding.canWrite(!m_audit && (!m_frame.hasData() || m_frame.simulated()));
+        const bool writable = linked && !needsMap && !error && binding.canWrite(false);
         const auto meta = m_frame.sourceInfo(source);
         row.hasSource = !meta.isEmpty();
         row.binding = binding;
@@ -269,11 +266,7 @@ void PanelInspectorModel::rebuild()
         row.cells[Access] = error ? (m_audit ? tr("Ошибка") : issue)
             : !linked         ? tr("Без привязки")
             : needsMap        ? tr("Нужна карта RMP")
-            : temporary
-                ? (binding.testWrite ? tr("SIM · запись") : tr("SIM · чтение"))
-            : binding.testWrite ? (m_audit ? tr("Запись в тесте") : tr("Запись только в тесте"))
-            : binding.readOnly  ? tr("Чтение")
-                                : tr("Чтение / запись");
+            : writable ? tr("Чтение / запись") : tr("Чтение");
         row.tone = error ? "error" : !linked || needsMap ? "muted" : writable ? "warning" : "success";
         if (!linked)
             row.advice = tr("Работает в режиме имитации. Для обмена выберите сигнал в привязках.");
@@ -304,23 +297,20 @@ void PanelInspectorModel::rebuild()
                 row.conversion = tr("Коды АЦП — %1").arg(mapping);
             }
         }
-        const bool testWrite = m_audit && !error && row.hasSource && binding.testWrite;
         if (m_audit && !error && row.hasSource) {
             const auto address = row.cells[Address];
             const auto shared = addresses.value(address);
             const auto model = meta.value("modelIndex").toInt();
             row.advice = tr("%1 · %2").arg(meta.value("rmpFileName").toString(),
                 model < 0 ? tr("индекс не указан") : tr("модель %1").arg(model));
-            if (testWrite)
-                row.advice += "\n" + tr("На стенде доступно только чтение. Команды можно проверить в тестовой модели.");
-            else if (writable)
+            if (writable)
                 row.advice += "\n" + tr("Запись разрешена привязкой. Для отправки команды включите режим записи.");
             if (shared.size() > 1)
                 row.advice += "\n" + tr("Общая ячейка %1 — %2").arg(address, shared.join(", "));
         }
         if (row.cells[Signal] != source)
             row.advice.prepend(tr("В привязках — %1 · в карте — %2").arg(source, row.cells[Signal]) + "\n");
-        row.matches = { true, linked && !temporary, !linked, writable, error, testWrite, temporary };
+        row.matches = { true, linked, !linked, writable, error };
         for (int category = 0; category < FilterCount; ++category)
             m_counts[category] += row.matches[category];
         row.searchText = QStringList { panel.file, panel.title, id, key, row.cells[Component], row.cells[Property], source,

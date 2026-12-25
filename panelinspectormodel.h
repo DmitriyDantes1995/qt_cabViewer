@@ -13,7 +13,7 @@ class PanelInspectorModel final : public QAbstractTableModel {
     Q_OBJECT
 public:
     enum Column { Component, Property, Signal, Address, WireValue, PanelValue, Access, Panel, ColumnCount };
-    enum Filter { All, Linked, Unlinked, Writable, Errors, TestWrite, Temporary, FilterCount };
+    enum Filter { All, Linked, Unlinked, Writable, Errors, FilterCount };
     enum Role { IdentityRole = Qt::UserRole, OnPanelRole, AdviceRole, ViewRole, ErrorRole, TypeRole, ConversionRole };
 
     explicit PanelInspectorModel(ModelDataBridge* bridge, QObject* parent = nullptr);
@@ -34,7 +34,6 @@ public:
     void retranslate();
     int count(int category) const { return m_counts.at(category); }
     int uncheckedCount() const { return m_unchecked; }
-    int testCount() const { return count(Temporary); }
     struct Problem {
         QString viewName, id, key, title, reason;
         bool onPanel;

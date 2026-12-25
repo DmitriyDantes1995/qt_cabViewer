@@ -175,7 +175,7 @@ void PanelCheck::probe()
     if (index == MODEL_INDEX_KAB)
         planScenarios();
     m_bridge.setOperatingMode(ModelDataBridge::OperatingMode::Write);
-    sendStep();
+    QTimer::singleShot(0, this, &PanelCheck::sendStep);
 }
 
 void PanelCheck::probeBindings(Panel& panel)
@@ -415,7 +415,9 @@ void PanelCheck::verifyStep()
     const auto& step = m_steps.at(m_next);
     auto& row = m_report.rows[step.row];
     const auto& frame = m_bridge.latestSnapshot();
-    if (!m_written && m_wait.elapsed() < 450 && row.status != Failed)
+    // A row may already have failed on a previous gesture. Its next queued
+    // write must still finish before the following control is exercised.
+    if (!m_written && m_wait.elapsed() < 450)
         return;
     // ModelKab clocks expose whole seconds. Observe both running and stopped
     // counters for a full tick after releasing the button.

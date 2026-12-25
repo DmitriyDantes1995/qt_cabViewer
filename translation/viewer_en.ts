@@ -228,10 +228,6 @@
       <translation>Multiplier × %1</translation>
     </message>
     <message>
-      <source>Запись только в тестовую память</source>
-      <translation>Write to test memory only</translation>
-    </message>
-    <message>
       <source>Только чтение</source>
       <translation>Read only</translation>
     </message>
@@ -499,10 +495,6 @@ Make sure you have permission to control the test rig.</translation>
       <translation>%1   ·   bindings %2</translation>
     </message>
     <message>
-      <source>   ·   SIM %1</source>
-      <translation>   ·   SIM %1</translation>
-    </message>
-    <message>
       <source>Правки в копии</source>
       <translation>Changes in the copy</translation>
     </message>
@@ -551,14 +543,6 @@ Make sure you have permission to control the test rig.</translation>
       <translation>No confirmation. Check the bindings in Constructor.</translation>
     </message>
     <message>
-      <source>Возобновить чтение</source>
-      <translation>Resume reading</translation>
-    </message>
-    <message>
-      <source>Имитировать обрыв</source>
-      <translation>Simulate disconnect</translation>
-    </message>
-    <message>
       <source>Панелей %1   ·   Всего привязок %2   ·   Общий режим</source>
       <translation>Panels %1   ·   Total bindings %2   ·   Shared mode</translation>
     </message>
@@ -581,10 +565,6 @@ Make sure you have permission to control the test rig.</translation>
     <message>
       <source>Открыть другую кабину или недавний проект</source>
       <translation>Open another cockpit or a recent project</translation>
-    </message>
-    <message>
-      <source>Подключение…</source>
-      <translation>Connecting…</translation>
     </message>
     <message>
       <source>Подключение</source>
@@ -653,14 +633,6 @@ Make sure you have permission to control the test rig.</translation>
     <message>
       <source>Режим всей кабины</source>
       <translation>Mode for the entire cockpit</translation>
-    </message>
-    <message>
-      <source>CabinaModel · тест</source>
-      <translation>CabinaModel · test</translation>
-    </message>
-    <message>
-      <source>Тестовая память</source>
-      <translation>Test memory</translation>
     </message>
     <message>
       <source>Стенд RaNET</source>
@@ -1041,14 +1013,6 @@ Current bindings are still in memory.</translation>
       <translation>Bind an instrument property to a RaNET signal</translation>
     </message>
     <message>
-      <source>Состояние кабины, ошибки привязок и самопроверка</source>
-      <translation>Cockpit status, binding errors and self-test</translation>
-    </message>
-    <message>
-      <source>Настроить тестовую память или подключение к стенду</source>
-      <translation>Set up test memory or a rig connection</translation>
-    </message>
-    <message>
       <source>Кабины…</source>
       <translation>Cockpits…</translation>
     </message>
@@ -1087,10 +1051,6 @@ Current bindings are still in memory.</translation>
     <message>
       <source>Отправлять команды с доступных органов управления</source>
       <translation>Send commands from available controls</translation>
-    </message>
-    <message>
-      <source>Приостановить тестовые кадры и сбросить запись. После восстановления доступно только чтение.</source>
-      <translation>Pause test frames and disable writing. Only reading will resume after reconnection.</translation>
     </message>
     <message>
       <source>Скорость имитации</source>
@@ -1383,124 +1343,28 @@ Current bindings are still in memory.</translation>
       <translation>Index %1 is missing from the map. Available indices: %2.</translation>
     </message>
     <message>
-      <source>Для CabinaModel нужна карта ModelKab с единственным индексом %1.</source>
-      <translation>CabinaModel requires a ModelKab map with a single index of %1.</translation>
-    </message>
-    <message>
       <source>Введите имя общей памяти стенда.</source>
       <translation>Enter the rig’s shared memory name.</translation>
-    </message>
-    <message>
-      <source>Нет привязок. Включите CabinaModel для проверки во временной памяти.</source>
-      <translation>No bindings. Enable CabinaModel to test with temporary memory.</translation>
-    </message>
-    <message>
-      <source>Стенд заблокирован для этой копии. Для работы со стендом запустите Viewer отдельно.</source>
-      <translation>Rig access is disabled for this copy. Start Viewer separately to use the rig.</translation>
-    </message>
-    <message>
-      <source>CabinaModel запустится в отдельном процессе. Память стенда не используется.</source>
-      <translation>CabinaModel will run in a separate process using isolated memory.</translation>
-    </message>
-    <message>
-      <source>Viewer создаёт тестовые сигналы в отдельной памяти. Стенд не используется.</source>
-      <translation>Viewer will generate test signals in isolated memory without accessing the rig.</translation>
-    </message>
-    <message>
-      <source>Стенд RaNET  ·  %1  ·  модель %2</source>
-      <translation>RaNET rig  ·  %1  ·  model %2</translation>
-    </message>
-    <message>
-      <source>Тестовая модель  ·  CabinaModel</source>
-      <translation>Test model  ·  CabinaModel</translation>
-    </message>
-    <message>
-      <source>Тестовая модель  ·  Viewer</source>
-      <translation>Test model  ·  Viewer</translation>
-    </message>
-    <message>
-      <source>%1   ·   Сигналов %2   ·   Команд %3</source>
-      <translation>%1   ·   Signals %2   ·   Commands %3</translation>
     </message>
     <message>
       <source>Проверяем карты сигналов…</source>
       <translation>Checking signal maps…</translation>
     </message>
     <message>
-      <source>Идёт чтение. Чтобы сменить источник, отключитесь.</source>
-      <translation>Reading in progress. Disconnect to change the source.</translation>
-    </message>
-    <message>
       <source>Ошибок привязок — %1. Доступны только исправные сигналы.</source>
       <translation>Binding errors — %1. Only valid signals are available.</translation>
-    </message>
-    <message>
-      <source>В этой кабине нет команд для стенда. Доступно только чтение.</source>
-      <translation>This cockpit has no rig commands. Only reading is available.</translation>
     </message>
     <message>
       <source>Подключить стенд</source>
       <translation>Connect to rig</translation>
     </message>
     <message>
-      <source>Запустить модель</source>
-      <translation>Start model</translation>
-    </message>
-    <message>
-      <source>Источник данных</source>
-      <translation>Data source</translation>
-    </message>
-    <message>
-      <source>Тестовая модель</source>
-      <translation>Test model</translation>
-    </message>
-    <message>
-      <source>Реальный стенд</source>
-      <translation>Live rig</translation>
-    </message>
-    <message>
-      <source>Доступно только при самостоятельном запуске Viewer</source>
-      <translation>Available only in standalone Viewer</translation>
-    </message>
-    <message>
-      <source>Подключиться к памяти стенда RaNET для чтения</source>
-      <translation>Connect to RaNET rig memory for reading</translation>
-    </message>
-    <message>
-      <source>Запустить CabinaModel отдельно</source>
-      <translation>Run CabinaModel separately</translation>
-    </message>
-    <message>
-      <source>Для проверки обмена между программами. Без этой опции сигналы создаёт Viewer.</source>
-      <translation>Test communication between applications. Otherwise Viewer generates the signals.</translation>
-    </message>
-    <message>
-      <source>Имя общей памяти RaNET</source>
-      <translation>RaNET shared memory name</translation>
-    </message>
-    <message>
       <source>Индекс модели</source>
       <translation>Model index</translation>
     </message>
     <message>
-      <source>Проверить привязки</source>
-      <translation>Check bindings</translation>
-    </message>
-    <message>
-      <source>К панели</source>
-      <translation>Back to panel</translation>
-    </message>
-    <message>
       <source> · только чтение</source>
       <translation> · read only</translation>
-    </message>
-    <message>
-      <source>%1   ·   Модель %2   ·   %3</source>
-      <translation>%1   ·   Model %2   ·   %3</translation>
-    </message>
-    <message>
-      <source>Вручную</source>
-      <translation>Manual</translation>
     </message>
     <message>
       <source>Выберите RaNET.ini или запустите RaNET и нажмите «Обновить».</source>
@@ -1541,10 +1405,6 @@ Current bindings are still in memory.</translation>
     <message>
       <source>Отменить ожидание</source>
       <translation>Cancel wait</translation>
-    </message>
-    <message>
-      <source>Подключение начнётся с чтения. «Запись» включается на панели для всей кабины.</source>
-      <translation>The connection starts in Read mode. Enable Write on the panel for the whole cockpit.</translation>
     </message>
     <message>
       <source>Проверьте RaNET.ini. Нужны CommonMemoryName и список моделей в [Models].</source>
@@ -1603,8 +1463,52 @@ Current bindings are still in memory.</translation>
       <translation>Select an RMP map under Project files on the left of the panel.</translation>
     </message>
     <message>
-      <source>Нет привязок к сигналам. Проверьте диагностику или выберите файл привязок слева на панели.</source>
-      <translation>No signal bindings. Check Diagnostics or select a bindings file on the left of the panel.</translation>
+      <source>Состояние кабины, сигналы и ошибки привязок</source>
+      <translation>Cockpit status, signals and binding errors</translation>
+    </message>
+    <message>
+      <source>Подключиться к стенду RaNET</source>
+      <translation>Connect to the RaNET rig</translation>
+    </message>
+    <message>
+      <source>%1  ·  Сигналов %2</source>
+      <translation>%1  ·  Signals %2</translation>
+    </message>
+    <message>
+      <source>Запись включена</source>
+      <translation>Write mode is active</translation>
+    </message>
+    <message>
+      <source>Идёт чтение</source>
+      <translation>Reading data</translation>
+    </message>
+    <message>
+      <source>Доступно только чтение.</source>
+      <translation>Read only.</translation>
+    </message>
+    <message>
+      <source>Начнём с чтения. «Запись» можно включить на панели.</source>
+      <translation>Start in Read mode. Switch to Write on the panel.</translation>
+    </message>
+    <message>
+      <source>Подключение к RaNET</source>
+      <translation>RaNET connection</translation>
+    </message>
+    <message>
+      <source>Закрыть</source>
+      <translation>Close</translation>
+    </message>
+    <message>
+      <source>Закрыть  ·  Esc</source>
+      <translation>Close  ·  Esc</translation>
+    </message>
+    <message>
+      <source>Ввести параметры вручную</source>
+      <translation>Enter settings manually</translation>
+    </message>
+    <message>
+      <source>Общая память</source>
+      <translation>Shared memory</translation>
     </message>
 </context>
   <context>
@@ -1640,381 +1544,6 @@ Current bindings are still in memory.</translation>
     <message>
       <source>Центр</source>
       <translation>Center</translation>
-    </message>
-  </context>
-  <context>
-    <name>PanelCheck</name>
-    <message>
-      <source>Ожидалась запись %1 = %2, получено %3 = %4.</source>
-      <translation>Expected write %1 = %2, received %3 = %4.</translation>
-    </message>
-    <message>
-      <source>%1 · Состав копии не совпадает со сценой. Проверьте имена компонентов и библиотеку.</source>
-      <translation>%1 · The copy does not match the scene. Check component names and the library.</translation>
-    </message>
-    <message>
-      <source>Перебираем положения переключателей и проверяем шкалы</source>
-      <translation>Testing switch positions and scales</translation>
-    </message>
-    <message>
-      <source>Ожидалось %1, на приборе %2</source>
-      <translation>Expected %1, instrument shows %2</translation>
-    </message>
-    <message>
-      <source>Шкала %1/%2</source>
-      <translation>Scale %1/%2</translation>
-    </message>
-    <message>
-      <source>Положения %1/%2</source>
-      <translation>Positions %1/%2</translation>
-    </message>
-    <message>
-      <source>Проверяем привязки и чтение в отдельной тестовой памяти</source>
-      <translation>Checking bindings and readings in isolated test memory</translation>
-    </message>
-    <message>
-      <source>Не удалось открыть отдельную тестовую память.</source>
-      <translation>Could not open isolated test memory.</translation>
-    </message>
-    <message>
-      <source>В сцене нет динамических свойств или привязок для проверки.</source>
-      <translation>This scene has no dynamic properties or bindings to test.</translation>
-    </message>
-    <message>
-      <source>Без шкалы</source>
-      <translation>No scale</translation>
-    </message>
-    <message>
-      <source> · Для проверки обмена нужны карта RMP и верный индекс модели.</source>
-      <translation> · An RMP map and a valid model index are required to test data exchange.</translation>
-    </message>
-    <message>
-      <source>Чтение · ожидалось %1, получено %2</source>
-      <translation>Read · expected %1, received %2</translation>
-    </message>
-    <message>
-      <source> · Адрес %1 · ячейка %2 → прибор %3</source>
-      <translation> · Address %1 · cell %2 → instrument %3</translation>
-    </message>
-    <message>
-      <source> · чтение</source>
-      <translation> · read</translation>
-    </message>
-    <message>
-      <source> · Нет описания положений для проверки записи.</source>
-      <translation> · Cannot test writing without a position definition.</translation>
-    </message>
-    <message>
-      <source>Нет кода для положения %1</source>
-      <translation>No code for position %1</translation>
-    </message>
-    <message>
-      <source>Нужна одна привязка для записи %1</source>
-      <translation>Exactly one write binding is required for %1</translation>
-    </message>
-    <message>
-      <source>Нет привязки индикатора %1</source>
-      <translation>No indicator binding for %1</translation>
-    </message>
-    <message>
-      <source>Проверьте привязку для чтения %1. %2</source>
-      <translation>Check the read binding for %1. %2</translation>
-    </message>
-    <message>
-      <source>Шасси</source>
-      <translation>Landing gear</translation>
-    </message>
-    <message>
-      <source>Выпуск и уборка · 4 лампы</source>
-      <translation>Extension and retraction · 4 lights</translation>
-    </message>
-    <message>
-      <source>Триммер РН</source>
-      <translation>Rudder trim</translation>
-    </message>
-    <message>
-      <source>Отклонение в обе стороны и возврат</source>
-      <translation>Deflection in both directions and return</translation>
-    </message>
-    <message>
-      <source>Предкрылки</source>
-      <translation>Slats</translation>
-    </message>
-    <message>
-      <source>Три положения · обе лампы</source>
-      <translation>Three positions · both lights</translation>
-    </message>
-    <message>
-      <source>Гидроаккумулятор</source>
-      <translation>Hydraulic accumulator</translation>
-    </message>
-    <message>
-      <source>Давление при нажатии и отпускании · 300 → 100</source>
-      <translation>Pressure on press and release · 300 → 100</translation>
-    </message>
-    <message>
-      <source>Пуск → остановка → сброс</source>
-      <translation>Start → stop → reset</translation>
-    </message>
-    <message>
-      <source>Полётное время</source>
-      <translation>Flight time</translation>
-    </message>
-    <message>
-      <source>Секундомер</source>
-      <translation>Stopwatch</translation>
-    </message>
-    <message>
-      <source>Сценарий · </source>
-      <translation>Scenario · </translation>
-    </message>
-    <message>
-      <source>Запись · </source>
-      <translation>Write · </translation>
-    </message>
-    <message>
-      <source>Компонент отсутствует в сцене</source>
-      <translation>Component missing from scene</translation>
-    </message>
-    <message>
-      <source>Не удалось передать положение %1</source>
-      <translation>Could not send position %1</translation>
-    </message>
-    <message>
-      <source>Не найдена кнопка %1</source>
-      <translation>Button %1 not found</translation>
-    </message>
-    <message>
-      <source>Пуск</source>
-      <translation>Start</translation>
-    </message>
-    <message>
-      <source>Больше 0 с</source>
-      <translation>Over 0 s</translation>
-    </message>
-    <message>
-      <source>Неверное показание часов %1 · %2 с</source>
-      <translation>Incorrect clock reading %1 · %2 s</translation>
-    </message>
-    <message>
-      <source>%1 · ожидалось %2, получено %3</source>
-      <translation>%1 · expected %2, received %3</translation>
-    </message>
-    <message>
-      <source>%1 · ожидалось %2, на приборе %3</source>
-      <translation>%1 · expected %2, instrument shows %3</translation>
-    </message>
-    <message>
-      <source>Нет подтверждения записи %1 = %2</source>
-      <translation>Write not confirmed for %1 = %2</translation>
-    </message>
-    <message>
-      <source>В ячейке ожидалось %1, получено %2</source>
-      <translation>Expected %1 in the cell, received %2</translation>
-    </message>
-    <message>
-      <source>Ожидалось положение %1, на приборе %2</source>
-      <translation>Expected position %1, instrument shows %2</translation>
-    </message>
-    <message>
-      <source>Шаг %1 · ожидалось %2, на приборе %3</source>
-      <translation>Step %1 · expected %2, instrument shows %3</translation>
-    </message>
-    <message>
-      <source>%1 · шаг %2/%3</source>
-      <translation>%1 · step %2/%3</translation>
-    </message>
-    <message>
-      <source>Проверено шагов %1/%1</source>
-      <translation>Steps checked %1/%1</translation>
-    </message>
-    <message>
-      <source>Локальная имитация · сверка каждого шага с показанием прибора без обмена с моделью.</source>
-      <translation>Local simulation · compares each step with the instrument reading without exchanging data with the model.</translation>
-    </message>
-    <message>
-      <source>Файл %1/%2 · %3</source>
-      <translation>File %1/%2 · %3</translation>
-    </message>
-    <message>
-      <source>Сценарий не содержит действий.</source>
-      <translation>The scenario contains no actions.</translation>
-    </message>
-    <message>
-      <source>Не удалось запустить имитацию.</source>
-      <translation>Could not start simulation.</translation>
-    </message>
-    <message>
-      <source> · запись %1</source>
-      <translation> · write %1</translation>
-    </message>
-    <message>
-      <source>Пройдено</source>
-      <translation>Passed</translation>
-    </message>
-    <message>
-      <source>Без привязки</source>
-      <translation>Unbound</translation>
-    </message>
-    <message>
-      <source>Не проверено</source>
-      <translation>Not tested</translation>
-    </message>
-    <message>
-      <source>Ошибка</source>
-      <translation>Error</translation>
-    </message>
-    <message>
-      <source>Новая ошибка</source>
-      <translation>New error</translation>
-    </message>
-    <message>
-      <source>Исправлено</source>
-      <translation>Fixed</translation>
-    </message>
-    <message>
-      <source>Добавлено</source>
-      <translation>Added</translation>
-    </message>
-    <message>
-      <source>Потеря проверки</source>
-      <translation>Coverage lost</translation>
-    </message>
-    <message>
-      <source>Изменено</source>
-      <translation>Changed</translation>
-    </message>
-    <message>
-      <source>Нужен JSON завершённой самопроверки Viewer.</source>
-      <translation>Select a JSON file from a completed Viewer self-test.</translation>
-    </message>
-    <message>
-      <source>Выберите отчёт для того же набора панелей и индекса модели.</source>
-      <translation>Select a report with the same panels and model index.</translation>
-    </message>
-    <message>
-      <source>Отчёт содержит неполные или повторяющиеся строки.</source>
-      <translation>The report contains incomplete or duplicate rows.</translation>
-    </message>
-    <message>
-      <source>Ошибок %1   ·   Сценарии %2/%3   ·   Без привязки %4   ·   Не проверено %5</source>
-      <translation>Errors %1   ·   Scenarios %2/%3   ·   Unbound %4   ·   Not tested %5</translation>
-    </message>
-    <message>
-      <source>Панелей %1   ·   </source>
-      <translation>Panels %1   ·   </translation>
-    </message>
-    <message>
-      <source>Объектов %1   ·   Приборов %2   ·   Свойств %3   ·   Привязок %4   ·   Проверено команд %5</source>
-      <translation>Objects %1   ·   Instruments %2   ·   Properties %3   ·   Bindings %4   ·   Commands tested %5</translation>
-    </message>
-    <message>
-      <source>Без изменений</source>
-      <translation>No changes</translation>
-    </message>
-    <message>
-      <source>Новых ошибок %1</source>
-      <translation>New errors %1</translation>
-    </message>
-    <message>
-      <source>Исправлено %1</source>
-      <translation>Fixed %1</translation>
-    </message>
-    <message>
-      <source>Потеря проверок %1</source>
-      <translation>Coverage lost %1</translation>
-    </message>
-    <message>
-      <source>Добавлено %1</source>
-      <translation>Added %1</translation>
-    </message>
-    <message>
-      <source>Изменено %1</source>
-      <translation>Changed %1</translation>
-    </message>
-    <message>
-      <source>Нет в прогоне %1</source>
-      <translation>Missing from run %1</translation>
-    </message>
-    <message>
-      <source>Сравнение с %1   ·   %2</source>
-      <translation>Compared with %1   ·   %2</translation>
-    </message>
-    <message>
-      <source>Сначала завершите проверку.</source>
-      <translation>Complete the test first.</translation>
-    </message>
-    <message>
-      <source>Сохраните отчёт в отдельный файл *.html или *.check.json.</source>
-      <translation>Save the report as a separate *.html or *.check.json file.</translation>
-    </message>
-    <message>
-      <source>Положение</source>
-      <translation>Position</translation>
-    </message>
-    <message>
-      <source>Чтение</source>
-      <translation>Read</translation>
-    </message>
-    <message>
-      <source>Команда</source>
-      <translation>Command</translation>
-    </message>
-    <message>
-      <source>Ячейка</source>
-      <translation>Cell</translation>
-    </message>
-    <message>
-      <source>Орган управления</source>
-      <translation>Control</translation>
-    </message>
-    <message>
-      <source>Обратный сигнал</source>
-      <translation>Feedback signal</translation>
-    </message>
-    <message>
-      <source>Индикатор</source>
-      <translation>Indicator</translation>
-    </message>
-    <message>
-      <source>Шаг сценария</source>
-      <translation>Scenario step</translation>
-    </message>
-    <message>
-      <source>ru</source>
-      <translation>en</translation>
-    </message>
-    <message>
-      <source>Самопроверка кабины</source>
-      <translation>Cockpit self-test</translation>
-    </message>
-    <message>
-      <source>ИМИТАЦИЯ БЕЗ СТЕНДА</source>
-      <translation>OFFLINE SIMULATION</translation>
-    </message>
-    <message>
-      <source> · Без карты</source>
-      <translation> · No map</translation>
-    </message>
-    <message>
-      <source> · Модель %1</source>
-      <translation> · Model %1</translation>
-    </message>
-    <message>
-      <source>Нет в текущем прогоне · </source>
-      <translation>Missing from current run · </translation>
-    </message>
-    <message>
-      <source>&lt;p&gt;Раскройте строку для сверки значений. Файлы сценариев проверяют свойства локально. Обратные сигналы проверяются во встроенных сценариях модели.&lt;/p&gt;</source>
-      <translation>&lt;p&gt;Expand a row to compare values. Scenario files test properties locally. The model’s built-in scenarios test feedback signals.&lt;/p&gt;</translation>
-    </message>
-    <message>
-      <source>&lt;table&gt;&lt;tr&gt;&lt;th&gt;Этап&lt;/th&gt;&lt;th&gt;Сигнал или свойство&lt;/th&gt;&lt;th&gt;Ожидалось&lt;/th&gt;&lt;th&gt;Получено&lt;/th&gt;&lt;/tr&gt;</source>
-      <translation>&lt;table&gt;&lt;tr&gt;&lt;th&gt;Stage&lt;/th&gt;&lt;th&gt;Signal or property&lt;/th&gt;&lt;th&gt;Expected&lt;/th&gt;&lt;th&gt;Actual&lt;/th&gt;&lt;/tr&gt;</translation>
-    </message>
-    <message>
-      <source> %1 · +%2 мс</source>
-      <translation> %1 · +%2 ms</translation>
     </message>
   </context>
   <context>
@@ -2082,18 +1611,6 @@ Current bindings are still in memory.</translation>
     <message>
       <source>Нужна карта RMP</source>
       <translation>RMP map required</translation>
-    </message>
-    <message>
-      <source>SIM · запись</source>
-      <translation>SIM · write</translation>
-    </message>
-    <message>
-      <source>SIM · чтение</source>
-      <translation>SIM · read</translation>
-    </message>
-    <message>
-      <source>Запись только в тесте</source>
-      <translation>Test writes only</translation>
     </message>
     <message>
       <source>Чтение</source>
@@ -2164,16 +1681,8 @@ Current bindings are still in memory.</translation>
       <translation>Error</translation>
     </message>
     <message>
-      <source>Запись в тесте</source>
-      <translation>Test writes only</translation>
-    </message>
-    <message>
       <source>%1 · %2</source>
       <translation>%1 · %2</translation>
-    </message>
-    <message>
-      <source>На стенде доступно только чтение. Команды можно проверить в тестовой модели.</source>
-      <translation>Read-only on the rig. Use the test model to try commands.</translation>
     </message>
     <message>
       <source>Запись разрешена привязкой. Для отправки команды включите режим записи.</source>
@@ -2205,10 +1714,6 @@ Current bindings are still in memory.</translation>
     <message>
       <source>Аудит RaNET</source>
       <translation>RaNET audit</translation>
-    </message>
-    <message>
-      <source>Самопроверка и отчёты</source>
-      <translation>Self-test and reports</translation>
     </message>
     <message>
       <source>Журнал команд</source>
@@ -2259,10 +1764,6 @@ Current bindings are still in memory.</translation>
       <translation>Errors</translation>
     </message>
     <message>
-      <source>SIM</source>
-      <translation>SIM</translation>
-    </message>
-    <message>
       <source>Показать в кабине</source>
       <translation>Show in cockpit</translation>
     </message>
@@ -2273,30 +1774,6 @@ Current bindings are still in memory.</translation>
     <message>
       <source>Все свойства</source>
       <translation>All properties</translation>
-    </message>
-    <message>
-      <source>Временные SIM</source>
-      <translation>Temporary SIM</translation>
-    </message>
-    <message>
-      <source>Самопроверка кабины</source>
-      <translation>Cockpit self-test</translation>
-    </message>
-    <message>
-      <source>Запустить самопроверку</source>
-      <translation>Run self-test</translation>
-    </message>
-    <message>
-      <source>Повторить проверку</source>
-      <translation>Run again</translation>
-    </message>
-    <message>
-      <source>Показать ошибки</source>
-      <translation>Show errors</translation>
-    </message>
-    <message>
-      <source>Открыть отчёт</source>
-      <translation>Open report</translation>
     </message>
     <message>
       <source>Проверяем карту RMP</source>
@@ -2323,18 +1800,6 @@ Current bindings are still in memory.</translation>
       <translation>Could not load RMP map</translation>
     </message>
     <message>
-      <source>Самопроверка прервана</source>
-      <translation>Self-test interrupted</translation>
-    </message>
-    <message>
-      <source>Самопроверка кабины · ошибок %1</source>
-      <translation>Cockpit self-test · errors %1</translation>
-    </message>
-    <message>
-      <source>Нажмите «Показать ошибки», чтобы увидеть причину и перейти к прибору.</source>
-      <translation>Click Show errors to see the cause and go to the instrument.</translation>
-    </message>
-    <message>
       <source>Для проверки адресов нужна карта RMP</source>
       <translation>An RMP map is required to verify addresses</translation>
     </message>
@@ -2357,10 +1822,6 @@ Current bindings are still in memory.</translation>
     <message>
       <source>Ошибок в привязках нет</source>
       <translation>No binding errors</translation>
-    </message>
-    <message>
-      <source>Временные сигналы SIM доступны только в тестовой модели.</source>
-      <translation>Temporary SIM signals are available only in the test model.</translation>
     </message>
     <message>
       <source>Адреса сверены с картой RMP. Свойства без привязки доступны в имитации.</source>
@@ -2459,14 +1920,6 @@ Read and Simulation send no commands.</translation>
       <translation>Check bindings and write permissions against the RMP map offline</translation>
     </message>
     <message>
-      <source>Запись только в тесте</source>
-      <translation>Test writes only</translation>
-    </message>
-    <message>
-      <source>На стенде доступно только чтение. Команды можно проверить в тестовой модели.</source>
-      <translation>Read-only on the rig. Use the test model to try commands.</translation>
-    </message>
-    <message>
       <source>Расположение прибора на панели</source>
       <translation>Instrument location on the panel</translation>
     </message>
@@ -2497,10 +1950,6 @@ Read and Simulation send no commands.</translation>
     <message>
       <source>Проверка по карте RMP не завершена</source>
       <translation>RMP check incomplete</translation>
-    </message>
-    <message>
-      <source>Нет привязок с записью только в тестовой модели</source>
-      <translation>No bindings with test-only writes</translation>
     </message>
     <message>
       <source>Нет привязок с разрешением на запись в RaNET</source>
@@ -3033,275 +2482,6 @@ Record actions and use the mouse on the panel.</translation>
       <translation>%1  ·  %2     |     %3     |     %4</translation>
     </message>
   </context>
-  <context>
-    <name>SelfCheckWidget</name>
-    <message>
-      <source>Самопроверка</source>
-      <translation>Self-test</translation>
-    </message>
-    <message>
-      <source>+ Сценарии…</source>
-      <translation>+ Scenarios…</translation>
-    </message>
-    <message>
-      <source>Убрать</source>
-      <translation>Remove</translation>
-    </message>
-    <message>
-      <source>Убрать файлы из прогона. Сами файлы останутся на диске.</source>
-      <translation>Remove files from the test run. The files will stay on disk.</translation>
-    </message>
-    <message>
-      <source>Сравнить с JSON…</source>
-      <translation>Compare with JSON…</translation>
-    </message>
-    <message>
-      <source>Отчёт</source>
-      <translation>Report</translation>
-    </message>
-    <message>
-      <source>Сохранить HTML для просмотра…</source>
-      <translation>Save HTML for viewing…</translation>
-    </message>
-    <message>
-      <source>Сохранить JSON для сравнения…</source>
-      <translation>Save JSON for comparison…</translation>
-    </message>
-    <message>
-      <source>Выберите один или несколько сценариев</source>
-      <translation>Select one or more scenarios</translation>
-    </message>
-    <message>
-      <source>Сценарии Viewer (*.scenario.json)</source>
-      <translation>Viewer scenarios (*.scenario.json)</translation>
-    </message>
-    <message>
-      <source>Сравнить с завершённым прогоном</source>
-      <translation>Compare with a completed run</translation>
-    </message>
-    <message>
-      <source>Отчёт Viewer (*.check.json)</source>
-      <translation>Viewer report (*.check.json)</translation>
-    </message>
-    <message>
-      <source>Не удалось сравнить</source>
-      <translation>Comparison failed</translation>
-    </message>
-    <message>
-      <source>Все</source>
-      <translation>All</translation>
-    </message>
-    <message>
-      <source>Сценарии</source>
-      <translation>Scenarios</translation>
-    </message>
-    <message>
-      <source>Ошибки</source>
-      <translation>Errors</translation>
-    </message>
-    <message>
-      <source>Без проверки связи</source>
-      <translation>Connection not tested</translation>
-    </message>
-    <message>
-      <source>Изменения</source>
-      <translation>Changes</translation>
-    </message>
-    <message>
-      <source>Панель, прибор или сигнал   ·   Ctrl+F</source>
-      <translation>Panel, instrument or signal   ·   Ctrl+F</translation>
-    </message>
-    <message>
-      <source>Статус</source>
-      <translation>Status</translation>
-    </message>
-    <message>
-      <source>Прибор / сценарий</source>
-      <translation>Instrument / scenario</translation>
-    </message>
-    <message>
-      <source>Сигнал</source>
-      <translation>Signal</translation>
-    </message>
-    <message>
-      <source>Результат</source>
-      <translation>Result</translation>
-    </message>
-    <message>
-      <source>Изменение</source>
-      <translation>Change</translation>
-    </message>
-    <message>
-      <source>Панель</source>
-      <translation>Panel</translation>
-    </message>
-    <message>
-      <source>На панели</source>
-      <translation>On panel</translation>
-    </message>
-    <message>
-      <source>К привязке</source>
-      <translation>Go to binding</translation>
-    </message>
-    <message>
-      <source>Остановить</source>
-      <translation>Stop</translation>
-    </message>
-    <message>
-      <source>Проверка кабины · панелей %1</source>
-      <translation>Cockpit test · panels %1</translation>
-    </message>
-    <message>
-      <source>Переход на другую вкладку остановит проверку.</source>
-      <translation>Switching tabs will stop the test.</translation>
-    </message>
-    <message>
-      <source>Отключите обмен в разделе «Подключение» и дождитесь окончания загрузки.</source>
-      <translation>Disconnect in Connection and wait for loading to finish.</translation>
-    </message>
-    <message>
-      <source>Панелей в проверке — %1. </source>
-      <translation>Panels to test — %1. </translation>
-    </message>
-    <message>
-      <source>Без подходящей карты RMP проверим положения и шкалы.</source>
-      <translation>Without a matching RMP map the test covers positions and scales.</translation>
-    </message>
-    <message>
-      <source>Проверим шкалы и отклик приборов на копии кабины, без стенда.</source>
-      <translation>Test scales and instrument response on an offline copy of the cockpit.</translation>
-    </message>
-    <message>
-      <source>Файлов %1…</source>
-      <translation>Files %1…</translation>
-    </message>
-    <message>
-      <source>Дополнить проверку файлами из редактора сценариев</source>
-      <translation>Add files from the scenario editor to the test</translation>
-    </message>
-    <message>
-      <source>Запустить проверку</source>
-      <translation>Run test</translation>
-    </message>
-    <message>
-      <source>Самопроверка всей кабины без стенда</source>
-      <translation>Offline self-test of the entire cockpit</translation>
-    </message>
-    <message>
-      <source>Проверка недоступна</source>
-      <translation>Test unavailable</translation>
-    </message>
-    <message>
-      <source> Сценарии из файлов · %1</source>
-      <translation> Scenario files · %1</translation>
-    </message>
-    <message>
-      <source>1. Проверим загрузку компонентов, положения, шкалы и привязки.
-
-2. С картой ModelKab проверим отклик приборов на действия в кабине.
-
-</source>
-      <translation>1. Check component loading, positions, scales and bindings.
-
-2. With the ModelKab map, check instrument response to cockpit actions.
-
-</translation>
-    </message>
-    <message>
-      <source>3. Для пакетного прогона добавьте файлы кнопкой «+ Сценарии».</source>
-      <translation>3. Use “+ Scenarios” to add files for a batch run.</translation>
-    </message>
-    <message>
-      <source>3. Воспроизведём файлы по очереди и сверим каждый шаг с показанием прибора.
-</source>
-      <translation>3. Play the files in sequence and compare each step with the instrument reading.
-</translation>
-    </message>
-    <message>
-      <source>   …</source>
-      <translation>   …</translation>
-    </message>
-    <message>
-      <source>Сначала завершите проверку.</source>
-      <translation>Complete the test first.</translation>
-    </message>
-    <message>
-      <source>Отчёт больше 64 МБ.</source>
-      <translation>Report exceeds 64 MB.</translation>
-    </message>
-    <message>
-      <source>Кабина</source>
-      <translation>Cockpit</translation>
-    </message>
-    <message>
-      <source>Сохранить отчёт</source>
-      <translation>Save report</translation>
-    </message>
-    <message>
-      <source>Отчёт HTML (*.html)</source>
-      <translation>HTML report (*.html)</translation>
-    </message>
-    <message>
-      <source>Отчёт JSON (*.check.json)</source>
-      <translation>JSON report (*.check.json)</translation>
-    </message>
-    <message>
-      <source>Заменить отчёт?</source>
-      <translation>Replace report?</translation>
-    </message>
-    <message>
-      <source>Файл «%1» уже существует. Заменить его?</source>
-      <translation>File “%1” already exists. Replace it?</translation>
-    </message>
-    <message>
-      <source>Не удалось сохранить отчёт</source>
-      <translation>Could not save report</translation>
-    </message>
-    <message>
-      <source>Остановлено · неполный результат сброшен</source>
-      <translation>Stopped · partial results discarded</translation>
-    </message>
-    <message>
-      <source>Создаём копию кабины</source>
-      <translation>Creating a cockpit copy</translation>
-    </message>
-    <message>
-      <source>Повторить</source>
-      <translation>Run again</translation>
-    </message>
-    <message>
-      <source>Проверка прервана</source>
-      <translation>Test interrupted</translation>
-    </message>
-    <message>
-      <source>Устраните причину и повторите проверку.</source>
-      <translation>Resolve the issue and run the test again.</translation>
-    </message>
-    <message>
-      <source>Локальный сценарий</source>
-      <translation>Local scenario</translation>
-    </message>
-    <message>
-      <source>Ошибок не обнаружено.</source>
-      <translation>No errors found.</translation>
-    </message>
-    <message>
-      <source>Нет в текущем прогоне · %1</source>
-      <translation>Missing from current run · %1</translation>
-    </message>
-    <message>
-      <source> … Полный список в отчёте.</source>
-      <translation> … Full list in report.</translation>
-    </message>
-    <message>
-      <source>Нет строк по этому фильтру.</source>
-      <translation>No rows match this filter.</translation>
-    </message>
-      <message>
-      <source>Откройте сцену в разделе «Панель».</source>
-      <translation>Open a scene in Panel.</translation>
-    </message>
-</context>
   <context>
     <name>SettingProgram</name>
     <message>

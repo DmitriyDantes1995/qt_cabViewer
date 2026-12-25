@@ -2,7 +2,6 @@
 #include "bindingmanager.h"
 #include "panelscenario.h"
 #include "scenarioeditor.h"
-#include "selfcheckwidget.h"
 #include "simplifielcabview.h"
 
 #include <QCheckBox>
@@ -173,7 +172,6 @@ QString MainWindow::loadCabinProject(const QString& path)
         m_cabView->clearScene();
         links->clear();
     }
-    m_selfCheck->stop();
     m_scenario->reset();
     while (!m_panels.isEmpty())
         delete m_panels.takeLast();
@@ -198,8 +196,6 @@ QString MainWindow::loadCabinProject(const QString& path)
     rememberCabin(m_projectFile);
     m_search->clear();
     rebuildComponents();
-    m_testSource->setChecked(true);
-    m_separateModel->setChecked(true);
     m_ranetModelIndexSpinBox->setValue(model);
     loadMaps(maps, true);
     m_bridge->resetSimulation();

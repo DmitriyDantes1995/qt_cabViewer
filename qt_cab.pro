@@ -14,7 +14,7 @@ SOURCES += \
     modeldatabridge.cpp \
     commandlogmodel.cpp \
     panelinspectormodel.cpp \
-    panelinspectorwidget.cpp panelcheck.cpp panelcheckreport.cpp selfcheckwidget.cpp \
+    panelinspectorwidget.cpp \
     scenewindow.cpp \
     simplifielcabview.cpp \
     $$sharedDir/componentlibrarysettings.cpp
@@ -27,7 +27,7 @@ HEADERS += \
     modeldatabridge.h \
     commandlogmodel.h \
     panelinspectormodel.h \
-    panelinspectorwidget.h panelcheck.h selfcheckwidget.h \
+    panelinspectorwidget.h \
     ranetintegerreader.h \
     scenewindow.h \
     simplifielcabview.h \
@@ -37,5 +37,3 @@ HEADERS += \
 qnx: target.path = /tmp/$${TARGET}/bin
 else: unix:!android: target.path = /opt/$${TARGET}/bin
 !isEmpty(target.path): INSTALLS += target
-
-include(testmodel.pri)

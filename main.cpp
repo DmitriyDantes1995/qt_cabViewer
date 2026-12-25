@@ -10,7 +10,7 @@ int main(int argc, char *argv[])
     app.setStyle("Fusion");
     QCommandLineParser parser;
     parser.addHelpOption();
-    parser.addOption({"simulate-su27", "Open Su27.json on a private simulated ModelKab.", "rmp"});
+    parser.addOption({"simulate-su27", "Open Su27.json in isolated simulation with the supplied RMP map.", "rmp"});
     parser.addOption({"simulate-scene", "Open a Constructor preview in isolated simulation.", "scene.json"});
     parser.addOption({"simulate-cabin", "Open a Viewer cabin project in isolated simulation.", "project.cabin"});
     parser.addOption({"panel", "Open another Constructor scene in its own simulation window. Repeat for more panels.", "scene.json"});
