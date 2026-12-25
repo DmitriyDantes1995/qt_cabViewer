@@ -624,14 +624,15 @@ void BindingEditorWidget::updateDraft()
         address.prepend(s["name"].toString() + "  ·  ");
     m_address->setText(s.isEmpty() ? QString() : s["rmpFileName"].toString() + "  ·  " + address);
     m_address->setVisible(!s.isEmpty());
+    const auto mappedBinding = BindingManager::forMap(b, frame);
     QStringList codes;
     for (int i = 0; i < b.rawCodes.size(); ++i)
         codes << QString::number(b.rawCodes[i]) + " → " + labelValue(i);
     for (int i = 0; i < b.states.size(); ++i)
-        codes << QString::number(i) + " → " + labelValue(b.states[i]);
+        codes << QString::number(i) + " → " + labelValue(mappedBinding.states[i]);
     m_preview->setText(!mapped || invalid ? QString()
             : !codes.isEmpty() ? codes.join("    ·    ")
-            : b.scale != 1 ? tr("Множитель × %1").arg(b.scale)
+            : mappedBinding.scale != 1 ? tr("Множитель × %1").arg(mappedBinding.scale)
             : b.testWrite ? tr("Запись только в тестовую память")
             : b.readOnly ? tr("Только чтение") : tr("Чтение и запись"));
     refreshValue();
@@ -649,7 +650,7 @@ void BindingEditorWidget::refreshValue()
     const auto raw = m_bridge->latestSnapshot().readValue(b.sourceName);
     m_value->setVisible(raw.isValid());
     if (raw.isValid()) {
-        const auto actual = b.toComponent(raw);
+        const auto actual = BindingManager::forMap(b, m_bridge->latestSnapshot()).toComponent(raw);
         m_value->setText(tr("Ячейка %1   →   Прибор %2").arg(raw.toString(), actual.isValid() ? labelValue(actual) : tr("нет кода")));
     }
 }

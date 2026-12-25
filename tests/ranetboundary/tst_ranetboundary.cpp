@@ -79,11 +79,13 @@ private slots:
     void bitOffsetsRelativeToWord();
     void repeatedNamesRequireAddress();
     void cockpitSignalCompatibility();
+    void sidePanelWireCodes();
     void readsPackedIndicatorFields();
     void packedIndicatorsReachIndependentBindings();
     void simulatedDisplaysAndFeedback();
     void separateModelDisconnectAndRestart();
     void lostFramesRevokeWritesUntilManualRearm();
+    void commandsDoNotHideProducerFrames();
     void busyWriterDoesNotRecoverOldQueue();
     void sameMappingDoesNotReuseWritePermission();
     void modelKabAddressDriftAndOverlappingWriters();
@@ -224,6 +226,71 @@ void RanetBoundaryTest::bitOffsetsRelativeToWord()
     QCOMPARE(memory.bytes[398], char(0x40));
     QCOMPARE(memory.bytes[399], char(0x17));
     QCOMPARE(reinterpret_cast<TModelHeader*>(memory.bytes)->WriteSize, 400u);
+}
+
+void RanetBoundaryTest::sidePanelWireCodes()
+{
+    QTemporaryDir tmp;
+    Mapping memory;
+    QVERIFY(tmp.isValid() && memory.bytes);
+    const auto data = QStringLiteral(
+        "Model index=8\n"
+        "Bit field;KAB1_tbl_rls_litera_rls;Переключатель Литера РЛС : [0-5];86;1;4\n"
+        "Bit field;KAB1_tbl_tks_mode;Переключатель : ПАРА2-0, ПАРА1-1, ГД-2, ОТКЛ-3;154;2;3\n"
+        "Unsigned short integer;KAB1_rst_instrplac;Потенциометр ОСВЕЩЕНИЕ ПРИБОРОВ: 0-min,...,10-Max;178;0;0\n"
+        "Unsigned short integer;KAB1_rst_floodlight;Потенциометр ЗАЛИВАЮЩИЙ СВЕТ: 0..65535;184;0;0\n"
+        "Unsigned short integer;KAB1_rst_dinstr_bright;Потенциометр ЯРКОСТЬ ЛАМП НА ДОСКЕ: 0..65535;176;0;0\n"
+        "Unsigned short integer;KAB1_rst_rs2_volume;Потенциометр Громкость РС-КВ;77;0;0\n");
+    ReadRanet reader;
+    QVERIFY(reader.loadSourcesFromRmp(writeRmp(tmp, data.toLocal8Bit())));
+    reader.connectToRanet(memory.name, 8);
+    memory.produce(8);
+    const auto frame = poll(reader);
+    QVERIFY(frame.writable());
+    for (const auto* key : {"tbl_rls_litera_rls", "tbl_tks_mode", "rst_instrplac", "rst_floodlight",
+                            "rst_dinstr_bright", "rst_rs2_volume"})
+        QVERIFY2(frame.addressIssue(key, true).isEmpty(), key);
+
+    PropertyBinding selector;
+    selector.sourceName = "tbl_tks_mode";
+    // The face is ordered PAIR 2, PAIR 1, COOP, OFF. The project RMP starts at OFF.
+    selector.states = {3, 2, 1, 0};
+    auto mapped = BindingManager::forMap(selector, frame);
+    for (int position = 0; position < 4; ++position) {
+        QCOMPARE(mapped.toComponent(position).toInt(), position);
+        QCOMPARE(mapped.toSource(position).toInt(), position);
+        QCOMPARE(selector.toSource(position).toInt(), 3 - position);
+    }
+    PropertyBinding light;
+    light.sourceName = "rst_instrplac";
+    mapped = BindingManager::forMap(light, frame);
+    QCOMPARE(mapped.toSource(65535).toDouble(), 10.);
+    QCOMPARE(mapped.toComponent(5).toDouble(), 32767.5);
+    light.sourceName = "rst_floodlight";
+    QCOMPARE(BindingManager::forMap(light, frame).toSource(65535).toInt(), 65535);
+
+    const auto enabled = std::make_shared<std::atomic_bool>(true);
+    char* slot = memory.bytes + 8 * sizeof(TCommonModel);
+    auto* h = reinterpret_cast<TModelHeader*>(slot);
+    slot[76] = 15;
+    slot[79] = 27;
+    for (double code : {-1., 0.5, 65536.})
+        QVERIFY(!reader.sendControl("rst_rs2_volume", code, enabled));
+    QVERIFY(reader.sendControl("rst_rs2_volume", 0x1234, enabled));
+    QCOMPARE(quint8(slot[77]), 0x34);
+    QCOMPARE(quint8(slot[78]), 0x12);
+    QCOMPARE(slot[76], char(15));
+    QCOMPARE(slot[79], char(27));
+    QVERIFY(h->WriteSize > 0);
+    h->WriteSize = 0;
+    h->ReadOnly = 1;
+    QVERIFY(!reader.sendControl("rst_rs2_volume", 0, enabled));
+    QCOMPARE(quint8(slot[77]), 0x34);
+    reader.disconnectFromRanet();
+    auto other = data;
+    other.replace("10-Max", "12-Max");
+    QVERIFY(reader.loadSourcesFromRmp(writeRmp(tmp, other.toLocal8Bit())));
+    QVERIFY(!reader.hasSource("rst_instrplac"));
 }
 
 void RanetBoundaryTest::cockpitSignalCompatibility()
@@ -430,7 +497,6 @@ void RanetBoundaryTest::packedIndicatorsReachIndependentBindings()
     }
     QCOMPARE(isolatedWrites, 20);
     QCOMPARE(ordinaryWrites, 7);
-    QVERIFY(!reader.sendControl("rst_psrpowertp", 123, std::make_shared<std::atomic_bool>(true)));
     const auto errors = bindings.validate(&view, bridge.latestSnapshot());
     QVERIFY2(errors.isEmpty(), qPrintable(errors.join('\n')));
     view.show();
@@ -544,6 +610,11 @@ void RanetBoundaryTest::packedIndicatorsReachIndependentBindings()
     QCOMPARE(prop("Su30LandingGear_1","value").toInt(), 0);
     QCOMPARE(header->FrameCount - produced, 0u);
     bridge.setOperatingMode(ModelDataBridge::OperatingMode::Write);
+    // The central gain is still test-only even though side-panel dials use live uint16.
+    emit view.userPropertyChanged(gain.objectId, gain.propertyName, 2);
+    QCoreApplication::sendPostedEvents(&reader, QEvent::MetaCall);
+    QCOMPARE(header->WriteSize, 0u);
+    QCOMPARE(header->FrameCount, produced);
     slot[469] &= ~8;
     frame();
     QVERIFY(!prop("FaultAnnunciator_1","alarmState").toBool());
@@ -651,6 +722,36 @@ void RanetBoundaryTest::lostFramesRevokeWritesUntilManualRearm()
     ++h.FrameCount;
     QVERIFY(poll(reader).writable());
     QVERIFY(!reader.matchesWriteTarget(resumed));
+}
+
+void RanetBoundaryTest::commandsDoNotHideProducerFrames()
+{
+    QTemporaryDir dir;
+    Mapping memory;
+    QVERIFY(memory.bytes);
+    ReadRanet reader;
+    QVERIFY(reader.loadSourcesFromRmp(writeRmp(dir, "Model index=0\nBit field;button;button;78;0;1\n")));
+    reader.connectToRanet(memory.name, 0);
+    auto& h = *reinterpret_cast<TModelHeader*>(memory.bytes);
+    memory.produce();
+    QVERIFY(poll(reader).writable());
+    // Each new producer frame arrives before our write, never between the write and poll.
+    for (int i = 0; i < 4; ++i) {
+        QTest::qSleep(410);
+        memory.produce();
+        QVERIFY(reader.writeBit("button", i % 2));
+        h.WriteSize = 0;
+        QVERIFY(poll(reader).writable());
+    }
+    // Local writes on their own must still time out.
+    for (int i = 0; i < 3; ++i) {
+        QTest::qSleep(390);
+        QVERIFY(reader.writeBit("button", i % 2));
+        h.WriteSize = 0;
+        QVERIFY(poll(reader).writable());
+    }
+    QTest::qSleep(450);
+    QCOMPARE(poll(reader).link(), ReadRanet::Link::Stale);
 }
 
 void RanetBoundaryTest::busyWriterDoesNotRecoverOldQueue()

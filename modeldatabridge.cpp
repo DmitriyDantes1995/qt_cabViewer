@@ -76,7 +76,8 @@ void ModelDataBridge::setOperatingMode(OperatingMode mode)
 
 void ModelDataBridge::onNewData(const ReadRanet::Snapshot& snapshot)
 {
-    if (!m_snapshot.testChannels().isSharedWith(snapshot.testChannels()))
+    if (!m_snapshot.sharesCatalog(snapshot) || m_snapshot.simulated() != snapshot.simulated()
+        || !m_snapshot.testChannels().isSharedWith(snapshot.testChannels()))
         for (auto& entry : m_cabViews)
             entry.modelBindings.clear();
     if (m_operatingMode == OperatingMode::Simulation) {
@@ -246,9 +247,9 @@ void ModelDataBridge::deliverSnapshot(SimplifiedCabView* onlyView)
             continue;
         const bool supplement = elapsed >= 0 && !entry.view->signalsOnly() && !m_snapshot.modelPid();
         QSet<QPair<QString, QString>> assigned;
-        if (m_snapshot.modelPid() && entry.modelBindings.isEmpty())
+        if (entry.modelBindings.isEmpty())
             entry.modelBindings = entry.bindings->frameBindings(*entry.view, m_snapshot);
-        const auto bindings = m_snapshot.modelPid() ? entry.modelBindings : entry.bindings->bindings();
+        const auto bindings = entry.modelBindings;
         for (const auto& binding : bindings) {
             if (!entry.view->channels().field(binding.objectId, binding.propertyName))
                 continue;

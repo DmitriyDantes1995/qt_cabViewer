@@ -24,6 +24,8 @@ public:
     bool createEmptyFile(const QString& filePath);
 
     QList<PropertyBinding> bindings() const;
+    static PropertyBinding forMap(PropertyBinding binding, const ReadRanet::Snapshot& frame);
+    QList<PropertyBinding> mappedBindings(const ReadRanet::Snapshot& frame) const;
     QList<ReadRanet::TestChannel> testChannels(const SimplifiedCabView& view) const;
     QList<PropertyBinding> frameBindings(const SimplifiedCabView& view, const ReadRanet::Snapshot& frame) const;
     PropertyBinding frameBinding(const SimplifiedCabView& view, const ReadRanet::Snapshot& frame,

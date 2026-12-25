@@ -23,10 +23,15 @@ class ReadRanet : public QObject
 {
     Q_OBJECT
 
+public:
+    enum class Encoding { Direct, ReversedTks, Lighting5, Lighting10 };
+
+private:
     struct SourceInfo
     {
         QString type;
         QString description;
+        Encoding encoding = Encoding::Direct;
         QString rmpPath;
         QString rmpFileName;
         QString qualifiedName(const QString& name) const;
@@ -72,6 +77,7 @@ public:
         bool hasSource(const QString& sourceName) const;
         QVariantList sourcesForUi() const;
         QVariantMap sourceInfo(const QString& name) const;
+        Encoding encoding(const QString& name) const;
         QString bindingSource(const QString& signal) const { return m_aliases.key(signal, signal); }
         QString addressIssue(const QString& name, bool writing) const;
         bool overlap(const QString& first, const QString& second) const;
@@ -195,7 +201,7 @@ private:
     DemoClock m_stopwatch;
     void updateSimulatedFrame();
     bool matchesModel(int index) const;
-    bool writeValue(const QString& source, const QVariant& value, bool integer, quint64 id = 0);
+    WriteResult tryWriteValue(const QString& source, const QVariant& value, bool integer, quint64 id = 0);
     void cancelPending();
     struct PendingControl {
         QString source;

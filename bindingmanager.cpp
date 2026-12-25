@@ -56,10 +56,35 @@ QList<ReadRanet::TestChannel> BindingManager::testChannels(const SimplifiedCabVi
     return result;
 }
 
+// Keep the saved code table in project units. Only the active map's copy is
+// used for conversion, so changing stands never rewrites the project.
+PropertyBinding BindingManager::forMap(PropertyBinding b, const ReadRanet::Snapshot& frame)
+{
+    const auto encoding = frame.encoding(b.sourceName);
+    if (encoding == ReadRanet::Encoding::ReversedTks && b.states.size() == 4)
+        std::reverse(b.states.begin(), b.states.end());
+    if (b.rawCodes.isEmpty() && b.scale == 1) {
+        if (encoding == ReadRanet::Encoding::Lighting10)
+            b.scale = 65535.0 / 10;
+        else if (encoding == ReadRanet::Encoding::Lighting5)
+            b.scale = 65535.0 / 5;
+    }
+    return b;
+}
+
+QList<PropertyBinding> BindingManager::mappedBindings(const ReadRanet::Snapshot& frame) const
+{
+    QList<PropertyBinding> result;
+    result.reserve(m_bindings.size());
+    for (const auto& saved : m_bindings)
+        result.append(forMap(saved, frame));
+    return result;
+}
+
 QList<PropertyBinding> BindingManager::frameBindings(const SimplifiedCabView& view,
                                                      const ReadRanet::Snapshot& frame) const
 {
-    auto links = m_bindings;
+    auto links = mappedBindings(frame);
     for (const auto& test : frame.testChannels()) {
         const auto& d = test.domain;
         if (test.scene != view.scenePath() || !lookup(d.id, d.key).sourceName.isEmpty()
@@ -80,7 +105,7 @@ PropertyBinding BindingManager::frameBinding(const SimplifiedCabView& view, cons
                                               const QString& id, const QString& key) const
 {
     if (!frame.modelPid())
-        return lookup(id, key);
+        return forMap(lookup(id, key), frame);
     for (const auto& binding : frameBindings(view, frame))
         if (binding.objectId == id && binding.propertyName == key)
             return binding;
@@ -313,7 +338,7 @@ QString BindingManager::issue(
     if (b.testWrite && !b.readOnly)
         return tr("Тестовая запись требует запрета записи в реальную память.");
     if (b.canWrite(true)) {
-        if (type == "uint16" && b.testWrite && b.readOnly) {
+        if (type == "uint16") {
             // SceneChannels enumerates short numeric ranges for the demo too.
             // A scaled numeric step still maps linearly if it spans at least one ADC code.
             if (b.rawCodes.isEmpty()

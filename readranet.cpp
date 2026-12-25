@@ -253,6 +253,7 @@ void ReadRanet::disconnectFromRanet()
         return;
     stopTestModel();
     m_simulationTime.invalidate();
+    m_automatic = false;
     cancelPending();
     const bool wasConnected = m_connected;
 
@@ -397,8 +398,11 @@ void ReadRanet::readNextFrame()
             }
             if (!header.WriteSize) {
                 m_pending.dequeue();
-                if (!writeValue(next.source, next.value, sourceType(next.source) != "float", next.id))
-                    emit controlFinished(next.id, next.source, next.value, WriteResult::Rejected);
+                const auto result = tryWriteValue(next.source, next.value, sourceType(next.source) != "float", next.id);
+                if (result == WriteResult::Pending)
+                    m_pending.prepend(next);
+                else if (result == WriteResult::Rejected)
+                    emit controlFinished(next.id, next.source, next.value, result);
             }
             break;
         }
@@ -775,14 +779,14 @@ bool ReadRanet::matchesModel(int index) const
 
 bool ReadRanet::writeFloat(const QString& sourceName, float value, quint64 id)
 {
-    return qIsFinite(value) && writeValue(sourceName, value, false, id);
+    return qIsFinite(value) && tryWriteValue(sourceName, value, false, id) == WriteResult::Written;
 }
 
 bool ReadRanet::writeBit(const QString& sourceName, bool value)
 {
     if (sourceBitLength(sourceName) != 1)
         return false;
-    return writeValue(sourceName, quint32(value), true);
+    return tryWriteValue(sourceName, quint32(value), true) == WriteResult::Written;
 }
 
 bool ReadRanet::sendControl(const QString& source, const QVariant& value,
@@ -790,7 +794,6 @@ bool ReadRanet::sendControl(const QString& source, const QVariant& value,
 {
     if (!inWorkerThread() || !canWriteNow() || !enabled->load())
         return false;
-    const auto& header = m_modelBuffer->ModelHeader;
     const auto type = sourceType(source);
     const bool word = type == "uint16";
     const bool analog = type == "float";
@@ -805,11 +808,17 @@ bool ReadRanet::sendControl(const QString& source, const QVariant& value,
             return writeFloat(source, input, id);
         if (m_automatic)
             return false;
-    } else if (word && (!m_simulationTime.isValid() || m_automatic || value.toUInt() > 65535)) {
-        return false;
+    } else if (word) {
+        bool ok = false;
+        const double code = value.toDouble(&ok);
+        if (m_automatic || !ok || !qIsFinite(code) || code < 0 || code > 65535 || code != quint32(code))
+            return false;
     }
-    if (!header.WriteSize && m_pending.isEmpty())
-        return writeValue(source, value, !analog, id);
+    if (m_pending.isEmpty()) {
+        const auto result = tryWriteValue(source, value, !analog, id);
+        if (result != WriteResult::Pending)
+            return result == WriteResult::Written;
+    }
     // Preserve button edges but coalesce consecutive samples of the same dial.
     if ((word || analog) && !m_pending.isEmpty() && m_pending.back().source == source
         && m_pending.back().enabled.lock() == enabled) {
@@ -827,29 +836,26 @@ bool ReadRanet::sendControl(const QString& source, const QVariant& value,
     return true;
 }
 
-bool ReadRanet::writeValue(const QString& source, const QVariant& value, bool integer, quint64 id)
+ReadRanet::WriteResult ReadRanet::tryWriteValue(const QString& source, const QVariant& value, bool integer, quint64 id)
 {
     if (!inWorkerThread() || !canWriteNow())
-        return false;
+        return WriteResult::Rejected;
     const auto it = m_sources.constFind(m_aliases.value(source, source));
     if (it == m_sources.cend())
-        return false;
+        return WriteResult::Rejected;
     const auto& info = it.value();
     if (!info.issue(source, m_rmpIndices.value(info.rmpPath, -1), true, it.key() != source).isEmpty())
-        return false;
+        return WriteResult::Rejected;
     const bool word = info.type == "uint16";
     const bool packed = info.type == "bit";
     if (integer ? !(packed || word) : info.type != "float")
-        return false;
-    if (word && (!m_simulationTime.isValid() || m_automatic || value.toUInt() > 65535))
-        return false;
-    auto& header = m_modelBuffer->ModelHeader;
-    if (header.WriteSize)
-        return false;
+        return WriteResult::Rejected;
+    if (word && (m_automatic || value.toUInt() > 65535))
+        return WriteResult::Rejected;
     if (packed && (info.bitOffset < 0 || info.bitOffset > 7 ||
                    info.bitLength < 1 || info.bitLength > 32 ||
                    (info.bitLength < 32 && (value.toUInt() >> info.bitLength) != 0)))
-        return false;
+        return WriteResult::Rejected;
 
     const int size = m_rmpModelSizes.value(info.rmpPath);
     const int bytes = packed ? (info.bitOffset + info.bitLength + 7) / 8
@@ -858,8 +864,13 @@ bool ReadRanet::writeValue(const QString& source, const QVariant& value, bool in
     if (!m_rmpLayoutsComplete.value(info.rmpPath) || size > m_mappedSize ||
         info.offset < int(sizeof(TModelHeader)) || info.offset > size - bytes ||
         !RanetIntegerReader::isReadable(m_modelBuffer, m_mappedSize, info.offset, bytes))
-        return false;
+        return WriteResult::Rejected;
 
+    // A producer can publish while we resolve the signal. Busy means retry
+    // within the original timeout, not a rejected command or a lost link.
+    auto& header = m_modelBuffer->ModelHeader;
+    if (header.WriteSize)
+        return WriteResult::Pending;
     auto* raw = reinterpret_cast<unsigned char*>(m_modelBuffer) + info.offset;
     if (packed) {
         setFieldBits(raw, info.bitOffset, info.bitLength, value.toUInt());
@@ -870,13 +881,16 @@ bool ReadRanet::writeValue(const QString& source, const QVariant& value, bool in
         const float number = value.toFloat();
         std::memcpy(raw, &number, sizeof(number));
     }
-    // Publishing a command increments FrameCount too. Never renew the producer
-    // heartbeat from our own increment, even during a burst of button edges.
+    // A producer frame can arrive between two polls, just before a command.
+    // Count that frame before publishing ours, otherwise a burst of controls
+    // can hide every producer update from checkLink().
+    if (!m_simulationTime.isValid() && header.FrameCount != m_lastFrame)
+        m_heartbeat.restart();
     m_lastFrame = ++header.FrameCount;
     header.WriteSize = size;
     m_busy.start();
     emit controlFinished(id, source, value, WriteResult::Written);
-    return true;
+    return WriteResult::Written;
 }
 
 bool ReadRanet::loadSourcesFromRmp(const QString& filePath, bool append)
@@ -1206,19 +1220,52 @@ void ReadRanet::rebuildAliases()
     if (prefix.isEmpty())
         return;
     const auto& reference = referenceSources();
-    for (auto it = m_sources.cbegin(); it != m_sources.cend(); ++it) {
-        if (!it.key().startsWith(prefix) || it.key().contains(';') || it->offset < int(sizeof(TModelHeader)))
+    for (auto it = m_sources.begin(); it != m_sources.end(); ++it) {
+        if (it.key().contains(';') || it->offset < int(sizeof(TModelHeader)))
             continue;
-        const auto key = it.key().sliced(prefix.size());
-        if (m_sources.contains(key) || m_ambiguous.contains(key))
+        const bool prefixed = it.key().startsWith(prefix);
+        const auto key = prefixed ? it.key().sliced(prefix.size()) : it.key();
+        if (prefixed && (m_sources.contains(key) || m_ambiguous.contains(key)))
             continue;
         const auto expected = reference.constFind(key);
         if (expected == reference.cend() || expected->type != it->type || expected->width() != it->width()
-            || expected->description.isEmpty()
-            || signalDescription(expected->description) != signalDescription(it->description))
+            || expected->description.isEmpty())
             continue;
-        m_aliases.insert(key, it.key());
+
+        // Only accept documented variants of the same control. Never infer a
+        // conversion from a matching suffix or from the byte offset alone.
+        const auto base = signalDescription(expected->description);
+        const auto actual = signalDescription(it->description);
+        const bool lighting = key == "rst_light_lft_side" || key == "rst_light_rght_side"
+                           || key == "rst_instrplac" || key == "rst_floodlight";
+        if (actual == base) {
+            if (lighting)
+                it->encoding = Encoding::Lighting5;
+        } else if (key == "tbl_tks_mode"
+                   && actual == QStringLiteral("Переключатель ПАРА2-0, ПАРА1-1, ГД-2, ОТКЛ-3")) {
+            it->encoding = Encoding::ReversedTks;
+        } else if (lighting && key != "rst_floodlight"
+                   && actual == QString(base).replace("5-Max", "10-Max")) {
+            it->encoding = Encoding::Lighting10;
+        } else if (!(key == "tbl_rls_litera_rls" && actual == base + " [0-5]")
+                   && !(key == "rst_dinstr_bright" && actual == base + " 0..65535")
+                   && !(key == "rst_floodlight" && actual == QString(base).replace("0-min,...,5-Max", "0..65535"))) {
+            continue;
+        }
+        if (prefixed)
+            m_aliases.insert(key, it.key());
     }
+}
+
+ReadRanet::Encoding ReadRanet::Snapshot::encoding(const QString& name) const
+{
+    const auto it = m_sources.constFind(m_aliases.value(name, name));
+    if (it == m_sources.cend())
+        return Encoding::Direct;
+    // The local generator sweeps the full 16-bit dial, irrespective of the stand's detents.
+    if (m_simulated && (it->encoding == Encoding::Lighting5 || it->encoding == Encoding::Lighting10))
+        return Encoding::Direct;
+    return it->encoding;
 }
 
 QString ReadRanet::SourceInfo::issue(const QString& name, int model, bool writing, bool alias) const

@@ -216,7 +216,7 @@ void PanelInspectorModel::rebuild()
         if (!view || (!m_wholeCabin && view != m_view))
             continue;
         auto* manager = m_bridge->bindingsForView(view);
-        const auto bindings = m_audit ? manager->bindings() : manager->frameBindings(*view, m_frame);
+        const auto bindings = m_audit ? manager->mappedBindings(m_frame) : manager->frameBindings(*view, m_frame);
         panels.append({view, manager, name, info["panelKey"].toString(), info["title"].toString(), bindings});
     }
 

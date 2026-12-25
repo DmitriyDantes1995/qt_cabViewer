@@ -2139,14 +2139,24 @@ void BindingsTest::su27CabinProject()
         auto* links = bridge->bindingsForView(panel);
         total += panel->channels().dynamic().size();
         assigned += links->bindings().size();
+        int commands = 0;
         for (const auto& b : links->bindings()) {
+            commands += b.canWrite(false);
             const auto issue = links->issue(b, panel, frame);
             if (!issue.isEmpty()) issues << b.objectId + "." + b.propertyName + " " + b.sourceName + " " + issue;
             if (i) {
-                QVERIFY(b.readOnly);
+                const auto* field = panel->channels().field(b.objectId, b.propertyName);
+                QVERIFY(field);
+                // A lamp button has separate input and indication properties.
+                const bool indicator = b.sourceName.startsWith("lmp_") || b.sourceName.startsWith("arr_");
+                QCOMPARE(b.canWrite(false), !indicator);
+                if (!indicator)
+                    QVERIFY(field->access == "readwrite" || field->access == "write");
+                QVERIFY(!b.testWrite);
                 QVERIFY(panel->channels().find(b.objectId, b.propertyName));
             }
         }
+        QCOMPARE(commands, i == 0 ? 7 : i == 1 ? 62 : 78);
     }
     qInfo() << "Cabin" << total << "bound" << assigned << "SIM" << bridge->testChannels().size();
     QVERIFY2(issues.isEmpty(), qPrintable(issues.join('\n')));
@@ -2154,7 +2164,7 @@ void BindingsTest::su27CabinProject()
     QCOMPARE(assigned, 264);
     const auto volume = bridge->bindingsForView(view(2))->lookup("KnurledKnob_2", "value");
     QCOMPARE(volume.toSource(1.0, true).toDouble(), 65535.0);
-    QVERIFY(!volume.toSource(1.0, false).isValid());
+    QCOMPARE(volume.toSource(1.0, false).toDouble(), 65535.0);
     QCOMPARE(assigned + bridge->testChannels().size(), total);
     auto* leftLinks = bridge->bindingsForView(view(1));
     QCOMPARE(leftLinks->bindings().size(), 81);
@@ -2169,7 +2179,7 @@ void BindingsTest::su27CabinProject()
     const auto interval = rightLinks->lookup("UpperIntervalSelector", "value");
     QCOMPARE(interval.sourceName, "tbl_aso_reg");
     QCOMPARE(interval.toComponent(8).toInt(), 8);
-    QVERIFY(interval.testWrite && !interval.canWrite(false));
+    QVERIFY(interval.canWrite(false));
     view(1)->window()->resize(710, 584);
     const auto boardSize = view(1)->window()->size();
     const auto result = window.saveCabinProject(saved);
@@ -2226,11 +2236,11 @@ void BindingsTest::su27CabinProject()
     QCOMPARE(model->count(PanelInspectorModel::Errors), 0);
     QCOMPARE(model->count(PanelInspectorModel::Linked), assigned);
     button("inspectAudit")->click();
-    QCOMPARE(model->count(PanelInspectorModel::Writable), 7);
+    QCOMPARE(model->count(PanelInspectorModel::Writable), 147);
     QCOMPARE(model->count(PanelInspectorModel::Unlinked), total - assigned);
-    QCOMPARE(model->count(PanelInspectorModel::TestWrite), 153);
+    QCOMPARE(model->count(PanelInspectorModel::TestWrite), 13);
     QCOMPARE(model->count(PanelInspectorModel::Errors), 0);
-    window.findChild<QButtonGroup*>("inspectFilters")->button(PanelInspectorModel::TestWrite)->click();
+    window.findChild<QButtonGroup*>("inspectFilters")->button(PanelInspectorModel::Writable)->click();
     window.findChild<QLineEdit*>("inspectSearch")->setText("tbl_aso_reg");
     QCOMPARE(model->rowCount(), 1);
     QCOMPARE(model->index(0, 0).data(Qt::UserRole).toString(), "UpperIntervalSelector");
