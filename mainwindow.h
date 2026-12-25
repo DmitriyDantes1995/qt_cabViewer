@@ -100,7 +100,7 @@ private:
     QString m_iniPath, m_iniMemory;
     int m_modelCount = 0;
     QWidget *m_projectBody, *m_projectStart, *m_projectOverview;
-    QPushButton *m_chooseScene, *m_saveCabin, *m_filesToggle, *m_setupExchange;
+    QPushButton *m_chooseScene, *m_saveCabin, *m_filesToggle, *m_projectPanel;
     QAction *m_addPanel, *m_panelButton, *m_focus, *m_mark;
     QString m_projectFile;
     QLabel *m_signal, *m_activeSource, *m_connectionNote, *m_connectionMap;
@@ -112,11 +112,9 @@ private:
         void display(const QStringList& paths, bool showPaths, bool ready, const QString& emptyText);
     };
     ProjectFile m_libraryFile, m_sceneFile, m_mapFile, m_bindingFile;
-    QLabel *m_catalogStatus, *m_projectTitle, *m_exchangeHint, *m_preview, *m_previewTitle, *m_aircraft;
+    QLabel *m_catalogStatus, *m_projectTitle, *m_preview, *m_previewTitle, *m_aircraft;
     QWidget* m_footer;
     QCheckBox* m_showPaths;
-    QList<QPushButton*> m_launch;
-    QList<QLabel*> m_launchHint;
     void updateProject();
     void updatePreview();
     QLabel *m_ranetStatusLabel, *m_value, *m_selection, *m_feedback;
@@ -168,7 +166,7 @@ private:
     QString standMap() const;
     void updateAccess();
     void updateStatus();
-    void updateConnectionSummary(Mode startMode);
+    void updateConnectionSummary();
     QString writeRestriction() const;
     void rebuildComponents();
     void selectComponent(const QString& id, const QString& property = {});

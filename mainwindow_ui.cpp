@@ -132,7 +132,6 @@ void MainWindow::reloadAppearance()
     m_cabins->setIcon(icon("topbar/folder", "read"));
     m_openCabin->setIcon(m_cabins->icon());
     m_chooseScene->setIcon(QIcon(m_cabins->icon().pixmap(32, 32, QIcon::Normal, QIcon::On)));
-    m_setupExchange->setIcon(icon("network", "read"));
     auto expand = icon("chevron-down", "read");
     expand.addPixmap(icon("chevron-up", "read").pixmap(32, 32), QIcon::Normal, QIcon::On);
     m_filesToggle->setIcon(expand);
@@ -147,9 +146,6 @@ void MainWindow::reloadAppearance()
     m_modes[int(Mode::Simulation)]->setIcon(icon("topbar/play", "simulation"));
     m_modes[int(Mode::Read)]->setIcon(icon("receive", "read"));
     m_modes[int(Mode::Write)]->setIcon(icon("send", "write"));
-    for (int i = 0; i < m_launch.size(); ++i)
-        m_launch[i]->setIcon(m_modes[i]->icon());
-    m_launch[int(Mode::Simulation)]->setIcon(QIcon(m_modes[int(Mode::Simulation)]->icon().pixmap(32, 32, QIcon::Normal, QIcon::On)));
     updateStatus();
 }
 
@@ -219,7 +215,7 @@ void MainWindow::setupUi()
     m_sections->setMenu(sections);
     const QList<const char*> pages { QT_TR_NOOP("Проект"), QT_TR_NOOP("Панель"), QT_TR_NOOP("Привязки"), QT_TR_NOOP("Диагностика"), QT_TR_NOOP("Подключение") };
     const QList<const char*> tips {
-        QT_TR_NOOP("Открыть сцену, проверить файлы и выбрать режим работы"),
+        QT_TR_NOOP("Открыть сцену и настроить файлы проекта"),
         QT_TR_NOOP("Посмотреть кабину, выбрать прибор и управлять режимами"),
         QT_TR_NOOP("Связать свойство прибора с сигналом RaNET"),
         QT_TR_NOOP("Состояние кабины, ошибки привязок и самопроверка"),
@@ -234,11 +230,7 @@ void MainWindow::setupUi()
         item->setCheckable(true);
         m_texts.bind([item, tip = tips[i]] { item->setToolTip(tr(tip)); });
         m_nav << item;
-        connect(item, &QAction::triggered, this, [this, i] {
-            if (i == Network && m_pages->currentIndex() != Network)
-                m_target = Mode::Read;
-            showPage(Page(i));
-        });
+        connect(item, &QAction::triggered, this, [this, i] { showPage(Page(i)); });
     }
     m_aircraft = label({});
     nav->addWidget(m_aircraft);
@@ -280,12 +272,12 @@ void MainWindow::setupUi()
     m_liveModes = new QWidget;
     auto* liveModes = new QHBoxLayout(m_liveModes);
     liveModes->setContentsMargins(0, 0, 0, 0);
-    liveModes->setSpacing(2);
+    liveModes->setSpacing(0);
     nav->addWidget(m_liveModes);
     nav->addWidget(m_modeButton);
     m_modes.resize(3);
-    const auto addMode = [this, menu](Mode mode, const char* name, const char* text, const char* tip) {
-        auto* action = m_texts.caption(menu->addAction(QString()), text);
+    const auto addMode = [this](Mode mode, const char* name, const char* text, const char* tip) {
+        auto* action = m_texts.caption(new QAction(this), text);
         action->setObjectName(name);
         action->setCheckable(true);
         m_texts.bind([=] { action->setToolTip(tr(tip)); });
@@ -295,6 +287,8 @@ void MainWindow::setupUi()
     addMode(Mode::Simulation, "modeSimulation", QT_TR_NOOP("Имитация"), QT_TR_NOOP("Проверять приборы без подключения к RaNET"));
     addMode(Mode::Read, "modeRead", QT_TR_NOOP("Чтение"), QT_TR_NOOP("Получать показания без отправки команд"));
     addMode(Mode::Write, "modeWrite", QT_TR_NOOP("Запись"), QT_TR_NOOP("Отправлять команды с доступных органов управления"));
+    menu->addAction(m_modes[int(Mode::Simulation)]);
+    menu->addAction(m_nav[Network]);
     for (auto mode : { Mode::Read, Mode::Write }) {
         auto* option = new QToolButton;
         option->setObjectName(mode == Mode::Read ? "panelRead" : "panelWrite");
@@ -727,87 +721,34 @@ QWidget* MainWindow::filesPage()
 
     m_projectOverview = new QWidget;
     layout->addWidget(m_projectOverview);
-    auto* overview = new QVBoxLayout(m_projectOverview);
+    auto* overview = new QHBoxLayout(m_projectOverview);
     overview->setContentsMargins(0, 0, 0, 0);
-    overview->setSpacing(18);
-    auto* heading = new QHBoxLayout;
-    overview->addLayout(heading);
-    m_projectTitle = label({}, "pageTitle");
-    m_projectTitle->setWordWrap(true);
-    heading->addWidget(m_projectTitle, 1);
-    heading->addWidget(m_saveCabin = m_texts.caption(button(QString(), "saveCabin"), QT_TR_NOOP("Сохранить кабину…")));
-    connect(m_saveCabin, &QPushButton::clicked, this, &MainWindow::saveCabinAs);
-
-    auto* columns = new QHBoxLayout;
-    columns->setSpacing(28);
-    overview->addLayout(columns);
-    auto* scene = new QVBoxLayout;
-    scene->setSpacing(8);
-    columns->addLayout(scene, 5);
+    overview->setSpacing(32);
     m_preview = label({}, "scenePreview");
     m_preview->setAlignment(Qt::AlignCenter);
     m_preview->setFixedHeight(286);
     m_preview->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
     m_texts.bind([=] { m_preview->setToolTip(tr("Снимок текущей сцены. Откройте панель для просмотра в реальном времени.")); });
-    scene->addWidget(m_preview);
-    m_previewTitle = label({}, "previewTitle");
-    m_previewTitle->setAlignment(Qt::AlignCenter);
-    scene->addWidget(m_previewTitle);
-    scene->addStretch();
+    overview->addWidget(m_preview, 5);
 
-    auto* launch = new QVBoxLayout;
-    launch->setSpacing(12);
-    columns->addLayout(launch, 4);
-    launch->addWidget(m_texts.caption(label(QString(), "cardTitle"), QT_TR_NOOP("Режим кабины")));
-    const auto choice = [this, launch](const char* id, QAction* mode, QLabel*& hint) {
-        auto* option = button({}, id);
-        option->setProperty("launch", true);
-        option->setIconSize(QSize(26, 26));
-        auto* inside = new QHBoxLayout(option);
-        inside->setContentsMargins(58, 9, 18, 9);
-        auto* caption = new QVBoxLayout;
-        caption->setSpacing(3);
-        auto* title = label({}, "modeTitle");
-        caption->addWidget(title);
-        m_texts.bind([=] {
-            const auto text = mode ? mode->text() : tr("Чтение и запись");
-            option->setAccessibleName(text);
-            title->setText(text);
-        });
-        hint = label({}, "modeHint");
-        hint->setMinimumWidth(150);
-        hint->setWordWrap(true);
-        caption->addWidget(hint);
-        inside->addLayout(caption, 1);
-        inside->addWidget(label("→", "launchArrow"));
-        for (auto* child : option->findChildren<QLabel*>())
-            child->setAttribute(Qt::WA_TransparentForMouseEvents);
-        launch->addWidget(option);
-        return option;
-    };
-    m_launch.resize(m_modes.size());
-    m_launchHint.resize(m_modes.size());
-    const char* ids[] = { "startRead", "startWrite", "startSimulation" };
-    for (auto mode : { Mode::Simulation, Mode::Read, Mode::Write }) {
-        const int i = int(mode);
-        m_launch[i] = choice(ids[i], m_modes[i], m_launchHint[i]);
-        connect(m_launch[i], &QPushButton::clicked, this, [this, mode] {
-            if (m_connected && mode == Mode::Write && !m_bridge->latestSnapshot().simulated()) {
-                // Real writes are always armed explicitly from the panel.
-                showPage(Panel);
-                return;
-            }
-            requestMode(mode);
-        });
-    }
-    m_setupExchange = choice("setupExchange", nullptr, m_exchangeHint);
-    connect(m_setupExchange, &QPushButton::clicked, this, [this] {
-        if (m_bridge->latestSnapshot().sourceCount())
-            loadBindingsManually();
-        else
-            chooseMaps();
-    });
-    launch->addStretch();
+    auto* info = new QVBoxLayout;
+    overview->addLayout(info, 4);
+    info->setSpacing(8);
+    info->addStretch();
+    m_projectTitle = label({}, "pageTitle");
+    m_projectTitle->setWordWrap(true);
+    info->addWidget(m_projectTitle);
+    m_previewTitle = label({}, "previewTitle");
+    info->addWidget(m_previewTitle);
+    info->addSpacing(14);
+    m_projectPanel = m_texts.caption(button(QString(), "projectPanel"), QT_TR_NOOP("Открыть панель  →"));
+    m_projectPanel->setProperty("primary", true);
+    info->addWidget(m_projectPanel, 0, Qt::AlignLeft);
+    connect(m_projectPanel, &QPushButton::clicked, m_nav[Panel], &QAction::trigger);
+    m_saveCabin = m_texts.caption(button(QString(), "saveCabin"), QT_TR_NOOP("Сохранить кабину…"));
+    info->addWidget(m_saveCabin, 0, Qt::AlignLeft);
+    connect(m_saveCabin, &QPushButton::clicked, this, &MainWindow::saveCabinAs);
+    info->addStretch();
 
     auto* files = new QFrame;
     files->setObjectName("projectCard");
@@ -974,7 +915,10 @@ void MainWindow::updateProject()
     const bool paths = m_showPaths->isChecked();
     m_projectBody->setMaximumWidth(loaded ? 1060 : 740);
     m_projectStart->setVisible(!loaded);
+    if (loaded && m_projectOverview->isHidden())
+        m_filesToggle->setChecked(true);
     m_projectOverview->setVisible(loaded);
+    m_projectPanel->setEnabled(m_nav[Panel]->isEnabled());
     m_sceneFile.container->setVisible(loaded);
     m_bindingFile.container->setVisible(loaded);
     m_exportBindings->setVisible(loaded);
@@ -999,15 +943,14 @@ void MainWindow::updateProject()
         : tr("Откройте сохранённую сцену в самостоятельном Viewer, чтобы собрать кабину."));
     m_bindingFile.browse->setEnabled(loaded);
     styleFlag(m_libraryFile.browse, "primary", library.isEmpty());
-    const bool active = m_bridge->operatingMode() == Mode::Simulation;
     const auto summary = tr("Загружено сигналов %1   ·   Привязок %2").arg(snapshot.sourceCount()).arg(activeBindings()->bindings().size());
     QStringList names = snapshot.ambiguousNames().values();
     m_catalogStatus->setText(m_loading ? tr("Проверяем карты…")
         : !m_catalogError.isEmpty() ? m_catalogError
-        : m_connected ? tr("Чтобы сменить карту, отключитесь в разделе «Подключение».")
         : library.isEmpty() ? tr("Для сцены выберите папку с приборами")
         : m_issues ? tr("Ошибок в привязках — %1. Откройте «Диагностику».").arg(m_issues)
         : unsaved ? tr("Привязки не сохранены")
+        : m_connected ? tr("Чтобы сменить карту, отключитесь в разделе «Подключение».")
         : !mapped ? tr("Библиотека приборов и данные RaNET")
         : summary);
     styleFlag(m_catalogStatus, "invalid", !m_catalogError.isEmpty() || library.isEmpty() || m_issues || unsaved);
@@ -1017,45 +960,13 @@ void MainWindow::updateProject()
             : tr("Для этих сигналов выбирайте конкретный адрес в «Привязках»\n%1").arg(names.join(", ")));
     m_filesToggle->setToolTip(m_catalogStatus->toolTip());
     m_previewTitle->setText(m_count->text());
-    const bool canLaunch = loaded && !m_connecting;
-    const bool configured = mapped && (m_linked || (testSource() && m_separateModel->isChecked()));
-    const bool needsSetup = !m_connected && !configured;
-    const bool canRead = canLaunch && !m_loading && configured;
-    m_setupExchange->setVisible(needsSetup);
-    m_setupExchange->setEnabled(canLaunch && !m_loading);
-    m_exchangeHint->setText(m_loading ? tr("Проверяем карту сигналов…")
-        : !mapped ? tr("Выбрать карту сигналов RMP…") : tr("Открыть файл привязок…"));
-    m_setupExchange->setAccessibleDescription(m_exchangeHint->text());
-    m_launch[int(Mode::Read)]->setVisible(!needsSetup);
-    m_launch[int(Mode::Write)]->setVisible(!needsSetup);
-    const bool live = m_connected && !snapshot.simulated();
-    m_launch[int(Mode::Simulation)]->setEnabled(canLaunch);
-    m_launch[int(Mode::Read)]->setEnabled(canRead);
-    m_launch[int(Mode::Write)]->setEnabled(canRead && m_writable > 0 && (!m_connected || snapshot.writable()));
-    m_launchHint[int(Mode::Simulation)]->setText(active && loaded
-        ? (m_bridge->simulationPaused() ? tr("Открыть панель · на паузе") : tr("Приборы переключаются сами"))
-        : m_connected ? tr("Отключить обмен и открыть на паузе") : tr("Проверить показания без стенда"));
-    m_launchHint[int(Mode::Read)]->setText(tr("Смотреть показания приборов"));
-    m_launchHint[int(Mode::Write)]->setText(!m_writable ? tr("Нет доступных команд")
-        : m_connected && !snapshot.writable() ? snapshot.linkMessage()
-        : live ? tr("Открыть панель для включения записи") : tr("Отправлять команды с приборов"));
-    for (int i = 0; i < m_launch.size(); ++i) {
-        auto* start = m_launch[i];
-        const QString explanation = !loaded ? tr("Сначала откройте сцену кабины.")
-            : !start->isEnabled() && (!mapped || !hasBindings) ? tr("Проверьте карту сигналов и привязки.")
-            : !start->isEnabled() && !m_writable ? tr("Нет доступных команд записи. Проверьте привязки.")
-            : m_launchHint[i]->text();
-        start->setToolTip(explanation);
-        start->setAccessibleDescription(explanation);
-    }
 }
 
-void MainWindow::updateConnectionSummary(Mode startMode)
+void MainWindow::updateConnectionSummary()
 {
     const auto& frame = m_bridge->latestSnapshot();
     const bool test = testSource();
     const bool peer = test && m_separateModel->isChecked();
-    const bool write = startMode == Mode::Write;
     const bool editable = !m_loading && !m_connecting && !m_connected;
     const bool loaded = !activeView()->scenePath().isEmpty();
     const int index = selectedModelIndex();
@@ -1102,8 +1013,6 @@ void MainWindow::updateConnectionSummary(Mode startMode)
     else if (test && noBindings)
         problem = !peer ? tr("Нет привязок. Включите CabinaModel для проверки во временной памяти.")
                                  : tr("Нет привязок к сигналам. Откройте диагностику или файл привязок в проекте.");
-    else if (write && !commands)
-        problem = tr("Нет доступных команд. Проверьте привязки или выберите «Чтение».");
 
     m_connectionOptions->setVisible(!m_connected);
     m_connectionOptions->setEnabled(editable);
@@ -1127,7 +1036,7 @@ void MainWindow::updateConnectionSummary(Mode startMode)
         m_activeSource->setText(!test ? stand : peer ? tr("Тестовая модель  ·  CabinaModel") : tr("Тестовая модель  ·  Viewer"));
     }
     m_fixConnection->setVisible(editable && (!loaded || (!configured && (!mapped || noBindings))));
-    m_reviewBindings->setVisible(!configured && editable && loaded && mapped && (m_issues || noBindings || (write && !commands)));
+    m_reviewBindings->setVisible(!configured && editable && loaded && mapped && (m_issues || noBindings));
     m_connectionMap->setVisible(configured ? !modelMap.isEmpty() : mapped);
     m_connectionMap->setText(configured && !m_connected
         ? tr("%1   ·   Модель %2   ·   %3").arg(m_iniMemory).arg(index).arg(QFileInfo(modelMap).fileName())
@@ -1141,12 +1050,9 @@ void MainWindow::updateConnectionSummary(Mode startMode)
         : m_connected ? tr("Идёт чтение. Чтобы сменить источник, отключитесь.")
         : !problem.isEmpty() ? problem
         : !m_connectionError.isEmpty() ? m_connectionError
-        : configured ? tr("Подключение начнётся с чтения. «Запись» включается на панели для всей кабины.")
-        : m_issues ? tr("Ошибок привязок — %1. Доступны только исправные сигналы.").arg(m_issues)
-        : !test && !commands ? tr("В этой кабине нет команд для стенда. Доступно только чтение.")
-        : !test ? tr("Когда поступят данные, нажмите «Запись» на панели и подтвердите действие.")
-        : write ? tr("Нажатия на приборы отправляют команды только в тестовую модель.")
-                : tr("Показания меняются автоматически. Нажатие на прибор только выделяет его.");
+        : !configured && m_issues ? tr("Ошибок привязок — %1. Доступны только исправные сигналы.").arg(m_issues)
+        : !configured && !test && !commands ? tr("В этой кабине нет команд для стенда. Доступно только чтение.")
+        : tr("Подключение начнётся с чтения. «Запись» включается на панели для всей кабины.");
     m_ranetStatusLabel->setText(hint);
     styleFlag(m_ranetStatusLabel, "invalid", !m_connectionError.isEmpty() || blocked
         || (!m_loading && (!problem.isEmpty() || (!configured && m_issues))));
@@ -1155,8 +1061,7 @@ void MainWindow::updateConnectionSummary(Mode startMode)
     m_ranetConnectionButton->setEnabled(waiting || (!m_connecting && !m_loading && (m_connected || problem.isEmpty())));
     styleFlag(m_ranetConnectionButton, "primary", !m_connected);
     m_ranetConnectionButton->setText(waiting ? tr("Отменить ожидание") : m_connecting ? tr("Переключение…") : m_connected ? tr("Отключить")
-        : !test ? tr("Подключить стенд для чтения")
-        : write ? tr("Начать запись") : tr("Начать чтение"));
+        : test ? tr("Запустить модель") : tr("Подключить стенд"));
 }
 
 QWidget* MainWindow::networkPage()
@@ -1264,24 +1169,6 @@ QWidget* MainWindow::networkPage()
     m_ranetModelIndexSpinBox->setMinimumWidth(120);
     fields->addWidget(m_ranetModelIndexSpinBox, 1, 1, Qt::AlignLeft);
 
-    auto* testModes = new QWidget;
-    options->addWidget(testModes);
-    auto* selection = new QVBoxLayout(testModes);
-    selection->setContentsMargins(0, 8, 0, 0);
-    selection->addWidget(m_texts.caption(label(QString(), "cardTitle"), QT_TR_NOOP("Режим кабины")));
-    connect(m_standSource, &QPushButton::toggled, testModes, &QWidget::setHidden);
-    auto* modes = new QHBoxLayout;
-    modes->setSpacing(10);
-    selection->addLayout(modes);
-    for (auto mode : { Mode::Read, Mode::Write }) {
-        auto* option = new QToolButton;
-        option->setObjectName(mode == Mode::Read ? "connectionRead" : "connectionWrite");
-        option->setDefaultAction(m_modes[int(mode)]);
-        option->setToolButtonStyle(Qt::ToolButtonTextOnly);
-        option->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        option->setCursor(Qt::PointingHandCursor);
-        modes->addWidget(option, 1);
-    }
     content->addWidget(m_activeSource = label({}, "cardTitle"));
     m_activeSource->setWordWrap(true);
     content->addWidget(m_ranetStatusLabel = label({}, "connectionHint"));

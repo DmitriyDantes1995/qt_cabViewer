@@ -90,6 +90,10 @@ QLabel#sceneName { font-size: 15pt; font-weight: 700; }
 QLabel#state { font-size: 10pt; padding: 2px 6px; }
 QFrame#header QPushButton { font-size: 10pt; padding: 5px 7px; min-height: 24px; border-radius: 7px; font-weight: 600; }
 QFrame#header QToolButton { font-weight: 600; padding: 5px 10px; min-height: 24px; }
+QToolButton#panelRead, QToolButton#panelWrite { background: @card@; border-color: @outline@; }
+QToolButton#panelRead { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+QToolButton#panelWrite { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+QToolButton#panelRead:enabled:!checked:hover, QToolButton#panelWrite:enabled:!checked:hover { background: @hover@; border-color: @link@; }
 QToolButton#panelRead:checked { background: rgba(67,145,250,0.14); color: @read@; border-color: @read@; }
 QToolButton#panelWrite:checked { background: rgba(224,149,43,0.13); color: @write@; border-color: @write@; }
 QToolButton#panelWrite:disabled { color: @muted@; background: @surface@; }
@@ -155,24 +159,9 @@ QFrame#projectCard QPushButton#projectFiles {
 }
 QFrame#projectCard QPushButton#projectFiles:hover { background: @hover@; }
 QFrame#projectCard QPushButton#projectFiles:focus { border-color: @link@; }
-QPushButton[launch="true"] { text-align: left; min-height: 76px; padding: 0 17px; border-radius: 10px; }
-QPushButton#startSimulation { background: @simulationFill@; border: 1px solid @simulationFill@; }
-QPushButton#startRead, QPushButton#setupExchange { background: rgba(67,145,250,0.12); border: 1px solid rgba(67,145,250,0.54); }
-QPushButton#startWrite { background: rgba(241,164,45,0.12); border: 1px solid rgba(241,164,45,0.52); }
-QPushButton#startSimulation:hover, QPushButton#startSimulation:focus { background: #098165; border-color: @simulation@; }
-QPushButton#startRead:hover, QPushButton#startRead:focus,
-QPushButton#setupExchange:hover, QPushButton#setupExchange:focus { background: rgba(67,145,250,0.22); border-color: @read@; }
-QPushButton#startWrite:hover, QPushButton#startWrite:focus { background: rgba(241,164,45,0.21); border-color: @write@; }
-QLabel#modeTitle { font-size: 13pt; font-weight: 700; }
-QLabel#modeHint { font-size: 10pt; }
-QLabel#launchArrow { font-size: 17pt; }
-QPushButton#startSimulation QLabel { color: white; }
-QPushButton#startRead QLabel#modeTitle, QPushButton#startRead QLabel#launchArrow,
-QPushButton#setupExchange QLabel#modeTitle, QPushButton#setupExchange QLabel#launchArrow { color: @read@; }
-QPushButton#startWrite QLabel#modeTitle, QPushButton#startWrite QLabel#launchArrow { color: @write@; }
-QPushButton[launch="true"]:disabled { background: @card@; border-color: @card@; }
-QPushButton[launch="true"] QLabel#modeHint:disabled, QPushButton[launch="true"] QLabel#modeTitle:disabled,
-QPushButton[launch="true"] QLabel#launchArrow:disabled { color: @muted@; }
+QPushButton#projectPanel {
+    min-height: 30px; padding: 7px 22px; border-radius: 8px; font-size: 12pt;
+}
 
 /* Component selection and signal diagnostics */
 QScrollArea#diagnosticOverview, QScrollArea#diagnosticOverview > QWidget > QWidget {
@@ -277,22 +266,21 @@ QProgressBar#checkProgress { background: @base@; border: 0; border-radius: 3px; 
 QProgressBar#checkProgress::chunk { background: @simulation@; border-radius: 3px; }
 
 QLabel#connectionHint[invalid="true"] { color: @write@; }
-QPushButton#sourceTest, QPushButton#sourceStand, QToolButton#connectionRead, QToolButton#connectionWrite {
+QPushButton#sourceTest, QPushButton#sourceStand {
     background: @card@; border: 1px solid @outline@; border-radius: 7px;
     font-size: 11pt; font-weight: 600; min-height: 28px; padding: 5px 12px;
 }
-QPushButton#sourceTest:checked, QToolButton#connectionRead:checked {
+QPushButton#sourceTest:checked {
     background: rgba(67,145,250,0.14); color: @read@; border-color: @read@;
 }
-QPushButton#sourceStand:checked, QToolButton#connectionWrite:checked {
+QPushButton#sourceStand:checked {
     background: rgba(224,149,43,0.13); color: @write@; border-color: @write@;
 }
-QPushButton#sourceStand:disabled, QToolButton#connectionWrite:disabled { color: @muted@; background: @surface@; }
+QPushButton#sourceStand:disabled { color: @muted@; background: @surface@; }
 QPushButton#ranetConnection, QPushButton#connectionPanel { font-weight: 600; padding: 7px 16px; }
 QPushButton#ranetConnection[primary="false"]:enabled { color: @error@; }
 QCheckBox#separateModel { spacing: 7px; }
 QPushButton#sourceTest:enabled:hover, QPushButton#sourceStand:enabled:hover,
-QToolButton#connectionRead:enabled:hover, QToolButton#connectionWrite:enabled:hover,
-QToolButton#connectionRead:focus, QToolButton#connectionWrite:focus { border-color: @link@; }
+QPushButton#sourceTest:focus, QPushButton#sourceStand:focus { border-color: @link@; }
 QPushButton[diagnosticTab="true"] { min-height: 24px; padding: 6px 14px; font-size: 11pt; font-weight: 600; }
 QPushButton[diagnosticTab="true"]:checked { background: @readFill@; color: white; border-color: @readFill@; }

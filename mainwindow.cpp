@@ -412,9 +412,9 @@ void MainWindow::loadMaps(const QStringList& paths, bool newProject)
 
 void MainWindow::requestMode(Mode mode)
 {
-    if (m_connecting || m_scenario->active())
+    if (m_connecting || m_scenario->active() || (mode != Mode::Simulation && !m_connected))
         return;
-    if (mode == Mode::Write && m_connected && m_bridge->operatingMode() != mode) {
+    if (mode == Mode::Write && m_bridge->operatingMode() != mode) {
         const auto& frame = m_bridge->latestSnapshot();
         if (!frame.writable() || !m_writable) {
             updateStatus();
@@ -444,9 +444,6 @@ void MainWindow::requestMode(Mode mode)
             m_connecting = true;
             QMetaObject::invokeMethod(m_readRanet, &ReadRanet::disconnectFromRanet);
         }
-    } else if (!m_connected) {
-        showPage(Network);
-        return;
     } else if (m_bridge->operatingMode() != mode) {
         if (m_bridge->latestSnapshot().simulated()) {
             m_bridge->setOperatingMode(Mode::Read);
@@ -579,23 +576,21 @@ void MainWindow::changeConnection()
     m_connectionError.clear();
     m_bridge->setOperatingMode(Mode::Read);
     m_connecting = true;
+    m_target = Mode::Read;
     if (m_connected) {
-        m_target = Mode::Read;
         QMetaObject::invokeMethod(m_readRanet, &ReadRanet::disconnectFromRanet);
     } else if (isolated && m_separateModel->isChecked()) {
         const auto tests = m_bridge->testChannels();
         QMetaObject::invokeMethod(m_readRanet,
-            [reader = m_readRanet, index, automatic = m_target == Mode::Read, tests] {
-                reader->connectTestModel(index, automatic, tests);
+            [reader = m_readRanet, index, tests] {
+                reader->connectTestModel(index, true, tests);
             });
     } else if (isolated) {
         QMetaObject::invokeMethod(
-            m_readRanet, [reader = m_readRanet, index, automatic = m_target == Mode::Read] {
-                reader->connectIsolated(index, automatic);
+            m_readRanet, [reader = m_readRanet, index] {
+                reader->connectIsolated(index, true);
             });
     } else {
-        // Only a test connection can start in Write. The stand requires a fresh frame and confirmation.
-        m_target = Mode::Read;
         openStand();
     }
     updateAccess();
@@ -809,9 +804,7 @@ void MainWindow::updateStatus()
     const bool available = !m_connected && !m_connecting;
     const bool loaded = !activeView()->scenePath().isEmpty();
     m_mapFile.browse->setEnabled(available && !m_loading);
-    // Keep the requested test mode when previewing the stand, which always starts in Read.
-    const auto startMode = isolated ? m_target : Mode::Read;
-    updateConnectionSummary(startMode);
+    updateConnectionSummary();
     const bool interrupted = snap.link() == ReadRanet::Link::Interrupted;
     const bool blocked = m_connected && !m_connecting && !sim && !snap.writable();
     const auto reason = writeRestriction();
@@ -872,16 +865,15 @@ void MainWindow::updateStatus()
     if (m_pages->currentIndex() == Bindings)
         m_bindingEditor->setMapState(m_loading, available, m_catalogError);
     updateProject();
-    const auto selectedMode = choosing ? startMode : mode;
-    const bool selected = choosing || sim || m_connected;
     m_modeButton->setEnabled(!scenario && !m_connecting);
-    m_modeButton->setText(live ? tr("Ещё") : selected ? m_modes[int(selectedMode)]->text() : tr("Выбрать режим"));
-    m_modeButton->setIcon(!live && selected ? m_modes[int(selectedMode)]->icon() : QIcon());
-    for (int i = 0; i < m_modes.size(); ++i) {
-        m_modes[i]->setChecked(selected && i == int(selectedMode));
-        m_modes[i]->setEnabled(m_modeButton->isEnabled()
-            && (i != int(Mode::Write) || (!m_connected ? !choosing || isolated : snap.writable() && m_writable > 0)));
-    }
+    m_modeButton->setText(live ? tr("Ещё") : sim ? m_modes[int(mode)]->text() : tr("Выбрать режим"));
+    m_modeButton->setIcon(sim ? m_modes[int(mode)]->icon() : QIcon());
+    for (int i = 0; i < m_modes.size(); ++i)
+        m_modes[i]->setChecked((sim || m_connected) && i == int(mode));
+    const bool canSwitch = live && m_modeButton->isEnabled();
+    m_modes[int(Mode::Simulation)]->setEnabled(m_modeButton->isEnabled());
+    m_modes[int(Mode::Read)]->setEnabled(canSwitch);
+    m_modes[int(Mode::Write)]->setEnabled(canSwitch && snap.writable() && m_writable > 0);
     m_speed->setVisible(!scenario);
     m_pause->setVisible(!scenario);
     m_step->setVisible(!scenario);

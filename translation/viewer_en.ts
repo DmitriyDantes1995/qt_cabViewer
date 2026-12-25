@@ -1053,8 +1053,8 @@ Current bindings are still in memory.</translation>
       <translation>Diagnostics</translation>
     </message>
     <message>
-      <source>Открыть сцену, проверить файлы и выбрать режим работы</source>
-      <translation>Open a scene, check files and select a mode</translation>
+      <source>Открыть сцену и настроить файлы проекта</source>
+      <translation>Open a scene and configure project files</translation>
     </message>
     <message>
       <source>Посмотреть кабину, выбрать прибор и управлять режимами</source>
@@ -1285,8 +1285,8 @@ Current bindings are still in memory.</translation>
       <translation>Snapshot of the current scene. Open the panel for live readings.</translation>
     </message>
     <message>
-      <source>Чтение и запись</source>
-      <translation>Read and write</translation>
+      <source>Открыть панель  →</source>
+      <translation>Open panel  →</translation>
     </message>
     <message>
       <source>Файлы проекта</source>
@@ -1431,62 +1431,6 @@ Current bindings are still in memory.</translation>
 %1</translation>
     </message>
     <message>
-      <source>Проверяем карту сигналов…</source>
-      <translation>Checking signal map…</translation>
-    </message>
-    <message>
-      <source>Выбрать карту сигналов RMP…</source>
-      <translation>Choose RMP signal map…</translation>
-    </message>
-    <message>
-      <source>Открыть файл привязок…</source>
-      <translation>Open bindings file…</translation>
-    </message>
-    <message>
-      <source>Открыть панель · на паузе</source>
-      <translation>Open panel · paused</translation>
-    </message>
-    <message>
-      <source>Приборы переключаются сами</source>
-      <translation>Instruments change automatically</translation>
-    </message>
-    <message>
-      <source>Отключить обмен и открыть на паузе</source>
-      <translation>Disconnect and open paused</translation>
-    </message>
-    <message>
-      <source>Проверить показания без стенда</source>
-      <translation>Check readings offline</translation>
-    </message>
-    <message>
-      <source>Смотреть показания приборов</source>
-      <translation>View instrument readings</translation>
-    </message>
-    <message>
-      <source>Нет доступных команд</source>
-      <translation>No commands available</translation>
-    </message>
-    <message>
-      <source>Открыть панель для включения записи</source>
-      <translation>Open the panel to enable writing</translation>
-    </message>
-    <message>
-      <source>Отправлять команды с приборов</source>
-      <translation>Send commands from instruments</translation>
-    </message>
-    <message>
-      <source>Сначала откройте сцену кабины.</source>
-      <translation>Open a cockpit scene first.</translation>
-    </message>
-    <message>
-      <source>Проверьте карту сигналов и привязки.</source>
-      <translation>Check the signal map and bindings.</translation>
-    </message>
-    <message>
-      <source>Нет доступных команд записи. Проверьте привязки.</source>
-      <translation>No write commands available. Check the bindings.</translation>
-    </message>
-    <message>
       <source>Откройте сцену кабины в проекте.</source>
       <translation>Open a cockpit scene in Project.</translation>
     </message>
@@ -1517,10 +1461,6 @@ Current bindings are still in memory.</translation>
     <message>
       <source>Нет привязок к сигналам. Откройте диагностику или файл привязок в проекте.</source>
       <translation>No signal bindings. Open Diagnostics or load a bindings file in Project.</translation>
-    </message>
-    <message>
-      <source>Нет доступных команд. Проверьте привязки или выберите «Чтение».</source>
-      <translation>No available commands. Check bindings or select Read.</translation>
     </message>
     <message>
       <source>Стенд заблокирован для этой копии. Для работы со стендом запустите Viewer отдельно.</source>
@@ -1567,24 +1507,12 @@ Current bindings are still in memory.</translation>
       <translation>This cockpit has no rig commands. Only reading is available.</translation>
     </message>
     <message>
-      <source>Нажатия на приборы отправляют команды только в тестовую модель.</source>
-      <translation>Clicking instruments sends commands to the test model only.</translation>
+      <source>Подключить стенд</source>
+      <translation>Connect to rig</translation>
     </message>
     <message>
-      <source>Показания меняются автоматически. Нажатие на прибор только выделяет его.</source>
-      <translation>Readings update automatically. Clicking only selects an instrument.</translation>
-    </message>
-    <message>
-      <source>Подключить стенд для чтения</source>
-      <translation>Connect to rig for reading</translation>
-    </message>
-    <message>
-      <source>Начать запись</source>
-      <translation>Start writing</translation>
-    </message>
-    <message>
-      <source>Начать чтение</source>
-      <translation>Start reading</translation>
+      <source>Запустить модель</source>
+      <translation>Start model</translation>
     </message>
     <message>
       <source>Источник данных</source>
@@ -1661,10 +1589,6 @@ Current bindings are still in memory.</translation>
     <message>
       <source>Ждём запуска RaNET. Чтение начнётся автоматически.</source>
       <translation>Waiting for RaNET to start. Reading will begin automatically.</translation>
-    </message>
-    <message>
-      <source>Когда поступят данные, нажмите «Запись» на панели и подтвердите действие.</source>
-      <translation>Once data arrives, click Write on the panel and confirm.</translation>
     </message>
     <message>
       <source>Конфигурация RaNET</source>
