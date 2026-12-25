@@ -264,7 +264,7 @@ void PanelInspectorModel::rebuild()
         row.description = meta.value("description").toString();
         row.cells[Component] = view->componentTitle(id);
         row.cells[Property] = field ? field->title : key;
-        row.cells[Signal] = source;
+        row.cells[Signal] = meta.value("name", source).toString();
         row.cells[Address] = meta.value("address").toString();
         row.cells[Access] = error ? (m_audit ? tr("Ошибка") : issue)
             : !linked         ? tr("Без привязки")
@@ -318,6 +318,8 @@ void PanelInspectorModel::rebuild()
             if (shared.size() > 1)
                 row.advice += "\n" + tr("Общая ячейка %1 — %2").arg(address, shared.join(", "));
         }
+        if (row.cells[Signal] != source)
+            row.advice.prepend(tr("В привязках — %1 · в карте — %2").arg(source, row.cells[Signal]) + "\n");
         row.matches = { true, linked && !temporary, !linked, writable, error, testWrite, temporary };
         for (int category = 0; category < FilterCount; ++category)
             m_counts[category] += row.matches[category];

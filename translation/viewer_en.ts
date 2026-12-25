@@ -291,10 +291,6 @@
       <translation>Signal %1 has multiple addresses. Select one in Bindings.</translation>
     </message>
     <message>
-      <source>Не найден сигнал %1</source>
-      <translation>Signal %1 not found</translation>
-    </message>
-    <message>
       <source>Проверьте множитель и таблицу положений</source>
       <translation>Check the multiplier and position table</translation>
     </message>
@@ -2303,6 +2299,10 @@ Current bindings are still in memory.</translation>
       <source>Общая ячейка %1 — %2</source>
       <translation>Shared address %1 — %2</translation>
     </message>
+    <message>
+      <source>В привязках — %1 · в карте — %2</source>
+      <translation>Binding — %1 · Map — %2</translation>
+    </message>
   </context>
   <context>
     <name>PanelInspectorWidget</name>
@@ -2833,10 +2833,6 @@ Read and Simulation send no commands.</translation>
       <translation>ModelKab mismatch · expected %1, %2 (%3 bits)</translation>
     </message>
     <message>
-      <source>Сигнал отсутствует в карте</source>
-      <translation>Signal missing from map</translation>
-    </message>
-    <message>
       <source>Карта содержит некорректные адреса</source>
       <translation>The map contains invalid addresses</translation>
     </message>
@@ -2883,6 +2879,18 @@ Read and Simulation send no commands.</translation>
     <message>
       <source>Нет кадров модели. RaNET разрешает только чтение.</source>
       <translation>No model frames. RaNET allows read access only.</translation>
+    </message>
+    <message>
+      <source>Не найден сигнал %1</source>
+      <translation>Signal %1 not found</translation>
+    </message>
+    <message>
+      <source>Проверьте %1 вручную. Тип, разрядность или описание отличаются от ModelKab.</source>
+      <translation>Check %1 manually. The type, bit width or description differs from ModelKab.</translation>
+    </message>
+    <message>
+      <source>У сигнала %1 несколько адресов. Выберите адрес в привязках.</source>
+      <translation>Signal %1 has multiple addresses. Select one in Bindings.</translation>
     </message>
   </context>
   <context>

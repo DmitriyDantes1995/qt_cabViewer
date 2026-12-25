@@ -476,7 +476,8 @@ void BindingEditorWidget::chooseSource()
     });
 
     // Searching only affects the picker. Esc leaves the previous draft intact.
-    const auto filter = [search, file, table, count, pick, current = m_source->text()] {
+    const auto current = frame.sourceInfo(m_source->text()).value("name", m_source->text()).toString();
+    const auto filter = [search, file, table, count, pick, current] {
         const auto query = search->text().trimmed();
         const auto path = file->currentData();
         int matches = 0, last = -1, existing = -1;
@@ -506,10 +507,11 @@ void BindingEditorWidget::chooseSource()
     connect(search, &QLineEdit::textChanged, dialog, filter);
     connect(file, &QComboBox::currentIndexChanged, dialog, filter);
     connect(this, &BindingEditorWidget::selected, dialog, &QDialog::reject);
-    connect(dialog, &QDialog::accepted, this, [this, table] {
-        if (!table->selectionModel()->hasSelection())
+    connect(dialog, &QDialog::accepted, this, [this, table, catalog = frame] {
+        if (!table->selectionModel()->hasSelection() || !catalog.sharesCatalog(m_bridge->latestSnapshot()))
             return;
-        m_source->setText(table->item(table->currentRow(), 0)->text());
+        // Keep the project portable. Only a verified match has a shared binding name.
+        m_source->setText(catalog.bindingSource(table->item(table->currentRow(), 0)->text()));
         updateDraft();
     });
     filter();
@@ -618,6 +620,8 @@ void BindingEditorWidget::updateDraft()
     QString address = s["type"].toString() + tr(" · байт %1").arg(s["offset"].toInt());
     if (s["type"] == "bit")
         address += tr(" · бит %1 · длина %2").arg(s["bitOffset"].toInt()).arg(s["bitLength"].toInt());
+    if (!s.isEmpty() && s["name"].toString() != b.sourceName)
+        address.prepend(s["name"].toString() + "  ·  ");
     m_address->setText(s.isEmpty() ? QString() : s["rmpFileName"].toString() + "  ·  " + address);
     m_address->setVisible(!s.isEmpty());
     QStringList codes;

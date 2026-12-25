@@ -17,6 +17,28 @@ namespace
 constexpr qint64 FrameTimeoutMs = 1500;
 constexpr qint64 WriteTimeoutMs = 1000;
 
+// These identifiers and indices describe the two cockpit stations in ModelCommonHeader.
+// Other models (including the Su-25 adapter) have independent signal contracts.
+QString cockpitPrefix(int index)
+{
+    switch (index) {
+    case MODEL_INDEX_KAB: return QStringLiteral("KAB1_");
+    case MODEL_INDEX_KAB2: return QStringLiteral("KAB2_");
+    case MODEL_INDEX_COCPITADAPT: return QStringLiteral("MCA1_");
+    case MODEL_INDEX_COCPITADAPT2: return QStringLiteral("MCA2_");
+    default: return {};
+    }
+}
+
+QString signalDescription(QString text)
+{
+    // Keep units, signs and code tables intact. Ignore only typography.
+    text = text.simplified().replace(" : ", " ").replace(": ", " ");
+    if (text.endsWith('.'))
+        text.chop(1);
+    return text;
+}
+
 void setFieldBits(unsigned char* raw, int offset, int width, quint32 value)
 {
     for (int i = 0; i < width; ++i) {
@@ -91,6 +113,7 @@ void ReadRanet::setCatalog(const Snapshot& catalog)
 {
     // Only the implicitly shared RMP catalog. No frame, connection or write queue is inherited.
     m_sources = catalog.m_sources;
+    m_aliases = catalog.m_aliases;
     m_ambiguous = catalog.m_ambiguous;
     m_rmpIndices = catalog.m_indices;
     m_rmpModelSizes = catalog.m_sizes;
@@ -190,6 +213,7 @@ void ReadRanet::connectToRanet(
         }
         // A stand's map belongs to this connection, never to the user's saved cabin.
         m_projectCatalog = catalogSnapshot();
+        candidate.rebuildAliases();
         setCatalog(candidate.catalogSnapshot());
     }
     m_commonMemoryName = trimmedMemoryName;
@@ -447,7 +471,7 @@ void ReadRanet::updateSimulatedFrame()
     // Test stimuli only. Resolve offsets from the same RMP as the viewer.
     auto* bytes = reinterpret_cast<unsigned char*>(m_modelBuffer);
     auto signal = [&](const QString& name, double value) {
-        const auto it = m_sources.constFind(name);
+        const auto it = m_sources.constFind(m_aliases.value(name, name));
         if (it == m_sources.cend() || it->offset < int(sizeof(TModelHeader)))
             return;
         auto* destination = bytes + it->offset;
@@ -461,8 +485,7 @@ void ReadRanet::updateSimulatedFrame()
             setFieldBits(destination, it->bitOffset, it->bitLength, quint32(value));
         }
     };
-    Snapshot controls;
-    controls.m_sources = m_sources;
+    auto controls = catalogSnapshot();
     controls.m_bytes = QByteArray::fromRawData(reinterpret_cast<const char*>(bytes), m_mappedSize);
     m_frameTimeMs = m_simulationTime.elapsed();
     const double seconds = m_frameTimeMs / 1000.0;
@@ -470,18 +493,22 @@ void ReadRanet::updateSimulatedFrame()
     const int tick = int(m_frameTimeMs / 1000);
     const int phase = tick % 12;
     const bool lit = (tick / 3) % 2;
+    // The test generator classifies signals by kind but writes each real RMP field only once.
+    const auto kind = [prefix = cockpitPrefix(m_modelIndex)](QStringView name) {
+        return name.startsWith(prefix) ? name.sliced(prefix.size()) : name;
+    };
     if (m_automatic) {
         // Generate inputs only during observation. In control mode the user's
         // button edges and detents must survive subsequent model frames.
         for (auto it = m_sources.cbegin(); it != m_sources.cend(); ++it) {
-            const auto& name = it.key();
-            if (name.endsWith("_kab2"))
+            const auto name = kind(it.key());
+            if (name.endsWith(u"_kab2"))
                 continue;
             if (it->type == "bit" && it->bitLength == 1
-                && (name.startsWith("btn_") || name.startsWith("tbl_")))
-                signal(name, (tick + it->offset) % 2);
-            else if (it->type == "uint16" && name.startsWith("rst_"))
-                signal(name, qRound(65535 * sweep));
+                && (name.startsWith(u"btn_") || name.startsWith(u"tbl_")))
+                signal(it.key(), (tick + it->offset) % 2);
+            else if (it->type == "uint16" && name.startsWith(u"rst_"))
+                signal(it.key(), qRound(65535 * sweep));
         }
         signal("tbl_purdeltah", tick % 11);
         signal("tbl_purmode", tick % 7);
@@ -538,7 +565,7 @@ void ReadRanet::updateSimulatedFrame()
     const bool down = controls.readValue("tbl_gears").toBool();
     const bool transit = m_automatic && (phase == 3 || phase == 9);
     for (auto it = m_sources.cbegin(); it != m_sources.cend(); ++it)
-        if (it.key().startsWith("lmp_") && !it.key().endsWith("_kab2") && it->bitLength == 1)
+        if (kind(it.key()).startsWith(u"lmp_") && !it.key().endsWith("_kab2") && it->bitLength == 1)
             signal(it.key(), lit);
     for (const auto name : {"lmp_ip_gear", "lmp_ip_gear_lh", "lmp_ip_gear_rh"})
         signal(name, down && !transit);
@@ -591,6 +618,7 @@ ReadRanet::Snapshot ReadRanet::catalogSnapshot() const
 {
     Snapshot snapshot;
     snapshot.m_sources = m_sources;
+    snapshot.m_aliases = m_aliases;
     snapshot.m_ambiguous = m_ambiguous;
     snapshot.m_indices = m_rmpIndices;
     snapshot.m_sizes = m_rmpModelSizes;
@@ -662,11 +690,10 @@ QVariant ReadRanet::Snapshot::readValue(const QString& sourceName) const
 {
     if (!hasData())
         return QVariant();
-    const auto it = m_sources.constFind(sourceName);
-    if (it == m_sources.cend()) {
-        qDebug() << "Unknown RaNET source:" << sourceName;
-        return QVariant();
-    }
+    const auto it = m_sources.constFind(m_aliases.value(sourceName, sourceName));
+    // Missing bindings are reported by the audit and once by the bridge, not on every frame.
+    if (it == m_sources.cend())
+        return {};
 
     const auto& info = it.value();
     const qsizetype memorySize = m_bytes.size();
@@ -804,11 +831,11 @@ bool ReadRanet::writeValue(const QString& source, const QVariant& value, bool in
 {
     if (!inWorkerThread() || !canWriteNow())
         return false;
-    const auto it = m_sources.constFind(source);
+    const auto it = m_sources.constFind(m_aliases.value(source, source));
     if (it == m_sources.cend())
         return false;
     const auto& info = it.value();
-    if (!info.issue(source, m_rmpIndices.value(info.rmpPath, -1), true).isEmpty())
+    if (!info.issue(source, m_rmpIndices.value(info.rmpPath, -1), true, it.key() != source).isEmpty())
         return false;
     const bool word = info.type == "uint16";
     const bool packed = info.type == "bit";
@@ -857,6 +884,7 @@ bool ReadRanet::loadSourcesFromRmp(const QString& filePath, bool append)
     if (!inWorkerThread() || m_partner)
         return false;
     const auto result = loadRmpFile(filePath, append);
+    rebuildAliases();
     publishSnapshot();
     emit sourcesChanged();
     return result.hasSources;
@@ -907,6 +935,7 @@ void ReadRanet::loadSourcesFromRmpFiles(const QStringList& filePaths, bool newPr
     m_rmpModelSizes.swap(candidate.m_rmpModelSizes);
     m_rmpLayoutsComplete.swap(candidate.m_rmpLayoutsComplete);
     m_ambiguous.swap(candidate.m_ambiguous);
+    rebuildAliases();
     publishSnapshot();
     emit sourcesChanged();
     emit catalogResult(filePaths, {}, m_ambiguous.size());
@@ -923,6 +952,7 @@ QString ReadRanet::SourceInfo::qualifiedName(const QString& name) const
 
 void ReadRanet::clearSources()
 {
+    m_aliases.clear();
     m_ambiguous.clear();
     m_rmpIndices.clear();
     m_sources.clear();
@@ -1115,14 +1145,14 @@ ReadRanet::RmpLoadResult ReadRanet::loadRmpFile(const QString& filePath, bool ap
 
 bool ReadRanet::hasSource(const QString& sourceName) const
 {
-    return inWorkerThread() && m_sources.contains(sourceName);
+    return inWorkerThread() && (m_sources.contains(sourceName) || m_aliases.contains(sourceName));
 }
 
 QString ReadRanet::sourceType(const QString& sourceName) const
 {
     if (!inWorkerThread())
         return QString();
-    const auto sourceIt = m_sources.constFind(sourceName);
+    const auto sourceIt = m_sources.constFind(m_aliases.value(sourceName, sourceName));
     return sourceIt == m_sources.constEnd()
         ? QString()
         : sourceIt.value().type;
@@ -1132,7 +1162,7 @@ int ReadRanet::sourceBitLength(const QString& sourceName) const
 {
     if (!inWorkerThread())
         return 0;
-    const auto sourceIt = m_sources.constFind(sourceName);
+    const auto sourceIt = m_sources.constFind(m_aliases.value(sourceName, sourceName));
     return sourceIt == m_sources.constEnd()
         ? 0
         : sourceIt.value().bitLength;
@@ -1140,7 +1170,7 @@ int ReadRanet::sourceBitLength(const QString& sourceName) const
 
 bool ReadRanet::Snapshot::hasSource(const QString& sourceName) const
 {
-    return m_sources.contains(sourceName);
+    return m_sources.contains(sourceName) || m_aliases.contains(sourceName);
 }
 
 bool ReadRanet::Snapshot::matchesModel(int index) const
@@ -1157,19 +1187,49 @@ QString ReadRanet::SourceInfo::address() const
     return type == "bit" ? byte + '.' + QString::number(bitOffset) : byte;
 }
 
-QString ReadRanet::SourceInfo::issue(const QString& name, int model, bool writing) const
+const QMap<QString, ReadRanet::SourceInfo>& ReadRanet::referenceSources()
 {
-    if (writing && offset < int(sizeof(TModelHeader)))
-        return tr("Запись в служебный заголовок запрещена");
-    if (model != MODEL_INDEX_KAB || rmpFileName.isEmpty())
-        return {};
-    // Keep a single immutable reference parsed by the same RMP reader. Never
-    // replace the operator's catalog with these addresses.
     static const auto reference = [] {
         ReadRanet reader;
         reader.loadRmpFile(":/debug/import/ModelKab.rmp", false);
         return reader.m_sources;
     }();
+    return reference;
+}
+
+void ReadRanet::rebuildAliases()
+{
+    m_aliases.clear();
+    if (m_rmpIndices.size() != 1 || m_rmpModelSizes.size() != 1 || !m_rmpLayoutsComplete.first())
+        return;
+    const auto prefix = cockpitPrefix(m_rmpIndices.first());
+    if (prefix.isEmpty())
+        return;
+    const auto& reference = referenceSources();
+    for (auto it = m_sources.cbegin(); it != m_sources.cend(); ++it) {
+        if (!it.key().startsWith(prefix) || it.key().contains(';') || it->offset < int(sizeof(TModelHeader)))
+            continue;
+        const auto key = it.key().sliced(prefix.size());
+        if (m_sources.contains(key) || m_ambiguous.contains(key))
+            continue;
+        const auto expected = reference.constFind(key);
+        if (expected == reference.cend() || expected->type != it->type || expected->width() != it->width()
+            || expected->description.isEmpty()
+            || signalDescription(expected->description) != signalDescription(it->description))
+            continue;
+        m_aliases.insert(key, it.key());
+    }
+}
+
+QString ReadRanet::SourceInfo::issue(const QString& name, int model, bool writing, bool alias) const
+{
+    if (writing && offset < int(sizeof(TModelHeader)))
+        return tr("Запись в служебный заголовок запрещена");
+    // A verified alias reads the selected RMP's address. A command also needs the
+    // reference address, even when the adapter has a different model index.
+    if (rmpFileName.isEmpty() || (alias ? !writing : model != MODEL_INDEX_KAB))
+        return {};
+    const auto& reference = referenceSources();
     if (reference.isEmpty())
         return tr("Нет встроенной карты ModelKab для сверки");
     auto expected = reference.constFind(name);
@@ -1183,30 +1243,38 @@ QString ReadRanet::SourceInfo::issue(const QString& name, int model, bool writin
 
 QString ReadRanet::Snapshot::addressIssue(const QString& name, bool writing) const
 {
-    const auto it = m_sources.constFind(name);
-    if (it == m_sources.cend())
-        return tr("Сигнал отсутствует в карте");
+    const auto it = m_sources.constFind(m_aliases.value(name, name));
+    if (it == m_sources.cend()) {
+        const auto prefix = m_indices.size() == 1 ? cockpitPrefix(m_indices.first()) : QString();
+        const auto candidate = prefix + name;
+        if (!prefix.isEmpty() && m_ambiguous.contains(candidate))
+            return tr("У сигнала %1 несколько адресов. Выберите адрес в привязках.").arg(candidate);
+        if (!prefix.isEmpty() && m_sources.contains(candidate))
+            return tr("Проверьте %1 вручную. Тип, разрядность или описание отличаются от ModelKab.").arg(candidate);
+        return tr("Не найден сигнал %1").arg(name);
+    }
     if (!m_layouts.value(it->rmpPath))
         return tr("Карта содержит некорректные адреса");
-    return it->issue(name, m_indices.value(it->rmpPath, -1), writing);
+    return it->issue(name, m_indices.value(it->rmpPath, -1), writing, it.key() != name);
 }
 
 bool ReadRanet::Snapshot::overlap(const QString& first, const QString& second) const
 {
-    const auto a = m_sources.constFind(first), b = m_sources.constFind(second);
+    const auto a = m_sources.constFind(m_aliases.value(first, first));
+    const auto b = m_sources.constFind(m_aliases.value(second, second));
     return a != m_sources.cend() && b != m_sources.cend()
         && a->firstBit() < b->firstBit() + b->width() && b->firstBit() < a->firstBit() + a->width();
 }
 
 QVariantMap ReadRanet::Snapshot::sourceInfo(const QString& name) const
 {
-    const auto it = m_sources.constFind(name);
+    const auto it = m_sources.constFind(m_aliases.value(name, name));
     if (it == m_sources.cend())
         return {};
     QString address = it->address();
     if (it->rmpFileName.isEmpty())
         address.prepend("SIM ");
-    return { { "name", name }, { "type", it->type }, { "offset", it->offset }, { "address", address },
+    return { { "name", it.key() }, { "type", it->type }, { "offset", it->offset }, { "address", address },
         { "description", it->description }, { "bitOffset", it->bitOffset }, { "bitLength", it->bitLength },
         { "rmpPath", it->rmpPath }, { "rmpFileName", it->rmpFileName },
         { "modelIndex", m_indices.value(it->rmpPath, -1) }, { "width", it->width() } };

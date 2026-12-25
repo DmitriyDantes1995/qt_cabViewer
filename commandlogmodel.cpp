@@ -77,11 +77,12 @@ quint64 CommandLogModel::start(const QString& scene, const QString& component, c
         m_entries.removeLast();
         endRemoveRows();
     }
-    const auto address = snapshot.sourceInfo(source).value("address").toString();
+    const auto signal = snapshot.sourceInfo(source);
+    const auto address = signal.value("address").toString();
     const auto memory = !snapshot.hasData() ? tr("Нет связи") : snapshot.simulated() ? tr("Тест") : tr("RaNET");
     const auto id = ++m_serial;
     beginInsertRows({}, 0, 0);
-    m_entries.prepend({id, QTime::currentTime(), scene, component, property, source, address, memory,
+    m_entries.prepend({id, QTime::currentTime(), scene, component, property, signal.value("name", source).toString(), address, memory,
                        requested, wire, Result::Pending, {}});
     endInsertRows();
     return id;

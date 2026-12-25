@@ -288,12 +288,10 @@ QString BindingManager::issue(
         return targetError;
     if (snapshot.ambiguous(b.sourceName))
         return tr("У сигнала %1 несколько адресов. Выберите адрес в привязках.").arg(b.sourceName);
-    const auto info = snapshot.sourceInfo(b.sourceName);
-    if (info.isEmpty())
-        return tr("Не найден сигнал %1").arg(b.sourceName);
     const auto addressError = snapshot.addressIssue(b.sourceName, b.canWrite(true));
     if (!addressError.isEmpty())
         return addressError;
+    const auto info = snapshot.sourceInfo(b.sourceName);
     const auto type = info.value("type").toString();
     const auto bits = info.value("bitLength").toInt();
     if (!(b.scale > 0) || !qIsFinite(b.scale) || (!b.states.isEmpty() && b.scale != 1))

@@ -78,6 +78,7 @@ private slots:
     void rejectedBatchKeepsCatalog();
     void bitOffsetsRelativeToWord();
     void repeatedNamesRequireAddress();
+    void cockpitSignalCompatibility();
     void readsPackedIndicatorFields();
     void packedIndicatorsReachIndependentBindings();
     void simulatedDisplaysAndFeedback();
@@ -223,6 +224,85 @@ void RanetBoundaryTest::bitOffsetsRelativeToWord()
     QCOMPARE(memory.bytes[398], char(0x40));
     QCOMPARE(memory.bytes[399], char(0x17));
     QCOMPARE(reinterpret_cast<TModelHeader*>(memory.bytes)->WriteSize, 400u);
+}
+
+void RanetBoundaryTest::cockpitSignalCompatibility()
+{
+    QTemporaryDir tmp;
+    Mapping memory;
+    QVERIFY(tmp.isValid() && memory.bytes);
+    QFile reference(":/debug/import/ModelKab.rmp");
+    QVERIFY(reference.open(QIODevice::ReadOnly));
+    QByteArray gear;
+    while (!reference.atEnd()) {
+        const auto line = reference.readLine();
+        if (line.startsWith("Bit field;tbl_gears;")) {
+            gear = line;
+            break;
+        }
+    }
+    QVERIFY(gear.contains(";139;7;1;"));
+    const auto adapter = QByteArray(gear).replace(";tbl_gears;", ";MCA1_tbl_gears;");
+    ReadRanet reader;
+    const auto load = [&](const QByteArray& data) {
+        const auto file = writeRmp(tmp, "Model index=1\n" + data);
+        return !file.isEmpty() && reader.loadSourcesFromRmp(file);
+    };
+    QVERIFY(load(adapter));
+    reader.connectToRanet(memory.name, 1);
+    auto* model = memory.bytes + sizeof(TCommonModel);
+    model[139] = char(0x82);
+    memory.produce(1);
+    const auto first = poll(reader);
+    QCOMPARE(first.sourceCount(), 1);
+    QCOMPARE(first.sourcesForUi().size(), 1);
+    QCOMPARE(first.sourceInfo("tbl_gears").value("name").toString(), "MCA1_tbl_gears");
+    QCOMPARE(first.bindingSource("MCA1_tbl_gears"), "tbl_gears");
+    QCOMPARE(first.readValue("tbl_gears").toInt(), 1);
+    QVERIFY(first.overlap("tbl_gears", "MCA1_tbl_gears"));
+    QVERIFY(first.addressIssue("tbl_gears", true).isEmpty());
+    QVERIFY(reader.writeBit("tbl_gears", false));
+    QCOMPARE(model[139], char(2));
+    QCOMPARE(memory.bytes[139], char(0));
+    reinterpret_cast<TModelHeader*>(model)->WriteSize = 0;
+
+    // Signals can move between model layouts. A relocated command must never be auto-written.
+    const auto moved = QByteArray(adapter).replace(";139;7;", ";202;3;");
+    QVERIFY(load(moved));
+    model[202] = 8;
+    memory.produce(1);
+    const auto shifted = poll(reader);
+    QVERIFY(shifted.addressIssue("tbl_gears", false).isEmpty());
+    QCOMPARE(shifted.readValue("tbl_gears").toInt(), 1);
+    QVERIFY(shifted.addressIssue("tbl_gears", true).contains("139.7"));
+    QVERIFY(!reader.writeBit("tbl_gears", false));
+    QCOMPARE(model[202], char(8));
+    QVERIFY(!reader.matchesWriteTarget(first));
+    QCOMPARE(first.sourceInfo("tbl_gears").value("address").toString(), "139.7");
+
+    for (const auto& data : {QByteArray(adapter).replace(";7;1;", ";7;2;"),
+                             QByteArray(adapter).replace("MCA1_", "MCA2_"),
+                             QByteArray("Bit field;MCA1_tbl_gears;inverted;139;7;1\n"),
+                             adapter + moved}) {
+        QVERIFY(load(data));
+        const auto rejected = poll(reader);
+        QVERIFY(!rejected.hasSource("tbl_gears"));
+        QVERIFY(!rejected.readValue("tbl_gears").isValid());
+        QVERIFY(!reader.writeBit("tbl_gears", true));
+    }
+    QVERIFY(load(gear + moved));
+    QCOMPARE(poll(reader).sourceInfo("tbl_gears").value("address").toString(), "139.7");
+    reader.disconnectFromRanet();
+    // A temporary stand catalog and its aliases live and die together.
+    const auto stand = writeRmp(tmp, "Model index=8\n" + QByteArray(adapter).replace("MCA1_", "KAB1_"), "stand.rmp");
+    reader.connectToRanet(memory.name, 8, "ModelKab", stand);
+    memory.produce(8);
+    QCOMPARE(poll(reader).sourceInfo("tbl_gears").value("name").toString(), "KAB1_tbl_gears");
+    ReadRanet::Snapshot restored;
+    connect(&reader, &ReadRanet::newData, this, [&](const auto& frame) { restored = frame; });
+    reader.disconnectFromRanet();
+    QCOMPARE(restored.sourceInfo("tbl_gears").value("name").toString(), "tbl_gears");
+    QVERIFY(!restored.hasSource("KAB1_tbl_gears"));
 }
 
 void RanetBoundaryTest::repeatedNamesRequireAddress()

@@ -1325,7 +1325,7 @@ void BindingsTest::selfCheckCoversCabin()
     QTest::mouseClick(button("overviewCheck"), Qt::LeftButton);
     QTRY_VERIFY_WITH_TIMEOUT(button("checkExport")->isEnabled(), 60000);
     const auto& report = check->report();
-    QCOMPARE(report.properties, 454);
+    QCOMPARE(report.properties, 462);
     QCOMPARE(report.bindings, 264);
     QCOMPARE(table->rowCount(), report.properties + 6);
     capture("report");
@@ -2150,12 +2150,17 @@ void BindingsTest::su27CabinProject()
     }
     qInfo() << "Cabin" << total << "bound" << assigned << "SIM" << bridge->testChannels().size();
     QVERIFY2(issues.isEmpty(), qPrintable(issues.join('\n')));
-    QCOMPARE(total, 454);
+    QCOMPARE(total, 462);
     QCOMPARE(assigned, 264);
     const auto volume = bridge->bindingsForView(view(2))->lookup("KnurledKnob_2", "value");
     QCOMPARE(volume.toSource(1.0, true).toDouble(), 65535.0);
     QVERIFY(!volume.toSource(1.0, false).isValid());
     QCOMPARE(assigned + bridge->testChannels().size(), total);
+    auto* leftLinks = bridge->bindingsForView(view(1));
+    QCOMPARE(leftLinks->bindings().size(), 81);
+    QCOMPARE(leftLinks->lookup("RoundButton_15", "value").sourceName, "btn_aim_change_end");
+    QCOMPARE(leftLinks->lookup("RoundButton_14", "value").sourceName, "btn_aim_alm");
+    QVERIFY(leftLinks->lookup("RoundButton_8", "value").sourceName.isEmpty());
     auto* rightLinks = bridge->bindingsForView(view(2));
     QCOMPARE(rightLinks->bindings().size(), 101);
     QCOMPARE(view(2)->componentTitle("UpperDcVoltmeter"), "Вольтметр постоянного тока");

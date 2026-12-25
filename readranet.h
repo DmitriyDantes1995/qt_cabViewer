@@ -33,7 +33,7 @@ class ReadRanet : public QObject
         QString address() const;
         int firstBit() const { return offset * 8 + (type == "bit" ? bitOffset : 0); }
         int width() const { return type == "bit" ? bitLength : type == "uint16" ? 16 : 32; }
-        QString issue(const QString& name, int model, bool writing) const;
+        QString issue(const QString& name, int model, bool writing, bool alias) const;
         int offset = 0;
         int bitOffset = 0;
         int bitLength = 0;
@@ -72,6 +72,7 @@ public:
         bool hasSource(const QString& sourceName) const;
         QVariantList sourcesForUi() const;
         QVariantMap sourceInfo(const QString& name) const;
+        QString bindingSource(const QString& signal) const { return m_aliases.key(signal, signal); }
         QString addressIssue(const QString& name, bool writing) const;
         bool overlap(const QString& first, const QString& second) const;
         bool ambiguous(const QString& name) const { return m_ambiguous.contains(name); }
@@ -98,6 +99,7 @@ public:
         QMap<QString, bool> m_layouts;
         qint64 m_automaticTimeMs = -1;
         QByteArray m_bytes;
+        QMap<QString, QString> m_aliases;
         QMap<QString, SourceInfo> m_sources;
         QSet<QString> m_ambiguous;
     };
@@ -206,6 +208,7 @@ private:
     QMap<QString, int> m_rmpIndices;
     QSet<QString> m_ambiguous;
 
+    QMap<QString, QString> m_aliases;
     QMap<QString, SourceInfo> m_sources;
     QMap<QString, int> m_rmpModelSizes;
     QMap<QString, bool> m_rmpLayoutsComplete;
@@ -216,6 +219,8 @@ private:
     bool m_readOnlyMapping = false;
     QString m_modelName;
     bool matchesHeader(const TModelHeader& header) const;
+    static const QMap<QString, SourceInfo>& referenceSources();
+    void rebuildAliases();
     Snapshot catalogSnapshot() const;
     void setCatalog(const Snapshot& catalog);
     std::optional<Snapshot> m_projectCatalog;
