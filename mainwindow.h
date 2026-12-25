@@ -76,7 +76,7 @@ private:
     int m_externalSceneCounter = 0;
     QStringList m_loadedRmpPaths;
     QString m_catalogError, m_connectionError, m_viewName = "Main View", m_id, m_key;
-    int m_issues = 0, m_writable = 0, m_linked = 0;
+    int m_issues = 0, m_writable = 0, m_linked = 0, m_matched = 0;
     Mode m_target = Mode::Read;
     bool m_connected = false, m_connecting = false, m_loading = false;
 
@@ -92,7 +92,13 @@ private:
     QPushButton *m_sections, *m_settings, *m_panelsButton, *m_disconnect, *m_openCabin, *m_demo;
     QList<QPushButton*> m_recent;
     QLabel *m_recentEmpty, *m_homeHint;
-    QWidget *m_connectionOptions, *m_connectionInputs;
+    QWidget *m_connectionOptions, *m_connectionInputs, *m_standConfig, *m_modelFields, *m_liveModes;
+    QComboBox* m_standModels;
+    QCheckBox* m_manualStand;
+    QLabel* m_iniLabel;
+    QTimer* m_retry;
+    QString m_iniPath, m_iniMemory;
+    int m_modelCount = 0;
     QWidget *m_projectBody, *m_projectStart, *m_projectOverview;
     QPushButton *m_chooseScene, *m_saveCabin, *m_filesToggle, *m_setupExchange;
     QAction *m_addPanel, *m_panelButton, *m_focus, *m_mark;
@@ -154,9 +160,16 @@ private:
     void setupRanet();
     void requestMode(Mode mode);
     void changeConnection();
+    void openStand();
+    void refreshStand(const QString& path = {});
+    bool configuredStand() const;
+    int selectedModelIndex() const;
+    QString selectedMemory() const;
+    QString standMap() const;
     void updateAccess();
     void updateStatus();
     void updateConnectionSummary(Mode startMode);
+    QString writeRestriction() const;
     void rebuildComponents();
     void selectComponent(const QString& id, const QString& property = {});
     SimplifiedCabView* activeView() const;

@@ -277,6 +277,11 @@ void MainWindow::setupUi()
     menu->setObjectName("modeMenu");
     menu->setToolTipsVisible(true);
     m_modeButton->setMenu(menu);
+    m_liveModes = new QWidget;
+    auto* liveModes = new QHBoxLayout(m_liveModes);
+    liveModes->setContentsMargins(0, 0, 0, 0);
+    liveModes->setSpacing(2);
+    nav->addWidget(m_liveModes);
     nav->addWidget(m_modeButton);
     m_modes.resize(3);
     const auto addMode = [this, menu](Mode mode, const char* name, const char* text, const char* tip) {
@@ -290,6 +295,14 @@ void MainWindow::setupUi()
     addMode(Mode::Simulation, "modeSimulation", QT_TR_NOOP("Имитация"), QT_TR_NOOP("Проверять приборы без подключения к RaNET"));
     addMode(Mode::Read, "modeRead", QT_TR_NOOP("Чтение"), QT_TR_NOOP("Получать показания без отправки команд"));
     addMode(Mode::Write, "modeWrite", QT_TR_NOOP("Запись"), QT_TR_NOOP("Отправлять команды с доступных органов управления"));
+    for (auto mode : { Mode::Read, Mode::Write }) {
+        auto* option = new QToolButton;
+        option->setObjectName(mode == Mode::Read ? "panelRead" : "panelWrite");
+        option->setDefaultAction(m_modes[int(mode)]);
+        option->setToolButtonStyle(Qt::ToolButtonTextOnly);
+        option->setCursor(Qt::PointingHandCursor);
+        liveModes->addWidget(option);
+    }
     menu->addSeparator();
     m_interrupt = m_texts.caption(menu->addAction(QString()), QT_TR_NOOP("Имитировать обрыв"));
     m_interrupt->setObjectName("interruptTestFrames");
@@ -522,8 +535,9 @@ QWidget* MainWindow::panelPage(QHBoxLayout* header)
     connect(m_return, &QPushButton::clicked, this, [this] {
         returnPanel(qobject_cast<SceneWindow*>(activeView()->window()));
     });
-    m_feedback = label({});
+    m_feedback = label({}, "panelFeedback");
     m_feedback->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    m_feedback->setWordWrap(true);
     m_side = new QFrame;
     m_side->setObjectName("side");
     m_side->setFixedWidth(346);
@@ -969,7 +983,7 @@ void MainWindow::updateProject()
     m_projectTitle->setToolTip(QDir::toNativeSeparators(title));
     m_libraryFile.display({ library }, paths, !library.isEmpty(), tr("Выберите папку ComponentLibrary"));
     m_sceneFile.display({ scene }, paths, loaded, {});
-    m_mapFile.display(m_loadedRmpPaths, paths, mapped, tr("Выберите файл .rmp"));
+    m_mapFile.display(m_connected && configuredStand() ? QStringList{standMap()} : m_loadedRmpPaths, paths, mapped, tr("Выберите файл .rmp"));
     m_nav[Diagnostics]->setText(m_issues ? tr("Диагностика · %1").arg(m_issues) : tr("Диагностика"));
     m_bindingFile.display({ activeBindings()->currentFilePath() }, paths, hasBindings && !m_issues,
                           tr("Файл не выбран"));
@@ -1044,7 +1058,10 @@ void MainWindow::updateConnectionSummary(Mode startMode)
     const bool write = startMode == Mode::Write;
     const bool editable = !m_loading && !m_connecting && !m_connected;
     const bool loaded = !activeView()->scenePath().isEmpty();
-    const int index = m_ranetModelIndexSpinBox->value();
+    const int index = selectedModelIndex();
+    const bool configured = configuredStand();
+    const bool waiting = m_retry->isActive();
+    const auto modelMap = standMap();
     const bool mapped = frame.sourceCount() > 0;
     const bool matches = mapped && frame.matchesModel(index);
     const auto indices = frame.modelIndices();
@@ -1061,18 +1078,29 @@ void MainWindow::updateConnectionSummary(Mode startMode)
     QString problem;
     if (!loaded)
         problem = tr("Откройте сцену кабины в проекте.");
-    else if (!mapped)
+    else if (configured && m_iniPath.isEmpty())
+        problem = tr("Выберите RaNET.ini или запустите RaNET и нажмите «Обновить».");
+    else if (configured && (m_iniMemory.isEmpty() || m_standModels->count() == 0 || m_modelCount <= 0))
+        problem = tr("Проверьте RaNET.ini. Нужны CommonMemoryName и список моделей в [Models].");
+    else if (configured && m_standModels->currentIndex() < 0)
+        problem = tr("Выберите модель из списка RaNET.");
+    else if (configured && index >= m_modelCount)
+        problem = tr("Модель %1 вне диапазона. В RaNET.ini указано ModelCount=%2.").arg(index).arg(m_modelCount);
+    else if (configured && !m_connected && !QFileInfo(modelMap).isFile())
+        problem = tr("Рядом с RaNET.ini нет карты %1. Выберите другую модель или укажите карту вручную.")
+            .arg(QFileInfo(modelMap).fileName());
+    else if (!configured && !mapped)
         problem = tr("Выберите карту сигналов RMP в проекте. Для имитации карта не нужна.");
-    else if (!matches)
+    else if (!configured && !matches)
         problem = indices.size() == 1
             ? tr("Индекс %1 отсутствует в карте. Укажите индекс %2.").arg(index).arg(indices.first())
             : tr("Индекс %1 отсутствует в карте. Доступны индексы %2.").arg(index).arg(choices.join(", "));
     else if (peer && (index != MODEL_INDEX_KAB || indices.size() != 1))
         problem = tr("Для CabinaModel нужна карта ModelKab с единственным индексом %1.").arg(MODEL_INDEX_KAB);
-    else if (!test && m_ranetMemoryNameEdit->text().trimmed().isEmpty())
+    else if (!test && selectedMemory().isEmpty())
         problem = tr("Введите имя общей памяти стенда.");
-    else if (noBindings)
-        problem = test && !peer ? tr("Нет привязок. Включите CabinaModel для проверки во временной памяти.")
+    else if (test && noBindings)
+        problem = !peer ? tr("Нет привязок. Включите CabinaModel для проверки во временной памяти.")
                                  : tr("Нет привязок к сигналам. Откройте диагностику или файл привязок в проекте.");
     else if (write && !commands)
         problem = tr("Нет доступных команд. Проверьте привязки или выберите «Чтение».");
@@ -1081,7 +1109,12 @@ void MainWindow::updateConnectionSummary(Mode startMode)
     m_connectionOptions->setEnabled(editable);
     m_standSource->setEnabled(!m_isolatedLaunch);
     m_separateModel->setVisible(test);
-    m_connectionInputs->setVisible(!test || (mapped && (!matches || indices.size() > 1)));
+    m_standConfig->setVisible(!test);
+    m_modelFields->setVisible(configured);
+    m_iniLabel->setText(m_iniPath.isEmpty() ? tr("Файл RaNET.ini не выбран")
+        : m_iniLabel->fontMetrics().elidedText(QDir::toNativeSeparators(m_iniPath), Qt::ElideMiddle, 500));
+    m_iniLabel->setToolTip(m_iniPath);
+    m_connectionInputs->setVisible(!configured && (!test || (mapped && (!matches || indices.size() > 1))));
     m_connectionNote->setVisible(test);
     m_connectionNote->setText(m_isolatedLaunch
         ? tr("Стенд заблокирован для этой копии. Для работы со стендом запустите Viewer отдельно.")
@@ -1089,34 +1122,39 @@ void MainWindow::updateConnectionSummary(Mode startMode)
                : tr("Viewer создаёт тестовые сигналы в отдельной памяти. Стенд не используется."));
     m_activeSource->setVisible(m_connected);
     if (m_connected) {
-        const auto stand = tr("Стенд RaNET  ·  %1  ·  модель %2").arg(m_ranetMemoryNameEdit->text().trimmed()).arg(index);
+        const auto stand = tr("Стенд RaNET  ·  %1  ·  модель %2").arg(selectedMemory(),
+            configured ? m_standModels->currentText() : QString::number(index));
         m_activeSource->setText(!test ? stand : peer ? tr("Тестовая модель  ·  CabinaModel") : tr("Тестовая модель  ·  Viewer"));
     }
-    m_fixConnection->setVisible(editable && (!loaded || !mapped || noBindings));
-    m_reviewBindings->setVisible(editable && loaded && mapped && (m_issues || noBindings || (write && !commands)));
-    m_connectionMap->setVisible(mapped);
-    m_connectionMap->setText(tr("%1   ·   Сигналов %2   ·   Команд %3")
+    m_fixConnection->setVisible(editable && (!loaded || (!configured && (!mapped || noBindings))));
+    m_reviewBindings->setVisible(!configured && editable && loaded && mapped && (m_issues || noBindings || (write && !commands)));
+    m_connectionMap->setVisible(configured ? !modelMap.isEmpty() : mapped);
+    m_connectionMap->setText(configured && !m_connected
+        ? tr("%1   ·   Модель %2   ·   %3").arg(m_iniMemory).arg(index).arg(QFileInfo(modelMap).fileName())
+        : tr("%1   ·   Сигналов %2   ·   Команд %3")
         .arg(frame.loadedRmpFileNames().join(", ")).arg(frame.sourceCount()).arg(commands));
     const bool blocked = m_connected && !frame.writable();
     const auto hint = m_loading ? tr("Проверяем карты сигналов…")
+        : waiting ? tr("Ждём запуска RaNET. Чтение начнётся автоматически.")
         : m_connecting ? tr("Переключение…")
-        : blocked ? frame.linkMessage()
+        : m_connected && (blocked || !commands) ? writeRestriction()
         : m_connected ? tr("Идёт чтение. Чтобы сменить источник, отключитесь.")
         : !problem.isEmpty() ? problem
         : !m_connectionError.isEmpty() ? m_connectionError
+        : configured ? tr("Подключение начнётся с чтения. «Запись» включается на панели для всей кабины.")
         : m_issues ? tr("Ошибок привязок — %1. Доступны только исправные сигналы.").arg(m_issues)
         : !test && !commands ? tr("В этой кабине нет команд для стенда. Доступно только чтение.")
-        : !test ? tr("Когда поступят данные, на панели выберите «Чтение» → «Запись» и подтвердите действие.")
+        : !test ? tr("Когда поступят данные, нажмите «Запись» на панели и подтвердите действие.")
         : write ? tr("Нажатия на приборы отправляют команды только в тестовую модель.")
                 : tr("Показания меняются автоматически. Нажатие на прибор только выделяет его.");
     m_ranetStatusLabel->setText(hint);
     styleFlag(m_ranetStatusLabel, "invalid", !m_connectionError.isEmpty() || blocked
-        || (!m_loading && (!problem.isEmpty() || m_issues)));
+        || (!m_loading && (!problem.isEmpty() || (!configured && m_issues))));
     m_connectionPanel->setVisible(loaded);
     m_connectionPanel->setEnabled(!m_connecting);
-    m_ranetConnectionButton->setEnabled(!m_connecting && !m_loading && (m_connected || problem.isEmpty()));
+    m_ranetConnectionButton->setEnabled(waiting || (!m_connecting && !m_loading && (m_connected || problem.isEmpty())));
     styleFlag(m_ranetConnectionButton, "primary", !m_connected);
-    m_ranetConnectionButton->setText(m_connecting ? tr("Переключение…") : m_connected ? tr("Отключить")
+    m_ranetConnectionButton->setText(waiting ? tr("Отменить ожидание") : m_connecting ? tr("Переключение…") : m_connected ? tr("Отключить")
         : !test ? tr("Подключить стенд для чтения")
         : write ? tr("Начать запись") : tr("Начать чтение"));
 }
@@ -1162,6 +1200,45 @@ QWidget* MainWindow::networkPage()
     options->addWidget(m_connectionNote = label({}, "purpose"));
     m_connectionNote->setWordWrap(true);
 
+    m_standConfig = new QWidget;
+    options->addWidget(m_standConfig);
+    auto* config = new QVBoxLayout(m_standConfig);
+    config->setContentsMargins(0, 0, 0, 0);
+    auto* iniRow = new QHBoxLayout;
+    config->addLayout(iniRow);
+    auto* choose = m_texts.caption(button({}, "chooseRanetIni"), QT_TR_NOOP("Выбрать RaNET.ini…"));
+    auto* reload = m_texts.caption(button({}, "reloadRanetIni"), QT_TR_NOOP("Обновить"));
+    iniRow->addWidget(choose);
+    iniRow->addWidget(reload);
+    iniRow->addStretch();
+    config->addWidget(m_iniLabel = label({}, "purpose"));
+    m_manualStand = m_texts.caption(new QCheckBox, QT_TR_NOOP("Вручную"));
+    m_manualStand->setObjectName("manualStand");
+    iniRow->addWidget(m_manualStand);
+    m_modelFields = new QWidget;
+    config->addWidget(m_modelFields);
+    auto* modelRow = new QHBoxLayout(m_modelFields);
+    modelRow->setContentsMargins(0, 0, 0, 0);
+    auto* model = m_texts.caption(label({}, "cardTitle"), QT_TR_NOOP("Модель RaNET"));
+    modelRow->addWidget(model);
+    m_standModels = new QComboBox;
+    m_standModels->setObjectName("ranetModels");
+    m_texts.bind([=] { m_standModels->setPlaceholderText(tr("Выберите модель…")); });
+    model->setBuddy(m_standModels);
+    modelRow->addWidget(m_standModels, 1);
+    connect(choose, &QPushButton::clicked, this, [this] {
+        const auto path = QFileDialog::getOpenFileName(this, tr("Конфигурация RaNET"), m_iniPath, "RaNET (*.ini)");
+        if (!path.isEmpty()) {
+            const QSignalBlocker blocker(m_manualStand);
+            m_manualStand->setChecked(false);
+            refreshStand(path);
+        }
+    });
+    connect(reload, &QPushButton::clicked, this, [this] { refreshStand(); });
+    connect(m_manualStand, &QCheckBox::toggled, choose, &QWidget::setDisabled);
+    connect(m_manualStand, &QCheckBox::toggled, reload, &QWidget::setDisabled);
+    connect(m_manualStand, &QCheckBox::toggled, m_iniLabel, &QWidget::setHidden);
+
     m_connectionInputs = new QWidget;
     options->addWidget(m_connectionInputs);
     auto* fields = new QGridLayout(m_connectionInputs);
@@ -1187,11 +1264,15 @@ QWidget* MainWindow::networkPage()
     m_ranetModelIndexSpinBox->setMinimumWidth(120);
     fields->addWidget(m_ranetModelIndexSpinBox, 1, 1, Qt::AlignLeft);
 
-    options->addSpacing(8);
-    options->addWidget(m_texts.caption(label(QString(), "cardTitle"), QT_TR_NOOP("Режим кабины")));
+    auto* testModes = new QWidget;
+    options->addWidget(testModes);
+    auto* selection = new QVBoxLayout(testModes);
+    selection->setContentsMargins(0, 8, 0, 0);
+    selection->addWidget(m_texts.caption(label(QString(), "cardTitle"), QT_TR_NOOP("Режим кабины")));
+    connect(m_standSource, &QPushButton::toggled, testModes, &QWidget::setHidden);
     auto* modes = new QHBoxLayout;
     modes->setSpacing(10);
-    options->addLayout(modes);
+    selection->addLayout(modes);
     for (auto mode : { Mode::Read, Mode::Write }) {
         auto* option = new QToolButton;
         option->setObjectName(mode == Mode::Read ? "connectionRead" : "connectionWrite");
@@ -1230,12 +1311,20 @@ QWidget* MainWindow::networkPage()
         m_connectionError.clear();
         updateAccess();
     };
-    connect(m_standSource, &QPushButton::toggled, this, refresh);
+    const auto sourceChanged = [this, refresh] {
+        if (configuredStand())
+            refreshStand();
+        else
+            refresh();
+    };
+    connect(m_standSource, &QPushButton::toggled, this, sourceChanged);
+    connect(m_manualStand, &QCheckBox::toggled, this, sourceChanged);
     connect(m_separateModel, &QCheckBox::toggled, this, refresh);
     const auto edit = [this] {
         m_connectionError.clear();
         updateStatus();
     };
+    connect(m_standModels, &QComboBox::currentIndexChanged, this, edit);
     connect(m_ranetModelIndexSpinBox, &QSpinBox::valueChanged, this, edit);
     connect(m_ranetMemoryNameEdit, &QLineEdit::textChanged, this, edit);
     layout->addStretch();

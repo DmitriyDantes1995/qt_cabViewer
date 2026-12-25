@@ -38,6 +38,12 @@ qint64 rmpFieldSize(const QString& valueType, int bitOffset, int bitLength)
         return (qint64(bitOffset) + bitLength + 7) / 8;
     }
 
+    // These fields contribute to the layout but are not exposed as numeric controls.
+    if (type == QStringLiteral("unicode string"))
+        return bitLength > 0 ? 2LL * bitLength : 0;
+    if (type == QStringLiteral("arinc"))
+        return 4;
+
     if (type == QStringLiteral("string") ||
         type == QStringLiteral("ansi string")) {
         return bitLength > 0 ? bitLength : 0;
@@ -78,6 +84,11 @@ ReadRanet::ReadRanet(QObject* parent)
 
 ReadRanet::ReadRanet(const Snapshot& catalog) : ReadRanet()
 {
+    setCatalog(catalog);
+}
+
+void ReadRanet::setCatalog(const Snapshot& catalog)
+{
     // Only the implicitly shared RMP catalog. No frame, connection or write queue is inherited.
     m_sources = catalog.m_sources;
     m_ambiguous = catalog.m_ambiguous;
@@ -106,7 +117,9 @@ ReadRanet::~ReadRanet()
 
 void ReadRanet::connectToRanet(
     const QString& commonMemoryName,
-    int modelIndex)
+    int modelIndex,
+    const QString& modelName,
+    const QString& modelMap)
 {
     if (!inWorkerThread())
         return;
@@ -129,40 +142,28 @@ void ReadRanet::connectToRanet(
         return;
     }
 
-    if (!matchesModel(modelIndex)) {
+    if (modelMap.isEmpty() && !matchesModel(modelIndex)) {
         emit connectionFailed(tr("Индекс модели %1 отсутствует в выбранной карте RMP.").arg(modelIndex));
         return;
     }
-    HANDLE mapFile = nullptr;
-    TCommonModel* readBuffer = nullptr;
-    TCommonModel* modelBuffer = nullptr;
-
-    const QByteArray memoryNameBytes =
-        trimmedMemoryName.toLocal8Bit();
-
-    const bool mapped = MapCommonMemory(
-        modelIndex,
-        memoryNameBytes.constData(),
-        &mapFile,
-        &readBuffer,
-        &modelBuffer
-        );
-
-    if (!mapped) {
+    // Map just the selected slot. A stand with a read-only ACL is still a valid data source.
+    const auto name = trimmedMemoryName.toStdWString();
+    DWORD access = FILE_MAP_READ | FILE_MAP_WRITE;
+    HANDLE mapFile = OpenFileMappingW(access, FALSE, name.c_str());
+    if (!mapFile && GetLastError() == ERROR_ACCESS_DENIED) {
+        access = FILE_MAP_READ;
+        mapFile = OpenFileMappingW(access, FALSE, name.c_str());
+    }
+    auto* modelBuffer = mapFile ? static_cast<TCommonModel*>(MapViewOfFile(
+        mapFile, access, 0, modelIndex * sizeof(TCommonModel), sizeof(TCommonModel))) : nullptr;
+    if (!modelBuffer) {
         const DWORD error = GetLastError();
-        if (readBuffer) {
-            UnmapViewOfFile(readBuffer);
-        }
-
-        if (modelBuffer) {
-            UnmapViewOfFile(modelBuffer);
-        }
-
-        if (mapFile &&
-            mapFile != INVALID_HANDLE_VALUE) {
+        if (mapFile)
             CloseHandle(mapFile);
+        if (!modelName.isEmpty() && error == ERROR_FILE_NOT_FOUND) {
+            emit waitingForRanet();
+            return;
         }
-
         const auto reason = error == ERROR_FILE_NOT_FOUND
             ? tr("Общая память «%1» не найдена. Проверьте имя и убедитесь, что RaNET запущен.").arg(trimmedMemoryName)
             : error == ERROR_ACCESS_DENIED
@@ -174,13 +175,23 @@ void ReadRanet::connectToRanet(
     }
 
     m_mapFile = mapFile;
-    m_readBuffer = readBuffer;
     m_modelBuffer = modelBuffer;
-    // MapCommonMemory requests exactly sizeof(TCommonModel) bytes for this
-    // selected slot. A successful MapViewOfFile validates that entire range.
-    // Never derive this bound from the RMP or the producer's WriteSize.
     m_mappedSize = sizeof(TCommonModel);
-
+    m_readOnlyMapping = access == FILE_MAP_READ;
+    m_modelName = modelName;
+    if (!modelMap.isEmpty()) {
+        ReadRanet candidate;
+        const auto result = candidate.loadRmpFile(modelMap, false);
+        if (!result.error.isEmpty() || candidate.m_rmpIndices.size() != 1 || !candidate.matchesModel(modelIndex)) {
+            releaseMappedMemory();
+            emit connectionFailed(!result.error.isEmpty() ? result.error
+                : tr("Карта %1 не подтверждает индекс %2 из RaNET.ini.").arg(QFileInfo(modelMap).fileName()).arg(modelIndex));
+            return;
+        }
+        // A stand's map belongs to this connection, never to the user's saved cabin.
+        m_projectCatalog = catalogSnapshot();
+        setCatalog(candidate.catalogSnapshot());
+    }
     m_commonMemoryName = trimmedMemoryName;
     m_modelIndex = modelIndex;
     m_connected = true;
@@ -227,6 +238,10 @@ void ReadRanet::disconnectFromRanet()
 
     releaseMappedMemory();
 
+    if (m_projectCatalog) {
+        setCatalog(*m_projectCatalog);
+        m_projectCatalog.reset();
+    }
     if (wasConnected) {
         m_link = Link::Offline;
         publishSnapshot(); // Metadata remains available; live values are invalid.
@@ -245,17 +260,30 @@ void ReadRanet::cancelPending()
 QString ReadRanet::Snapshot::linkMessage() const
 {
     switch (m_link) {
+    case Link::WaitingReadOnly: return tr("Нет кадров модели. RaNET разрешает только чтение.");
     case Link::Waiting: return tr("Ожидание нового кадра модели. Запись заблокирована.");
     case Link::Stale: return tr("Нет новых кадров 1,5 с. Показания устарели. Проверьте модель или переподключитесь.");
-    case Link::WrongModel: return tr("Индекс в заголовке не совпадает с выбранной моделью. Проверьте подключение.");
+    case Link::WrongModel: return tr("Данные в памяти принадлежат другой модели. Проверьте подключение.");
     case Link::Stopped: return tr("Модель остановлена. Показания устарели.");
     case Link::Paused: return tr("Модель на паузе. Запись отключена.");
-    case Link::ReadOnly: return tr("Модель разрешает только чтение.");
+    case Link::ReadOnly: return tr("Доступ к модели только для чтения.");
     case Link::Playing: return tr("Модель воспроизводит запись. Отправка команд отключена.");
     case Link::WriteStalled: return tr("Модель не освобождает ячейку записи. Отложенные команды отменены.");
     case Link::Interrupted: return tr("Тестовый обмен прерван. Показания устарели. Возобновите чтение.");
     default: return {};
     }
+}
+
+bool ReadRanet::matchesHeader(const TModelHeader& header) const
+{
+    if (m_simulationTime.isValid())
+        return true;
+    if (header.ModelIndex != m_modelIndex)
+        return false;
+    if (m_modelName.isEmpty() || !header.Name[0])
+        return true;
+    const auto name = QString::fromLocal8Bit(header.Name, qstrnlen(header.Name, sizeof(header.Name)));
+    return !name.compare(m_modelName, Qt::CaseInsensitive);
 }
 
 void ReadRanet::checkLink()
@@ -264,8 +292,9 @@ void ReadRanet::checkLink()
     const bool simulated = m_simulationTime.isValid();
     // The mapping can remain open after the producer exits. A timer tick is
     // evidence of life only for our own generator or an acknowledged IPC step.
-    const bool wrongModel = !simulated && h.ModelIndex != m_modelIndex;
-    if (wrongModel || h.StopModel) {
+    const bool emptySlot = !simulated && !h.FrameCount && !h.ModelIndex && !h.Name[0];
+    const bool wrongModel = !matchesHeader(h);
+    if (emptySlot || wrongModel || h.StopModel) {
         m_seenFrame = false;
     } else if (simulated || h.FrameCount != m_lastFrame) {
         m_seenFrame = true;
@@ -276,10 +305,13 @@ void ReadRanet::checkLink()
         m_busy.invalidate();
     else if (!m_busy.isValid())
         m_busy.start();
-    const Link next = wrongModel ? Link::WrongModel : h.StopModel ? Link::Stopped
+    const bool readOnly = h.ReadOnly || m_readOnlyMapping;
+    const Link next = h.StopModel ? Link::Stopped
+        : emptySlot ? (readOnly ? Link::WaitingReadOnly : Link::Waiting)
+        : wrongModel ? Link::WrongModel
         : m_heartbeat.elapsed() >= FrameTimeoutMs ? Link::Stale
         : !m_seenFrame ? Link::Waiting : h.Pause ? Link::Paused
-        : h.ReadOnly ? Link::ReadOnly : h.Playing ? Link::Playing
+        : readOnly ? Link::ReadOnly : h.Playing ? Link::Playing
         : m_busy.isValid() && m_busy.elapsed() >= WriteTimeoutMs ? Link::WriteStalled : Link::Ready;
     if (next != Link::Ready && m_link == Link::Ready) {
         ++m_session;
@@ -294,7 +326,7 @@ bool ReadRanet::canWriteNow() const
         || (m_busy.isValid() && m_busy.elapsed() >= WriteTimeoutMs))
         return false;
     const auto& h = m_modelBuffer->ModelHeader;
-    return (m_simulationTime.isValid() || h.ModelIndex == m_modelIndex)
+    return !m_readOnlyMapping && matchesHeader(h)
         && !(h.StopModel || h.ReadOnly || h.Playing || h.Pause);
 }
 
@@ -555,7 +587,7 @@ void ReadRanet::updateSimulatedFrame()
     m_modelBuffer->ModelHeader.WriteSize = 0;
 }
 
-void ReadRanet::publishSnapshot()
+ReadRanet::Snapshot ReadRanet::catalogSnapshot() const
 {
     Snapshot snapshot;
     snapshot.m_sources = m_sources;
@@ -563,6 +595,12 @@ void ReadRanet::publishSnapshot()
     snapshot.m_indices = m_rmpIndices;
     snapshot.m_sizes = m_rmpModelSizes;
     snapshot.m_layouts = m_rmpLayoutsComplete;
+    return snapshot;
+}
+
+void ReadRanet::publishSnapshot()
+{
+    auto snapshot = catalogSnapshot();
     snapshot.m_link = m_link;
     snapshot.m_session = m_session;
     snapshot.m_simulated = m_simulationTime.isValid();
@@ -600,11 +638,6 @@ bool ReadRanet::isConnected() const
 
 void ReadRanet::releaseMappedMemory()
 {
-    if (m_readBuffer) {
-        UnmapViewOfFile(m_readBuffer);
-        m_readBuffer = nullptr;
-    }
-
     if (m_modelBuffer) {
         UnmapViewOfFile(m_modelBuffer);
         m_modelBuffer = nullptr;
@@ -619,6 +652,8 @@ void ReadRanet::releaseMappedMemory()
     m_mappedSize = 0;
 
     m_commonMemoryName.clear();
+    m_modelName.clear();
+    m_readOnlyMapping = false;
     m_modelIndex = -1;
     m_connected = false;
 }

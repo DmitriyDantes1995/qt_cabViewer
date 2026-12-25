@@ -11,6 +11,7 @@ class QProcess;
 #include <QElapsedTimer>
 #include <atomic>
 #include <memory>
+#include <optional>
 #include <QVariant>
 #include <QStringList>
 #include <QByteArray>
@@ -41,7 +42,7 @@ class ReadRanet : public QObject
 public:
     enum class WriteResult { Pending, Written, Rejected, Cancelled, TargetChanged, Superseded, Timeout };
     Q_ENUM(WriteResult)
-    enum class Link { Offline, Waiting, Ready, Stale, WrongModel, Stopped, Paused, ReadOnly, Playing, WriteStalled, Interrupted };
+    enum class Link { Offline, Waiting, Ready, Stale, WrongModel, Stopped, Paused, ReadOnly, Playing, WriteStalled, Interrupted, WaitingReadOnly };
 
     // Exists only for the lifetime of an explicitly requested private model.
     struct TestChannel {
@@ -124,8 +125,10 @@ public slots:
 
     void connectToRanet(
         const QString& commonMemoryName,
-        int modelIndex
-        );
+        int modelIndex,
+        const QString& modelName = {},
+        const QString& modelMap = {}
+    );
 
     void disconnectFromRanet();
     void simulateSu27(const QString& rmp, bool automatic = false);
@@ -146,6 +149,7 @@ signals:
 
     void disconnected();
 
+    void waitingForRanet();
     void connectionFailed(const QString& errorMessage);
 
 private slots:
@@ -209,7 +213,12 @@ private:
     QTimer* m_readTimer = nullptr;
 
     HANDLE m_mapFile = nullptr;
-    TCommonModel* m_readBuffer = nullptr;
+    bool m_readOnlyMapping = false;
+    QString m_modelName;
+    bool matchesHeader(const TModelHeader& header) const;
+    Snapshot catalogSnapshot() const;
+    void setCatalog(const Snapshot& catalog);
+    std::optional<Snapshot> m_projectCatalog;
     TCommonModel* m_modelBuffer = nullptr;
     qsizetype m_mappedSize = 0;
 

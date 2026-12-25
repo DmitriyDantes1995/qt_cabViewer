@@ -285,6 +285,7 @@ private slots:
     void commonCabinMode();
     void su27CabinProject();
     void operatorMustRearmAfterLostHeartbeat();
+    void standModelSelectionAndLateStart();
     void operatorPicksFrontInstrumentWhenGaugesOverlap();
     void simulationUsesGaugeCalibrationWhenSchemaHasNoLimits();
     void constructorPreviewUsesItsOwnSceneAndLibrary();
@@ -1893,9 +1894,8 @@ void BindingsTest::commonCabinMode()
     const auto left = tmp.filePath("Left.json"), right = tmp.filePath("Right.json");
     QVERIFY(QFile::copy(scenes + "Su27UBK__Left_Draft101.json", left));
     QVERIFY(QFile::copy(scenes + "Su27UBK__right_Draft101.json", right));
-    QVERIFY(QDir(tmp.path()).mkdir("blueprints"));
-    for (const auto& file : {"blueprints/LEV_PLT_27УБК.svg", "blueprints/Su27UBK_Cabin1_Right_Aligned.png"})
-        QVERIFY(QFile::copy(scenes + file, tmp.filePath(file)));
+    copySceneDrawing(tmp, scenes + "Su27UBK__Left_Draft101.json", left);
+    copySceneDrawing(tmp, scenes + "Su27UBK__right_Draft101.json", right);
     DismissSceneErrors errors;
     MainWindow window(nullptr, {scenes + "Su27.json", library, ":/debug/import/ModelKab.rmp"});
     window.resize(1152, 760);
@@ -2325,6 +2325,90 @@ void BindingsTest::sustainedPanelExchange()
     QCOMPARE(readFile(path), original);
 }
 
+void BindingsTest::standModelSelectionAndLateStart()
+{
+    IsolatedSettings isolated;
+    QVERIFY(isolated.valid());
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QSettings("CabinaTools","Shared").setValue("componentLibraryPath", QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary"));
+    const auto name = "ViewerLate_" + QUuid::createUuid().toString(QUuid::Id128);
+    const auto ini = dir.filePath("RaNET.ini");
+    QVERIFY(writeFile(ini, "[Identification]\n  CommonMemoryName=" + name.toLatin1()
+        + "\n[Models]\n ModelCount=4\n Model0=Other\n Model3=\"Instruments\"\n Model15=Spare\n[Run]\n Model1=Ignore\n"));
+    const auto map = dir.filePath("Instruments.rmp");
+    QVERIFY(writeFile(map, "Model index=3\nFloat;Temperature;Test;100;0;32\n"));
+    QSettings settings("qt_cab", "CabinaViewer");
+    settings.setValue("ranet/iniPath", ini);
+    settings.setValue("ranet/commonMemoryName", "stale");
+    settings.setValue("ranet/modelIndex", 15);
+    settings.setValue("session/rmpPaths", QStringList{":/debug/import/ModelKab.rmp"});
+    MainWindow window;
+    window.resize(1024, 710);
+    window.show();
+    QVERIFY(window.loadScene(QStringLiteral(TEST_WORKSPACE_ROOT "/confJson/Su27.json")));
+    const auto button = [&](const char* id) { return window.findChild<QPushButton*>(id); };
+    auto* bridge = window.findChild<ModelDataBridge*>();
+    const auto& frame = bridge->latestSnapshot();
+    QTRY_VERIFY(frame.hasSource("tbl_gears"));
+    window.findChild<QAction*>("navNetwork")->trigger();
+    button("sourceStand")->click();
+    auto* models = window.findChild<QComboBox*>("ranetModels");
+    auto* go = button("ranetConnection");
+    auto* hint = window.findChild<QLabel*>("connectionHint");
+    QVERIFY(models && models->isVisible() && go && hint);
+    QCOMPARE(models->count(), 3);
+    QVERIFY(!window.findChild<QSpinBox*>("modelIndex")->isVisible());
+    models->setCurrentIndex(2);
+    QVERIFY(!go->isEnabled() && hint->text().contains("ModelCount=4"));
+    models->setCurrentIndex(0);
+    QVERIFY(!go->isEnabled() && hint->text().contains("Other.rmp"));
+    models->setCurrentIndex(1);
+    QCOMPARE(models->currentText(), QString("Instruments"));
+    QVERIFY(go->isEnabled());
+    go->click();
+    QTRY_VERIFY(hint->text().contains("Ждём"));
+    go->click();
+    QVERIFY(models->isEnabled());
+    go->click();
+    QTRY_VERIFY(hint->text().contains("Ждём"));
+    const auto mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE,
+        0, 4 * sizeof(TCommonModel), name.toStdWString().c_str());
+    QVERIFY(mapping);
+    auto* memory = static_cast<TCommonModel*>(MapViewOfFile(mapping, FILE_MAP_WRITE, 0, 0, 0));
+    const auto cleanup = qScopeGuard([&] { UnmapViewOfFile(memory); CloseHandle(mapping); });
+    QVERIFY(memory);
+    auto& h = memory[3].ModelHeader;
+    h.ReadOnly = 1;
+    QTRY_COMPARE(frame.link(), ReadRanet::Link::WaitingReadOnly);
+    QVERIFY(frame.hasSource("Temperature") && !frame.hasSource("tbl_gears"));
+    QVERIFY(!frame.hasData() && !frame.writable());
+    h.ModelIndex = 3;
+    std::strcpy(h.Name, "Other");
+    ++h.FrameCount;
+    QTRY_COMPARE(frame.link(), ReadRanet::Link::WrongModel);
+    std::strcpy(h.Name, "Instruments");
+    ++h.FrameCount;
+    QTRY_COMPARE(frame.link(), ReadRanet::Link::ReadOnly);
+    QVERIFY(frame.hasData());
+    h.ReadOnly = 0;
+    ++h.FrameCount;
+    QTRY_VERIFY(frame.writable());
+    QVERIFY(!window.findChild<QToolButton*>("panelWrite")->isEnabled());
+    QVERIFY(window.findChild<QLabel*>("panelFeedback")->text().contains("привязок"));
+    QCOMPARE(bridge->operatingMode(), ModelDataBridge::OperatingMode::Read);
+    button("disconnectPanel")->click();
+    QTRY_VERIFY(frame.link() == ReadRanet::Link::Offline && frame.hasSource("tbl_gears"));
+    QVERIFY(!frame.hasSource("Temperature"));
+    window.findChild<QAction*>("navNetwork")->trigger();
+    QCOMPARE(models->currentText(), QString("Instruments"));
+    QVERIFY(writeFile(map, "Model index=1\nFloat;Wrong;Test;100;0;32\n"));
+    go->click();
+    QTRY_VERIFY(hint->text().contains("RaNET.ini"));
+    QVERIFY(!frame.hasSource("Wrong") && frame.hasSource("tbl_gears"));
+    QCOMPARE(h.WriteSize, 0u);
+}
+
 void BindingsTest::operatorMustRearmAfterLostHeartbeat()
 {
     IsolatedSettings isolated;
@@ -2333,10 +2417,18 @@ void BindingsTest::operatorMustRearmAfterLostHeartbeat()
     QVERIFY(memory.bytes);
     auto& h = reinterpret_cast<TCommonModel*>(memory.bytes)[MODEL_INDEX_KAB].ModelHeader;
     h.ModelIndex = MODEL_INDEX_KAB;
+    std::strcpy(h.Name, "ModelKab");
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto ini = dir.filePath("RaNET.ini");
+    QVERIFY(writeFile(ini, "[Identification]\nCommonMemoryName=" + memory.name.toLatin1()
+        + "\n[Models]\nModelCount=9\nModel8=ModelKab\n"));
+    QVERIFY(QFile::copy(":/debug/import/ModelKab.rmp", dir.filePath("ModelKab.rmp")));
     QSettings("CabinaTools","Shared").setValue("componentLibraryPath", QStringLiteral(TEST_WORKSPACE_ROOT "/ComponentLibrary"));
     QSettings settings("qt_cab", "CabinaViewer");
     settings.setValue("session/rmpPaths", QStringList{":/debug/import/ModelKab.rmp"});
     settings.setValue("ranet/commonMemoryName", memory.name);
+    settings.setValue("ranet/iniPath", ini);
     MainWindow window;
     window.show();
     QVERIFY(window.loadScene(QStringLiteral(TEST_WORKSPACE_ROOT "/confJson/Su27.json")));
@@ -2360,6 +2452,9 @@ void BindingsTest::operatorMustRearmAfterLostHeartbeat()
     QVERIFY(stand && stand->isEnabled());
     QTest::mouseClick(stand, Qt::LeftButton);
     QVERIFY(stand->isChecked());
+    auto* manual = window.findChild<QCheckBox*>("manualStand");
+    QVERIFY(manual);
+    manual->setChecked(true);
     QVERIFY(read->isChecked() && !write->isEnabled());
     QVERIFY(!window.findChild<QCheckBox*>("separateModel")->isVisible());
     QVERIFY(window.findChild<QLabel*>("connectionHint")->text().contains("Запись"));
@@ -2387,7 +2482,8 @@ void BindingsTest::operatorMustRearmAfterLostHeartbeat()
     QVERIFY(hint->text().contains("RaNET"));
     QVERIFY(hint->isVisible() && read->isChecked() && !write->isEnabled());
     capture("connection-failed");
-    name->setText(memory.name);
+    manual->setChecked(false);
+    QCOMPARE(window.findChild<QComboBox*>("ranetModels")->currentText(), QString("ModelKab"));
     QVERIFY(!hint->text().contains(missing));
     QVERIFY(button("ranetConnection")->isEnabled());
     button("ranetConnection")->click();
@@ -2409,13 +2505,26 @@ void BindingsTest::operatorMustRearmAfterLostHeartbeat()
             }
         });
         timer.start(10);
-        window.findChild<QAction*>("modeWrite")->trigger();
+        QTest::mouseClick(window.findChild<QToolButton*>("panelWrite"), Qt::LeftButton);
         return seen;
     };
+    auto* panelRead = window.findChild<QToolButton*>("panelRead");
+    auto* panelWrite = window.findChild<QToolButton*>("panelWrite");
+    QVERIFY(panelRead && panelRead->isVisible() && panelRead->isChecked());
+    QVERIFY(panelWrite && panelWrite->isVisible() && panelWrite->isEnabled());
     QVERIFY(confirm(QMessageBox::Cancel));
     QCOMPARE(bridge->operatingMode(), Mode::Read);
     QVERIFY(confirm(QMessageBox::Yes));
     QCOMPARE(bridge->operatingMode(), Mode::Write);
+    QVERIFY(panelWrite->isChecked() && !panelRead->isChecked());
+    capture("stand-write");
+    const auto session = frame.session();
+    QTest::mouseClick(panelRead, Qt::LeftButton);
+    QCOMPARE(bridge->operatingMode(), Mode::Read);
+    QVERIFY(panelRead->isChecked() && !panelWrite->isChecked());
+    QCOMPARE(frame.session(), session);
+    ++h.FrameCount;
+    QVERIFY(confirm(QMessageBox::Yes));
     ++h.FrameCount;
     QTRY_COMPARE_WITH_TIMEOUT(frame.link(), ReadRanet::Link::Stale, 3500);
     QVERIFY(!window.findChild<QAction*>("modeWrite")->isEnabled());
@@ -2672,6 +2781,8 @@ void BindingsTest::connectionAndDiagnostics()
     QVERIFY(!button("runSelfCheck")->isEnabled());
     QVERIFY(!window.findChild<QTableView*>("signalTable")->isVisible());
     button("inspectCommands")->click();
+    window.activateWindow();
+    QTRY_VERIFY(window.isActiveWindow());
     QTest::keyClick(&window, Qt::Key_F, Qt::ControlModifier);
     QTRY_VERIFY(window.findChild<QLineEdit*>("commandSearch")->hasFocus());
     button("inspectSignals")->click();

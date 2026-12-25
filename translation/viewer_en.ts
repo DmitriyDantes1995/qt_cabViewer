@@ -1571,10 +1571,6 @@ Current bindings are still in memory.</translation>
       <translation>This cockpit has no rig commands. Only reading is available.</translation>
     </message>
     <message>
-      <source>Когда поступят данные, на панели выберите «Чтение» → «Запись» и подтвердите действие.</source>
-      <translation>When data arrives, switch from Read to Write on the panel and confirm.</translation>
-    </message>
-    <message>
       <source>Нажатия на приборы отправляют команды только в тестовую модель.</source>
       <translation>Clicking instruments sends commands to the test model only.</translation>
     </message>
@@ -1641,6 +1637,90 @@ Current bindings are still in memory.</translation>
     <message>
       <source>К панели</source>
       <translation>Back to panel</translation>
+    </message>
+    <message>
+      <source> · только чтение</source>
+      <translation> · read only</translation>
+    </message>
+    <message>
+      <source>%1   ·   Модель %2   ·   %3</source>
+      <translation>%1   ·   Model %2   ·   %3</translation>
+    </message>
+    <message>
+      <source>Вручную</source>
+      <translation>Manual</translation>
+    </message>
+    <message>
+      <source>Выберите RaNET.ini или запустите RaNET и нажмите «Обновить».</source>
+      <translation>Select RaNET.ini or start RaNET and click Refresh.</translation>
+    </message>
+    <message>
+      <source>Выбрать RaNET.ini…</source>
+      <translation>Select RaNET.ini…</translation>
+    </message>
+    <message>
+      <source>Ещё</source>
+      <translation>More</translation>
+    </message>
+    <message>
+      <source>Ждём запуска RaNET. Чтение начнётся автоматически.</source>
+      <translation>Waiting for RaNET to start. Reading will begin automatically.</translation>
+    </message>
+    <message>
+      <source>Когда поступят данные, нажмите «Запись» на панели и подтвердите действие.</source>
+      <translation>Once data arrives, click Write on the panel and confirm.</translation>
+    </message>
+    <message>
+      <source>Конфигурация RaNET</source>
+      <translation>RaNET configuration</translation>
+    </message>
+    <message>
+      <source>Модель %1 вне диапазона. В RaNET.ini указано ModelCount=%2.</source>
+      <translation>Model %1 is out of range. RaNET.ini specifies ModelCount=%2.</translation>
+    </message>
+    <message>
+      <source>Модель RaNET</source>
+      <translation>RaNET model</translation>
+    </message>
+    <message>
+      <source>Нет доступных команд для этой модели. Проверьте привязки.</source>
+      <translation>No commands available for this model. Check the bindings.</translation>
+    </message>
+    <message>
+      <source>Обновить</source>
+      <translation>Refresh</translation>
+    </message>
+    <message>
+      <source>Отменить ожидание</source>
+      <translation>Cancel wait</translation>
+    </message>
+    <message>
+      <source>Подключение начнётся с чтения. «Запись» включается на панели для всей кабины.</source>
+      <translation>The connection starts in Read mode. Enable Write on the panel for the whole cockpit.</translation>
+    </message>
+    <message>
+      <source>Проверьте RaNET.ini. Нужны CommonMemoryName и список моделей в [Models].</source>
+      <translation>Check RaNET.ini. Set CommonMemoryName and list the models in [Models].</translation>
+    </message>
+    <message>
+      <source>Рядом с RaNET.ini нет карты %1. Выберите другую модель или укажите карту вручную.</source>
+      <translation>%1 is missing next to RaNET.ini. Choose another model or select a map manually.</translation>
+    </message>
+    <message>
+      <source>Файл RaNET.ini не выбран</source>
+      <translation>No RaNET.ini selected</translation>
+    </message>
+    <message>
+      <source>Ни одна из %1 привязок не совпала с картой %2.</source>
+      <translation>None of the %1 bindings match the map %2.</translation>
+    </message>
+    <message>
+      <source>Выберите модель из списка RaNET.</source>
+      <translation>Choose a model from the RaNET list.</translation>
+    </message>
+    <message>
+      <source>Выберите модель…</source>
+      <translation>Choose a model…</translation>
     </message>
   </context>
   <context>
@@ -2633,20 +2713,12 @@ Read and Simulation send no commands.</translation>
       <translation>No new frames for 1.5 s. Readings are stale. Check the model or reconnect.</translation>
     </message>
     <message>
-      <source>Индекс в заголовке не совпадает с выбранной моделью. Проверьте подключение.</source>
-      <translation>The header index does not match the selected model. Check the connection.</translation>
-    </message>
-    <message>
       <source>Модель остановлена. Показания устарели.</source>
       <translation>The model stopped. Readings are stale.</translation>
     </message>
     <message>
       <source>Модель на паузе. Запись отключена.</source>
       <translation>The model is paused. Writing is disabled.</translation>
-    </message>
-    <message>
-      <source>Модель разрешает только чтение.</source>
-      <translation>The model allows reading only.</translation>
     </message>
     <message>
       <source>Модель воспроизводит запись. Отправка команд отключена.</source>
@@ -2795,6 +2867,22 @@ Read and Simulation send no commands.</translation>
     <message>
       <source>CabinaModel не подтвердила кадр. Обмен остановлен.</source>
       <translation>CabinaModel did not acknowledge the frame. Data exchange stopped.</translation>
+    </message>
+    <message>
+      <source>Данные в памяти принадлежат другой модели. Проверьте подключение.</source>
+      <translation>The data in memory belongs to another model. Check the connection.</translation>
+    </message>
+    <message>
+      <source>Доступ к модели только для чтения.</source>
+      <translation>Access to this model is read only.</translation>
+    </message>
+    <message>
+      <source>Карта %1 не подтверждает индекс %2 из RaNET.ini.</source>
+      <translation>Map %1 does not match model index %2 in RaNET.ini.</translation>
+    </message>
+    <message>
+      <source>Нет кадров модели. RaNET разрешает только чтение.</source>
+      <translation>No model frames. RaNET allows read access only.</translation>
     </message>
   </context>
   <context>

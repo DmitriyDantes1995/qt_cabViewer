@@ -37,6 +37,7 @@
 #include <QPushButton>
 #include <QSpinBox>
 #include <QStackedWidget>
+#include <tlhelp32.h>
 
 namespace {
 const QString kDefaultRanetMemoryName = QStringLiteral("RaNETFileMappingObject");
@@ -54,6 +55,40 @@ QString libraryForScene(const QFileInfo& scene, const QString& configured)
             candidates.append(candidate);
     }
     return candidates.size() == 1 ? candidates.first() : configured;
+}
+
+// RaNET can be installed anywhere. Only inspect the service in this Windows session.
+QStringList runningRanetConfigs()
+{
+    QStringList paths;
+    const auto processes = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (processes == INVALID_HANDLE_VALUE)
+        return paths;
+    DWORD session;
+    PROCESSENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+    if (ProcessIdToSessionId(GetCurrentProcessId(), &session) && Process32FirstW(processes, &entry)) {
+        do {
+            DWORD otherSession;
+            if (_wcsicmp(entry.szExeFile, L"RaNET.exe")
+                || !ProcessIdToSessionId(entry.th32ProcessID, &otherSession) || session != otherSession)
+                continue;
+            const auto process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, entry.th32ProcessID);
+            if (!process)
+                continue;
+            wchar_t path[32768];
+            DWORD length = std::size(path);
+            if (QueryFullProcessImageNameW(process, 0, path, &length)) {
+                const auto dir = QFileInfo(QString::fromWCharArray(path, length)).absoluteDir();
+                const auto ini = QFileInfo(dir, "RaNET.ini").canonicalFilePath();
+                if (!ini.isEmpty() && !paths.contains(ini))
+                    paths << ini;
+            }
+            CloseHandle(process);
+        } while (Process32NextW(processes, &entry));
+    }
+    CloseHandle(processes);
+    return paths;
 }
 
 QStringList recentScenes()
@@ -143,6 +178,7 @@ MainWindow::MainWindow(QWidget* parent, const Simulation& simulation)
     m_cabView = new SimplifiedCabView(this);
     m_readRanet = new ReadRanet;
     m_bridge = new ModelDataBridge(m_readRanet, m_cabView, new BindingManager(m_cabView), this);
+    m_retry = new QTimer(this);
     setupUi();
     connect(m_scenario, &PanelScenario::stateChanged, this, [this] {
         if (!m_scenario->active())
@@ -290,8 +326,10 @@ void MainWindow::setupRanet()
             if (m_connected && !m_connecting && !snapshot.writable()) {
                 m_target = Mode::Read;
                 m_feedback->clear();
+            } else if (snapshot.writable() && prior == ReadRanet::Link::Waiting) {
+                m_feedback->clear();
             } else if (snapshot.writable() && prior != ReadRanet::Link::Offline
-                && prior != ReadRanet::Link::Ready && prior != ReadRanet::Link::Waiting) {
+                && prior != ReadRanet::Link::Ready) {
                 m_feedback->setText(tr("Обмен восстановлен · только чтение"));
             }
             updateAccess();
@@ -299,6 +337,8 @@ void MainWindow::setupRanet()
     });
     connect(m_readRanet, &ReadRanet::connected, this, [this] {
         m_connected = true;
+        if (configuredStand())
+            viewerSettings().setValue("ranet/lastModel", m_standModels->currentText());
         if (m_pages->currentIndex() == Network)
             showPage(Panel);
         else
@@ -347,6 +387,15 @@ void MainWindow::setupRanet()
             if (!error.isEmpty() && m_pages->currentIndex() != Bindings && m_pages->currentIndex() != Diagnostics)
                 showPage(Files);
         });
+    m_retry->setSingleShot(true);
+    connect(m_retry, &QTimer::timeout, this, &MainWindow::openStand);
+    connect(m_readRanet, &ReadRanet::waitingForRanet, this, [this] {
+        if (m_pages->currentIndex() == Network)
+            m_retry->start(1000);
+        else
+            m_connecting = false;
+        updateStatus();
+    });
     m_ranetThread->start();
 }
 
@@ -376,7 +425,8 @@ void MainWindow::requestMode(Mode mode)
             const auto answer = QMessageBox::question(this, tr("Включить запись в RaNET?"),
                 tr("Клики во всех окнах будут изменять общую память «%1», модель %2. Всего команд — %3.\n"
                    "Убедитесь, что управление со стенда разрешено.")
-                    .arg(m_ranetMemoryNameEdit->text().trimmed()).arg(m_ranetModelIndexSpinBox->value()).arg(m_writable),
+                    .arg(selectedMemory(), configuredStand() ? m_standModels->currentText()
+                        : QString::number(selectedModelIndex())).arg(m_writable),
                 QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel);
             if (answer != QMessageBox::Yes || !m_connected || !frame.writable()
                 || before.session() != frame.session() || !before.sharesCatalog(frame)) {
@@ -417,13 +467,115 @@ bool MainWindow::testSource() const
     return m_isolatedLaunch || !m_standSource->isChecked();
 }
 
+bool MainWindow::configuredStand() const
+{
+    return !testSource() && !m_manualStand->isChecked();
+}
+
+int MainWindow::selectedModelIndex() const
+{
+    return configuredStand() && m_standModels->currentIndex() >= 0
+        ? m_standModels->currentData().toInt() : m_ranetModelIndexSpinBox->value();
+}
+
+QString MainWindow::selectedMemory() const
+{
+    return configuredStand() ? m_iniMemory : m_ranetMemoryNameEdit->text().trimmed();
+}
+
+QString MainWindow::standMap() const
+{
+    if (!configuredStand() || m_standModels->currentIndex() < 0)
+        return {};
+    return QFileInfo(m_iniPath).absoluteDir().filePath(m_standModels->currentText() + ".rmp");
+}
+
+void MainWindow::refreshStand(const QString& path)
+{
+    if (m_isolatedLaunch || m_connected || m_connecting)
+        return;
+    auto settings = viewerSettings();
+    QString ini = path.isEmpty() ? settings.value("ranet/iniPath").toString() : path;
+    if (ini.isEmpty()) {
+        auto paths = runningRanetConfigs();
+        if (paths.isEmpty()) {
+            for (const auto& map : m_loadedRmpPaths) {
+                const auto adjacent = QFileInfo(QFileInfo(map).absoluteDir(), "RaNET.ini").canonicalFilePath();
+                if (!adjacent.isEmpty() && !paths.contains(adjacent))
+                    paths << adjacent;
+            }
+        }
+        if (paths.isEmpty()) {
+            const auto local = QDir(QCoreApplication::applicationDirPath()).filePath("RaNET.ini");
+            ini = QFileInfo(local).isFile() ? local : settings.value("ranet/lastIni").toString();
+        } else if (paths.size() == 1) {
+            ini = paths.first();
+        }
+    }
+    const QSignalBlocker blocker(m_standModels);
+    const auto previous = m_standModels->currentText();
+    m_standModels->clear();
+    m_iniPath = ini;
+    m_iniMemory.clear();
+    m_modelCount = 0;
+    m_connectionError.clear();
+    if (QFileInfo(ini).isFile()) {
+        // Use the same Windows INI conventions as RaNET (quoted names and literal backslashes).
+        const auto nativePath = QDir::toNativeSeparators(ini).toStdWString();
+        const auto value = [&](const wchar_t* section, const QString& key) {
+            wchar_t text[1024];
+            const DWORD size = GetPrivateProfileStringW(section, key.toStdWString().c_str(), L"",
+                text, std::size(text), nativePath.c_str());
+            return QString::fromWCharArray(text, size).trimmed();
+        };
+        m_iniMemory = value(L"Identification", "CommonMemoryName");
+        const auto count = value(L"Models", "ModelCount");
+        m_modelCount = count.isEmpty() ? MaxModelCount : count.toInt();
+        for (int i = 0; i < MaxModelCount; ++i) {
+            const auto name = value(L"Models", "Model" + QString::number(i));
+            if (!name.isEmpty() && QFileInfo(name).fileName() == name && !name.contains(':'))
+                m_standModels->addItem(name, i);
+        }
+        if (m_standModels->count() && !m_iniMemory.isEmpty() && m_modelCount > 0) {
+            if (!path.isEmpty())
+                settings.setValue("ranet/iniPath", ini);
+            settings.setValue("ranet/lastIni", ini);
+            const auto saved = settings.value("ranet/lastModel").toString();
+            const auto indices = m_bridge->latestSnapshot().modelIndices();
+            int row = m_standModels->findText(previous.isEmpty() ? saved : previous);
+            if (row < 0 && indices.size() == 1)
+                row = m_standModels->findData(indices.first());
+            if (row < 0)
+                row = m_standModels->findData(m_ranetModelIndexSpinBox->value());
+            m_standModels->setCurrentIndex(row >= 0 && m_standModels->itemData(row).toInt() < m_modelCount ? row : -1);
+        }
+    }
+    updateAccess();
+}
+
+void MainWindow::openStand()
+{
+    const auto name = selectedMemory();
+    const int index = selectedModelIndex();
+    const auto model = configuredStand() ? m_standModels->currentText() : QString();
+    const auto map = standMap();
+    QMetaObject::invokeMethod(m_readRanet, [reader = m_readRanet, name, index, model, map] {
+        reader->connectToRanet(name, index, model, map);
+    });
+}
+
 void MainWindow::changeConnection()
 {
+    if (m_retry->isActive()) {
+        m_retry->stop();
+        m_connecting = false;
+        updateStatus();
+        return;
+    }
     if (m_scenario->active() || m_connecting || (!m_connected && !m_ranetConnectionButton->isEnabled()))
         return;
     const bool isolated = testSource();
-    const auto name = m_ranetMemoryNameEdit->text().trimmed();
-    const int index = m_ranetModelIndexSpinBox->value();
+    const int index = selectedModelIndex();
     m_connectionError.clear();
     m_bridge->setOperatingMode(Mode::Read);
     m_connecting = true;
@@ -444,14 +596,15 @@ void MainWindow::changeConnection()
     } else {
         // Only a test connection can start in Write. The stand requires a fresh frame and confirmation.
         m_target = Mode::Read;
-        QMetaObject::invokeMethod(
-            m_readRanet, [reader = m_readRanet, name, index] { reader->connectToRanet(name, index); });
+        openStand();
     }
     updateAccess();
 }
 
 void MainWindow::showPage(Page page)
 {
+    if (page != Network && m_retry->isActive())
+        changeConnection();
     if (m_scenario->active() && page != Panel)
         return;
     if (page != Panel && m_connecting && m_target == Mode::Write)
@@ -459,6 +612,8 @@ void MainWindow::showPage(Page page)
     if (page != Panel && m_bridge->operatingMode() == Mode::Write) {
         requestMode(Mode::Read);
     }
+    if (page == Network && m_pages->currentIndex() != Network && !m_connected && !m_connecting && configuredStand())
+        refreshStand();
     if (page == Files && m_pages->currentIndex() != Files)
         updatePreview();
     if (page == Diagnostics) {
@@ -497,7 +652,10 @@ void MainWindow::updateAccess()
     const auto& snapshot = m_bridge->latestSnapshot();
     const bool write
         = m_bridge->operatingMode() == Mode::Write && snapshot.writable() && m_connected && !m_connecting;
-    m_issues = m_writable = m_linked = 0;
+    // A binding edit may lift the last restriction without changing the model's link state.
+    if (m_connected && !m_writable && !m_scenario->active())
+        m_feedback->clear();
+    m_issues = m_writable = m_linked = m_matched = 0;
     for (const auto& item : m_bridge->cabViewsForUi()) {
         auto* view = m_bridge->cabViewByName(item.toMap()["name"].toString());
         if (!view)
@@ -523,8 +681,11 @@ void MainWindow::updateAccess()
                                                       : b.targetIssue(view->channels()).isEmpty();
             if (!valid && view == activeView())
                 ++m_issues;
-            if (valid && snapshot.sourceCount() && b.canWrite(m_connected ? snapshot.simulated() : testSource()))
-                ++m_writable;
+            if (valid && snapshot.sourceCount()) {
+                ++m_matched;
+                if (b.canWrite(m_connected ? snapshot.simulated() : testSource()))
+                    ++m_writable;
+            }
             if (write && valid && b.canWrite(snapshot.simulated()))
                 commands[b.objectId] << b.propertyName;
         }
@@ -623,6 +784,21 @@ void MainWindow::applyToConstructor()
     socket->connectToServer(m_constructorSession);
 }
 
+QString MainWindow::writeRestriction() const
+{
+    if (!m_connected || m_connecting || m_bridge->operatingMode() == Mode::Simulation)
+        return {};
+    QStringList reasons;
+    const auto& frame = m_bridge->latestSnapshot();
+    if (!frame.writable())
+        reasons << frame.linkMessage();
+    if (!m_matched && m_linked)
+        reasons << tr("Ни одна из %1 привязок не совпала с картой %2.").arg(m_linked).arg(frame.loadedRmpFileNames().join(", "));
+    else if (!m_writable)
+        reasons << tr("Нет доступных команд для этой модели. Проверьте привязки.");
+    return reasons.join("  ");
+}
+
 void MainWindow::updateStatus()
 {
     const bool panel = m_pages->currentIndex() == Panel;
@@ -638,7 +814,7 @@ void MainWindow::updateStatus()
     updateConnectionSummary(startMode);
     const bool interrupted = snap.link() == ReadRanet::Link::Interrupted;
     const bool blocked = m_connected && !m_connecting && !sim && !snap.writable();
-    const auto reason = snap.linkMessage();
+    const auto reason = writeRestriction();
     m_interrupt->setVisible(m_connected && snap.simulated() && !sim && panel);
     m_interrupt->setEnabled(!m_connecting);
     m_interrupt->setText(interrupted ? tr("Возобновить чтение") : tr("Имитировать обрыв"));
@@ -672,9 +848,14 @@ void MainWindow::updateStatus()
     const bool network = m_pages->currentIndex() == Network;
     const bool choosing = network && !m_connected;
     // Drop the previous page's controls before adding the next ones to the same row.
-    m_disconnect->setVisible(m_connected && panel && !sim);
+    const bool live = m_connected && panel && !sim;
+    if (!live)
+        m_liveModes->hide();
+    m_modeButton->setMinimumWidth(live ? 76 : 124);
+    m_disconnect->setVisible(live);
     m_disconnect->setEnabled(!m_connecting);
     m_cycle->setVisible(sim && panel);
+    m_liveModes->setVisible(live);
     for (int page = 0; page < m_nav.size(); ++page)
         m_nav[page]->setEnabled(canNavigate && (loaded || page == Files || page == Network));
     m_nav[Network]->setText(m_connecting ? tr("Подключение…") : tr("Подключение"));
@@ -694,8 +875,8 @@ void MainWindow::updateStatus()
     const auto selectedMode = choosing ? startMode : mode;
     const bool selected = choosing || sim || m_connected;
     m_modeButton->setEnabled(!scenario && !m_connecting);
-    m_modeButton->setText(selected ? m_modes[int(selectedMode)]->text() : tr("Выбрать режим"));
-    m_modeButton->setIcon(selected ? m_modes[int(selectedMode)]->icon() : QIcon());
+    m_modeButton->setText(live ? tr("Ещё") : selected ? m_modes[int(selectedMode)]->text() : tr("Выбрать режим"));
+    m_modeButton->setIcon(!live && selected ? m_modes[int(selectedMode)]->icon() : QIcon());
     for (int i = 0; i < m_modes.size(); ++i) {
         m_modes[i]->setChecked(selected && i == int(selectedMode));
         m_modes[i]->setEnabled(m_modeButton->isEnabled()
@@ -712,7 +893,9 @@ void MainWindow::updateStatus()
     m_stopScenario->setVisible(scenario);
     m_stopScenario->setText(finished ? tr("К сценарию") : tr("■  Стоп"));
     m_feedback->setVisible(scenario || (!sim && m_connected));
-    if (!scenario && (sim || !m_connected))
+    if (!scenario && !reason.isEmpty())
+        m_feedback->setText(reason);
+    else if (!scenario && (sim || !m_connected))
         m_feedback->clear();
     const bool initial = m_bridge->simulationMs() == 0;
     m_pause->setText(!m_bridge->simulationPaused() ? tr("Ⅱ  Пауза")
@@ -720,7 +903,7 @@ void MainWindow::updateStatus()
     const auto hint = recording ? tr("Управляйте приборами в оранжевой рамке. «Стоп» откроет список действий.")
             : finished ? tr("Показан последний кадр. Вернитесь к сценарию для правки или повтора.")
             : scenario ? tr("Локальный повтор действий. Пауза позволяет пройти по одному шагу.")
-            : blocked ? reason
+            : !reason.isEmpty() ? reason
             : sim && m_bridge->simulationPaused() ? (initial
                 ? tr("Нажмите «Запустить» или меняйте показания по шагам.")
                 : tr("Пауза. Нажмите «Продолжить» или «Шаг»."))
@@ -728,20 +911,24 @@ void MainWindow::updateStatus()
             : !m_connected ? tr("Выберите «Имитация» для проверки без стенда.")
             : mode == Mode::Read ? tr("Панель показывает поступающие сигналы. Нажатия только выбирают прибор.")
                                  : tr("Команды доступны для приборов в оранжевой рамке (%1).").arg(m_writable);
+    m_modes[int(Mode::Write)]->setToolTip(reason.isEmpty()
+        ? tr("Отправлять команды с доступных органов управления") : reason);
     m_modeButton->setToolTip(tr("Режим всей кабины") + "\n" + hint);
     const auto role = recording ? "error" : blocked ? (snap.hasData() ? "warning" : "error")
         : choosing ? "muted" : sim ? "simulation" : mode == Mode::Write ? "write" : m_connected ? "read" : "muted";
     const auto statusStyle = QString("color:%1; font-weight:600;").arg(m_colors.value(role).toString());
     if (m_status->styleSheet() != statusStyle)
         m_status->setStyleSheet(statusStyle);
-    const auto source = snap.modelPid() ? tr("CabinaModel · тест")
+    const auto source = configuredStand() && m_connected ? QStringLiteral("RaNET · ") + m_standModels->currentText()
+        : snap.modelPid() ? tr("CabinaModel · тест")
         : isolated ? tr("Тестовая память") : tr("Стенд RaNET");
     const auto status = home && !loaded ? QString()
             : recording ? tr("●  Запись действий · без стенда")
             : scenario ? (finished ? tr("Сценарий остановлен") : paused ? tr("Сценарий · пауза") : tr("▶  Повтор без стенда"))
             : m_connecting ? source + tr(" · подключение…")
             : choosing ? tr("○  Нет подключения")
-            : blocked && snap.link() == ReadRanet::Link::Waiting ? source + tr(" · ожидание")
+            : blocked && snap.link() == ReadRanet::Link::WaitingReadOnly ? source + tr(" · только чтение")
+        : blocked && snap.link() == ReadRanet::Link::Waiting ? source + tr(" · ожидание")
             : blocked && !snap.hasData() ? source + (interrupted ? tr(" · обрыв") : tr(" · нет данных"))
             : blocked ? source + tr(" · запись отключена")
             : sim ? (m_bridge->simulationPaused() ? tr("Ⅱ  Имитация · пауза") : tr("●  Имитация · без стенда"))

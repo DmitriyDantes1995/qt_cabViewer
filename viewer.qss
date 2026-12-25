@@ -89,6 +89,11 @@ QToolTip { color: @foreground@; background: @surface@; border: 1px solid @outlin
 QLabel#sceneName { font-size: 15pt; font-weight: 700; }
 QLabel#state { font-size: 10pt; padding: 2px 6px; }
 QFrame#header QPushButton { font-size: 10pt; padding: 5px 7px; min-height: 24px; border-radius: 7px; font-weight: 600; }
+QFrame#header QToolButton { font-weight: 600; padding: 5px 10px; min-height: 24px; }
+QToolButton#panelRead:checked { background: rgba(67,145,250,0.14); color: @read@; border-color: @read@; }
+QToolButton#panelWrite:checked { background: rgba(224,149,43,0.13); color: @write@; border-color: @write@; }
+QToolButton#panelWrite:disabled { color: @muted@; background: @surface@; }
+QLabel#panelFeedback { color: @warning@; }
 QFrame#header QPushButton#disconnectPanel { color: @error@; }
 QFrame#header QPushButton:hover { background: @hover@; }
 QFrame#header QPushButton#viewButton, QFrame#header QPushButton#panelsButton,
