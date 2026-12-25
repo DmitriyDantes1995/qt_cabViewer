@@ -15,7 +15,7 @@ QPushButton#panelEdit { color: @links@; }
 QFrame#constructorBar { background: @surface@; border-top: 1px solid @outline@; }
 QFrame#constructorBar #fileTitle { color: @links@; }
 QFrame#divider { background: @outline@; }
-QFrame#surface, QFrame#side, QFrame#board {
+QFrame#surface, QFrame#side, QFrame#fileSidebar, QFrame#board {
     background: @surface@; border: 1px solid @outline@; border-radius: 8px;
 }
 QFrame#side QFrame#surface { background: @card@; }
@@ -85,7 +85,7 @@ QScrollBar::handle:hover { background: @link@; }
 QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; }
 QToolTip { color: @foreground@; background: @surface@; border: 1px solid @outline@; padding: 5px; }
 
-/* Navigation keeps its meaning across the project, panel and connection pages. */
+/* Navigation and cabin controls. */
 QLabel#sceneName { font-size: 15pt; font-weight: 700; }
 QLabel#state { font-size: 10pt; padding: 2px 6px; }
 QFrame#header QPushButton { font-size: 10pt; padding: 5px 7px; min-height: 24px; border-radius: 7px; font-weight: 600; }
@@ -142,26 +142,23 @@ QPushButton#chooseScene {
 }
 QPushButton#chooseScene:enabled { background: @accent@; border-color: @accent@; color: white; }
 QPushButton#chooseScene:focus, QPushButton#chooseScene:hover { border-color: @read@; }
-QLabel#fileHeading { font-size: 11pt; font-weight: 600; }
-QLabel#fileState { background: @button@; border-radius: 11px; font-size: 11pt; color: @muted@; font-weight: 600; }
+QFrame#fileSidebar QScrollArea, QWidget#fileDetails { background: @surface@; border: 0; }
+QFrame#fileSidebar QPushButton { font-weight: 600; }
+QFrame#fileSidebar QPushButton#chooseLibrary, QFrame#fileSidebar QPushButton#changeScene,
+QFrame#fileSidebar QPushButton#chooseMaps, QFrame#fileSidebar QPushButton#chooseBindings {
+    padding: 2px 6px; min-height: 20px; font-size: 9pt;
+}
+QTextEdit#projectTitle, QTextEdit#fileName { background: transparent; border: 0; }
+QTextEdit#projectTitle { color: @read@; font-size: 12pt; font-weight: 600; }
+QLabel#fileState { background: @button@; border-radius: 10px; font-size: 10pt; color: @muted@; font-weight: 600; }
 QLabel#fileState[ready="true"] { background: rgba(26,186,141,0.17); color: @simulation@; }
 QLabel#fileTitle { color: @muted@; font-size: 10pt; }
-QLabel#fileName { color: @muted@; font-size: 11pt; }
-QLabel#fileName[ready="true"] { color: @foreground@; font-weight: 600; }
-QLabel#scenePath, QLabel#filePath { color: @muted@; background: @base@; padding: 6px; border-radius: 4px; font-size: 9pt; }
-QLabel#catalogStatus, QLabel#previewTitle { color: @muted@; font-size: 10pt; }
+QTextEdit#fileName { color: @muted@; font-size: 11pt; }
+QTextEdit#fileName[ready="true"] { color: @foreground@; font-weight: 600; }
+QTextEdit#scenePath, QTextEdit#filePath { color: @muted@; background: @base@; padding: 6px; border-radius: 4px; font-size: 9pt; }
+QLabel#catalogStatus { color: @muted@; font-size: 10pt; padding: 6px 0; }
 QLabel#catalogStatus[invalid="true"] { color: @error@; }
-QLabel#scenePreview { color: @muted@; background: @base@; border-radius: 12px; }
 QFrame#projectCard QPushButton { padding: 5px 13px; font-weight: 600; }
-QFrame#projectCard QPushButton#projectFiles {
-    text-align: left; min-height: 50px; border-radius: 10px; padding: 0 16px;
-    border: 1px solid transparent; background: transparent;
-}
-QFrame#projectCard QPushButton#projectFiles:hover { background: @hover@; }
-QFrame#projectCard QPushButton#projectFiles:focus { border-color: @link@; }
-QPushButton#projectPanel {
-    min-height: 30px; padding: 7px 22px; border-radius: 8px; font-size: 12pt;
-}
 
 /* Component selection and signal diagnostics */
 QScrollArea#diagnosticOverview, QScrollArea#diagnosticOverview > QWidget > QWidget {

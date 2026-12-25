@@ -547,10 +547,6 @@ Make sure you have permission to control the test rig.</translation>
       <translation>Invalid response from Constructor. Check the project.</translation>
     </message>
     <message>
-      <source>Нет ответа Constructor. Проверьте проект или сохраните копию через «Проект».</source>
-      <translation>No response from Constructor. Check the project or save a copy in Project.</translation>
-    </message>
-    <message>
       <source>Нет подтверждения. Проверьте привязки в Constructor.</source>
       <translation>No confirmation. Check the bindings in Constructor.</translation>
     </message>
@@ -727,10 +723,6 @@ Make sure you have permission to control the test rig.</translation>
       <translation> · read</translation>
     </message>
     <message>
-      <source>Только копия  ·  для возврата сохраните сцену до F6  ·  экспорт в «Проекте»     </source>
-      <translation>Copy only  ·  save the scene before F6 to apply changes  ·  export in Project     </translation>
-    </message>
-    <message>
       <source>%1   ·   %2%3</source>
       <translation>%1   ·   %2%3</translation>
     </message>
@@ -901,10 +893,6 @@ Current bindings are still in memory.</translation>
       <translation>Wait for Viewer to prepare the files.</translation>
     </message>
     <message>
-      <source>Для имитации выберите библиотеку с комплектной сценой Су-27УБ в разделе «Проект».</source>
-      <translation>For simulation, select the library with the included Su-27UB scene in Project.</translation>
-    </message>
-    <message>
       <source>Для первого знакомства подключение к стенду не требуется.</source>
       <translation>You can explore the cockpit without connecting to a rig.</translation>
     </message>
@@ -1041,24 +1029,12 @@ Current bindings are still in memory.</translation>
       <translation>Sections</translation>
     </message>
     <message>
-      <source>Проект</source>
-      <translation>Project</translation>
-    </message>
-    <message>
       <source>Панель</source>
       <translation>Panel</translation>
     </message>
     <message>
       <source>Диагностика</source>
       <translation>Diagnostics</translation>
-    </message>
-    <message>
-      <source>Открыть сцену и настроить файлы проекта</source>
-      <translation>Open a scene and configure project files</translation>
-    </message>
-    <message>
-      <source>Посмотреть кабину, выбрать прибор и управлять режимами</source>
-      <translation>View the cockpit, select an instrument and switch modes</translation>
     </message>
     <message>
       <source>Связать свойство прибора с сигналом RaNET</source>
@@ -1281,24 +1257,12 @@ Current bindings are still in memory.</translation>
       <translation>Save cockpit…</translation>
     </message>
     <message>
-      <source>Снимок текущей сцены. Откройте панель для просмотра в реальном времени.</source>
-      <translation>Snapshot of the current scene. Open the panel for live readings.</translation>
-    </message>
-    <message>
-      <source>Открыть панель  →</source>
-      <translation>Open panel  →</translation>
-    </message>
-    <message>
       <source>Файлы проекта</source>
       <translation>Project files</translation>
     </message>
     <message>
       <source>Показать пути к файлам</source>
       <translation>Show file paths</translation>
-    </message>
-    <message>
-      <source>Библиотека приборов</source>
-      <translation>Instrument library</translation>
     </message>
     <message>
       <source>Папка…</source>
@@ -1321,20 +1285,12 @@ Current bindings are still in memory.</translation>
       <translation>The map lists signal names and addresses. You can select multiple files.</translation>
     </message>
     <message>
-      <source>Сцена кабины</source>
-      <translation>Cockpit scene</translation>
-    </message>
-    <message>
       <source>Сменить…</source>
       <translation>Change…</translation>
     </message>
     <message>
       <source>Выберите JSON из Конструктора. Viewer автоматически откроет соседний файл привязок.</source>
       <translation>Choose a JSON file from Constructor. Viewer will open the adjacent bindings file automatically.</translation>
-    </message>
-    <message>
-      <source>Привязки приборов</source>
-      <translation>Instrument bindings</translation>
     </message>
     <message>
       <source>Открыть JSON…</source>
@@ -1365,10 +1321,6 @@ Current bindings are still in memory.</translation>
       <translation>Setup required</translation>
     </message>
     <message>
-      <source>Сцена загружена. Откройте панель для просмотра.</source>
-      <translation>Scene loaded. Open the panel to view it.</translation>
-    </message>
-    <message>
       <source>Выберите папку ComponentLibrary</source>
       <translation>Select the ComponentLibrary folder</translation>
     </message>
@@ -1383,10 +1335,6 @@ Current bindings are still in memory.</translation>
     <message>
       <source>Файл не выбран</source>
       <translation>No file selected</translation>
-    </message>
-    <message>
-      <source>  ·  изменения не сохранены</source>
-      <translation>  ·  unsaved changes</translation>
     </message>
     <message>
       <source>Сохранить состав кабины, расположение окон и ссылки на файлы. Сами файлы остаются на месте.</source>
@@ -1421,22 +1369,10 @@ Current bindings are still in memory.</translation>
       <translation>Unsaved bindings</translation>
     </message>
     <message>
-      <source>Библиотека приборов и данные RaNET</source>
-      <translation>Instrument library and RaNET data</translation>
-    </message>
-    <message>
       <source>Для этих сигналов выбирайте конкретный адрес в «Привязках»
 %1</source>
       <translation>Select a specific address in Bindings for these signals
 %1</translation>
-    </message>
-    <message>
-      <source>Откройте сцену кабины в проекте.</source>
-      <translation>Open a cockpit scene in Project.</translation>
-    </message>
-    <message>
-      <source>Выберите карту сигналов RMP в проекте. Для имитации карта не нужна.</source>
-      <translation>Select an RMP signal map in Project. Simulation works without a map.</translation>
     </message>
     <message>
       <source>Индекс %1 отсутствует в карте. Укажите индекс %2.</source>
@@ -1457,10 +1393,6 @@ Current bindings are still in memory.</translation>
     <message>
       <source>Нет привязок. Включите CabinaModel для проверки во временной памяти.</source>
       <translation>No bindings. Enable CabinaModel to test with temporary memory.</translation>
-    </message>
-    <message>
-      <source>Нет привязок к сигналам. Откройте диагностику или файл привязок в проекте.</source>
-      <translation>No signal bindings. Open Diagnostics or load a bindings file in Project.</translation>
     </message>
     <message>
       <source>Стенд заблокирован для этой копии. Для работы со стендом запустите Viewer отдельно.</source>
@@ -1551,10 +1483,6 @@ Current bindings are still in memory.</translation>
       <translation>Model index</translation>
     </message>
     <message>
-      <source>Открыть проект</source>
-      <translation>Open project</translation>
-    </message>
-    <message>
       <source>Проверить привязки</source>
       <translation>Check bindings</translation>
     </message>
@@ -1642,7 +1570,43 @@ Current bindings are still in memory.</translation>
       <source>Выберите модель…</source>
       <translation>Choose a model…</translation>
     </message>
-  </context>
+      <message>
+      <source>Нет ответа Constructor. Сохраните копию в «Файлах проекта» слева на панели.</source>
+      <translation>Constructor did not respond. Save a copy under Project files on the left of the panel.</translation>
+    </message>
+    <message>
+      <source>Только копия  ·  для возврата сохраните сцену до F6  ·  экспорт в «Файлах проекта»     </source>
+      <translation>Preview copy  ·  save the scene before F6 to apply changes  ·  export under Project files     </translation>
+    </message>
+    <message>
+      <source>Для имитации откройте «Панель» и слева выберите библиотеку со сценой Су-27УБ.</source>
+      <translation>For simulation, open Panel and select the library with the Su-27UB scene on the left.</translation>
+    </message>
+    <message>
+      <source>Открыть файлы, выбрать прибор и управлять режимом кабины</source>
+      <translation>Open files, select an instrument and change the cockpit mode</translation>
+    </message>
+    <message>
+      <source>Библиотека</source>
+      <translation>Library</translation>
+    </message>
+    <message>
+      <source>Сцена</source>
+      <translation>Scene</translation>
+    </message>
+    <message>
+      <source>Откройте сцену в разделе «Панель».</source>
+      <translation>Open a scene in Panel.</translation>
+    </message>
+    <message>
+      <source>Выберите карту RMP в «Файлах проекта» слева на панели.</source>
+      <translation>Select an RMP map under Project files on the left of the panel.</translation>
+    </message>
+    <message>
+      <source>Нет привязок к сигналам. Проверьте диагностику или выберите файл привязок слева на панели.</source>
+      <translation>No signal bindings. Check Diagnostics or select a bindings file on the left of the panel.</translation>
+    </message>
+</context>
   <context>
     <name>ModelDataBridge</name>
     <message>
@@ -2144,10 +2108,6 @@ Current bindings are still in memory.</translation>
       <translation>Available in simulation. Select a signal in Bindings to exchange data.</translation>
     </message>
     <message>
-      <source>Откройте «Проект» и выберите карту RMP для проверки адреса.</source>
-      <translation>Open Project and select an RMP map to verify the address.</translation>
-    </message>
-    <message>
       <source> · Проверьте сигнал и преобразование.</source>
       <translation> · Check the signal and conversion.</translation>
     </message>
@@ -2227,7 +2187,11 @@ Current bindings are still in memory.</translation>
       <source>В привязках — %1 · в карте — %2</source>
       <translation>Binding — %1 · Map — %2</translation>
     </message>
-  </context>
+      <message>
+      <source>Для проверки адреса выберите карту RMP в «Файлах проекта» слева на панели.</source>
+      <translation>To check the address, select an RMP map under Project files on the left of the panel.</translation>
+    </message>
+</context>
   <context>
     <name>PanelInspectorWidget</name>
     <message>
@@ -2381,10 +2345,6 @@ Current bindings are still in memory.</translation>
     <message>
       <source>Нет свойств для проверки</source>
       <translation>No properties to check</translation>
-    </message>
-    <message>
-      <source>Откройте панель с приборами в разделе «Проект».</source>
-      <translation>Open a panel with instruments in Project.</translation>
     </message>
     <message>
       <source>Привязок пока нет</source>
@@ -2546,7 +2506,11 @@ Read and Simulation send no commands.</translation>
       <source>Нет привязок с разрешением на запись в RaNET</source>
       <translation>No bindings allow writes to RaNET</translation>
     </message>
-  </context>
+      <message>
+      <source>Откройте сцену с приборами в разделе «Панель».</source>
+      <translation>Open a scene with instruments in Panel.</translation>
+    </message>
+</context>
   <context>
     <name>PanelScenario</name>
     <message>
@@ -3196,10 +3160,6 @@ Record actions and use the mouse on the panel.</translation>
       <translation>Disconnect in Connection and wait for loading to finish.</translation>
     </message>
     <message>
-      <source>Откройте сцену в разделе «Проект».</source>
-      <translation>Open a scene in Project.</translation>
-    </message>
-    <message>
       <source>Панелей в проверке — %1. </source>
       <translation>Panels to test — %1. </translation>
     </message>
@@ -3337,7 +3297,11 @@ Record actions and use the mouse on the panel.</translation>
       <source>Нет строк по этому фильтру.</source>
       <translation>No rows match this filter.</translation>
     </message>
-  </context>
+      <message>
+      <source>Откройте сцену в разделе «Панель».</source>
+      <translation>Open a scene in Panel.</translation>
+    </message>
+</context>
   <context>
     <name>SettingProgram</name>
     <message>

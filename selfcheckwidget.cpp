@@ -229,7 +229,7 @@ QString SelfCheckWidget::scope() const
     if (!m_offline)
         return tr("Отключите обмен в разделе «Подключение» и дождитесь окончания загрузки.");
     if (m_views.isEmpty())
-        return tr("Откройте сцену в разделе «Проект».");
+        return tr("Откройте сцену в разделе «Панель».");
     const auto target = m_views.size() > 1 ? tr("Панелей в проверке — %1. ").arg(m_views.size()) : QString();
     return target + (m_index < 0 ? tr("Без подходящей карты RMP проверим положения и шкалы.")
                                  : tr("Проверим шкалы и отклик приборов на копии кабины, без стенда."));

@@ -131,10 +131,6 @@ void MainWindow::bindViewSettings(SimplifiedCabView* view)
 {
     view->setOperatorView(true);
     view->setAppearance(m_colors);
-    connect(view, &SimplifiedCabView::sceneChanged, this, [this, view] {
-        if (view == activeView())
-            m_preview->clear();
-    });
     connect(view, &SimplifiedCabView::zoomChanged, this, [this, view] {
         if (activeView() == view)
             updateZoomLabel();
@@ -241,7 +237,7 @@ MainWindow::MainWindow(QWidget* parent, const Simulation& simulation)
     connect(m_bindingEditor, &BindingEditorWidget::inspectRequested, this, [this] { showPage(Diagnostics); });
     const auto showInstrument = [this](const QString& id, const QString& key) {
         m_search->clear();
-        m_toggle->setChecked(true);
+        m_instrumentsHeader->setChecked(true);
         selectComponent(id, key);
         showPage(Panel);
         activeView()->focusObject(id);
@@ -284,7 +280,7 @@ MainWindow::MainWindow(QWidget* parent, const Simulation& simulation)
     } else if (simulation.scene.endsWith(".cabin", Qt::CaseInsensitive) && simulation.session.isEmpty()) {
         const auto error = loadCabinProject(simulation.scene);
         if (!error.isEmpty()) {
-            showPage(Files);
+            showFiles();
             QMessageBox::warning(this, tr("Открытие кабины"), error);
         }
     } else {
@@ -299,7 +295,7 @@ MainWindow::MainWindow(QWidget* parent, const Simulation& simulation)
             loadMaps({ simulation.map });
         requestMode(Mode::Simulation);
         if (!ok)
-            showPage(Files);
+            showFiles();
     }
     rebuildComponents();
 }
@@ -385,7 +381,7 @@ void MainWindow::setupRanet()
             }
             updateAccess();
             if (!error.isEmpty() && m_pages->currentIndex() != Bindings && m_pages->currentIndex() != Diagnostics)
-                showPage(Files);
+                showFiles();
         });
     m_retry->setSingleShot(true);
     connect(m_retry, &QTimer::timeout, this, &MainWindow::openStand);
@@ -609,8 +605,6 @@ void MainWindow::showPage(Page page)
     }
     if (page == Network && m_pages->currentIndex() != Network && !m_connected && !m_connecting && configuredStand())
         refreshStand();
-    if (page == Files && m_pages->currentIndex() != Files)
-        updatePreview();
     if (page == Diagnostics) {
         m_inspector->setView(activeView(), m_views->actions().size() > 1);
         // Keep the panel selection ready for the detailed signals tab.
@@ -629,6 +623,12 @@ void MainWindow::showPage(Page page)
     updateStatus();
     if (page == Panel)
         refreshValues();
+}
+
+void MainWindow::showFiles()
+{
+    m_filesHeader->setChecked(true);
+    showPage(Panel);
 }
 
 void MainWindow::openBindingEditor()
@@ -773,7 +773,7 @@ void MainWindow::applyToConstructor()
                                 : tr("Неверный ответ Constructor. Проверьте проект."));
     });
     connect(socket, &QLocalSocket::errorOccurred, this, [finish] {
-        finish(tr("Нет ответа Constructor. Проверьте проект или сохраните копию через «Проект»."));
+        finish(tr("Нет ответа Constructor. Сохраните копию в «Файлах проекта» слева на панели."));
     });
     QTimer::singleShot(5000, socket, [finish] { finish(tr("Нет подтверждения. Проверьте привязки в Constructor.")); });
     socket->connectToServer(m_constructorSession);
@@ -803,7 +803,6 @@ void MainWindow::updateStatus()
     const auto& snap = m_bridge->latestSnapshot();
     const bool available = !m_connected && !m_connecting;
     const bool loaded = !activeView()->scenePath().isEmpty();
-    m_mapFile.browse->setEnabled(available && !m_loading);
     updateConnectionSummary();
     const bool interrupted = snap.link() == ReadRanet::Link::Interrupted;
     const bool blocked = m_connected && !m_connecting && !sim && !snap.writable();
@@ -847,15 +846,14 @@ void MainWindow::updateStatus()
     m_modeButton->setMinimumWidth(live ? 76 : 124);
     m_disconnect->setVisible(live);
     m_disconnect->setEnabled(!m_connecting);
-    m_cycle->setVisible(sim && panel);
+    m_cycle->setVisible(sim && panel && loaded);
     m_liveModes->setVisible(live);
     for (int page = 0; page < m_nav.size(); ++page)
-        m_nav[page]->setEnabled(canNavigate && (loaded || page == Files || page == Network));
+        m_nav[page]->setEnabled(canNavigate && (loaded || page == Panel || page == Network));
     m_nav[Network]->setText(m_connecting ? tr("Подключение…") : tr("Подключение"));
-    m_viewButton->setVisible(panel);
-    m_panelsButton->setVisible(panel || (loaded && m_pages->currentIndex() == Files)
+    m_viewButton->setVisible(panel && loaded);
+    m_panelsButton->setVisible((panel && loaded)
                                || (several && !home && m_pages->currentIndex() != Bindings));
-    m_toggle->setVisible(panel);
     if (m_pages->currentIndex() == Diagnostics) {
         m_selfCheck->setContext(m_viewName, m_ranetModelIndexSpinBox->value(), available && !m_loading);
         m_inspector->setMapState(m_loading, available, m_catalogError);
@@ -932,7 +930,7 @@ void MainWindow::updateStatus()
     const auto file = QFileInfo(bindingPath).fileName();
     const bool temporary = !m_previewScene.isEmpty() && bindingPath == SceneFile::bindingsPath(QFileInfo(m_previewScene));
     const auto warning = temporary && m_constructorSession.isEmpty()
-        ? tr("Только копия  ·  для возврата сохраните сцену до F6  ·  экспорт в «Проекте»     ") : QString();
+        ? tr("Только копия  ·  для возврата сохраните сцену до F6  ·  экспорт в «Файлах проекта»     ") : QString();
     m_filename->setText(warning + tr("%1   ·   %2%3")
             .arg(file.isEmpty() ? tr("Привязки") : file)
             .arg(activeBindings()->bindings().size())
@@ -975,7 +973,11 @@ void MainWindow::rebuildComponents()
     const bool empty = m_cabView->scenePath().isEmpty();
     m_return->setVisible(empty && !m_panels.isEmpty());
     updateZoomLabel();
-    m_cabView->setVisible(!empty || m_panels.isEmpty());
+    m_cabView->setVisible(!empty);
+    const bool loaded = !view->scenePath().isEmpty();
+    m_projectStart->setVisible(!loaded);
+    m_side->setVisible(loaded);
+    m_instrumentCard->setVisible(loaded);
     const auto titlePath = empty ? view->scenePath() : m_cabView->scenePath();
     const auto scene = QFileInfo(titlePath).completeBaseName();
     const auto title = scene == "Su27" ? tr("Су-27УБ") : scene.isEmpty() ? "Cabina Viewer" : scene;
@@ -1017,10 +1019,6 @@ void MainWindow::rebuildComponents()
     m_count->setText(tr("Компонентов %1   ·   Свойств %2").arg(ids.size()).arg(view->channels().dynamic().size()));
     selectComponent(ids.contains(m_id) ? m_id : ids.value(0), ids.contains(m_id) ? m_key : QString());
     view->setMarkers(m_mark->isChecked());
-    // Files is the default stack page during startup. Reading the Quick framebuffer
-    // before the main window is shown can leave the live panel black on the GPU.
-    if (isVisible() && m_pages->currentIndex() == Files)
-        updatePreview();
     updateAccess();
 }
 
@@ -1043,8 +1041,9 @@ void MainWindow::filterComponents()
         m_components->setRowHidden(i, !match);
         count += match;
     }
-    m_total->setText(query.isEmpty() && !m_commandsOnly->isChecked() ? QString::number(count)
-                                    : tr("%1 из %2").arg(count).arg(m_components->rowCount()));
+    const auto total = query.isEmpty() && !m_commandsOnly->isChecked() ? QString::number(count)
+                                    : tr("%1 из %2").arg(count).arg(m_components->rowCount());
+    m_instrumentsHeader->setText(tr("Приборы") + "  ·  " + total);
     m_noResults->setVisible(!count && (!query.isEmpty() || m_commandsOnly->isChecked()));
 }
 
@@ -1135,7 +1134,7 @@ void MainWindow::refreshValues()
     const auto& snapshot = m_bridge->latestSnapshot();
     const bool stale = m_connected && !snapshot.hasData() && m_bridge->operatingMode() != Mode::Simulation;
     const auto* channel = view->channels().find(m_id, m_key);
-    if (!m_side->isHidden())
+    if (m_components->isVisible())
         refreshInstrumentList(view);
     const auto* object = view->objectById(m_id);
     const auto value = object && !m_key.isEmpty() ? object->property(m_key.toUtf8()) : QVariant();
@@ -1240,7 +1239,10 @@ void MainWindow::exportBindingsAs()
     const bool ok = copy ? activeBindings()->exportCopy(fileName) : activeBindings()->saveToJson(fileName);
 
     if (ok) {
-        if (!copy) m_projectFile.clear();
+        if (!copy) {
+            m_projectFile.clear();
+            updateProject();
+        }
         settings.setValue("lastBindingsDir", QFileInfo(fileName).absolutePath());
         qDebug() << "Bindings saved as:" << fileName;
     } else {
@@ -1392,7 +1394,7 @@ void MainWindow::updateHome()
     const QFileInfo demoFile(demoScene());
     const bool demo = demoFile.isFile();
     m_homeHint->setText(!ready ? tr("Подождите, пока Viewer подготовит файлы.")
-        : !demo ? tr("Для имитации выберите библиотеку с комплектной сценой Су-27УБ в разделе «Проект».")
+        : !demo ? tr("Для имитации откройте «Панель» и слева выберите библиотеку со сценой Су-27УБ.")
                 : tr("Для первого знакомства подключение к стенду не требуется."));
     m_demo->setEnabled(ready && demo);
     m_openCabin->setEnabled(ready);
@@ -1445,14 +1447,14 @@ void MainWindow::openCabin(const QString& path)
         return;
     }
     if (m_bridge->bindingsForView(m_cabView)->hasUnsavedChanges()) {
-        showPage(Files);
+        showFiles();
         QMessageBox::information(this, tr("Правки привязок"),
             tr("Сохраните изменения привязок перед открытием другой кабины."));
         return;
     }
     const auto library = libraryForScene(scene, m_library.libraryPath());
     if (!ComponentLibrarySettings::isLibrary(library)) {
-        showPage(Files);
+        showFiles();
         return;
     }
     const auto previous = m_cabView->componentLibraryPath();
@@ -1493,7 +1495,7 @@ void MainWindow::openSelectedFile(const QString& fileName)
     if (m_pages->currentIndex() == Home || fileName.endsWith(".cabin", Qt::CaseInsensitive)) {
         openCabin(fileName);
     } else if (mayLeavePreview() && loadScene(fileName)) {
-        showPage(Files);
+        showPage(Panel);
     }
 }
 
@@ -1685,6 +1687,6 @@ void MainWindow::selectComponentLibrary()
     }
     m_projectFile.clear();
     // Re-selecting the shared library after a local override emits no libraryPathChanged.
-    m_cabView->setComponentLibraryPath(m_library.libraryPath());
+    activeView()->setComponentLibraryPath(m_library.libraryPath());
     updateProject();
 }

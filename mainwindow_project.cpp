@@ -33,8 +33,6 @@ void MainWindow::saveCabinAs()
     const auto error = saveCabinProject(dialog.selectedFiles().first());
     if (!error.isEmpty())
         QMessageBox::warning(this, tr("Сохранение кабины"), error);
-    else
-        updateProject();
 }
 
 QString MainWindow::saveCabinProject(const QString& path)
@@ -84,6 +82,7 @@ QString MainWindow::saveCabinProject(const QString& path)
         return file.errorString();
     m_projectFile = QFileInfo(path).absoluteFilePath();
     rememberCabin(m_projectFile);
+    updateProject();
     return {};
 }
 

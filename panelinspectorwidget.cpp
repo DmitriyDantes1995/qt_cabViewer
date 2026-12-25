@@ -570,7 +570,7 @@ void PanelInspectorWidget::updateOverviewStatus()
         state("warning", "!", tr("Для проверки адресов нужна карта RMP"),
               tr("Непроверенных привязок — %1. Для имитации карта не нужна.").arg(pending));
     else if (!m_model->count(Model::All))
-        state("neutral", "–", tr("Нет свойств для проверки"), tr("Откройте панель с приборами в разделе «Проект»."));
+        state("neutral", "–", tr("Нет свойств для проверки"), tr("Откройте сцену с приборами в разделе «Панель»."));
     else if (!m_model->count(Model::Linked))
         state("neutral", "i", tr("Привязок пока нет"), tr("Для имитации сигналы не нужны. Для обмена настройте привязки."));
     else

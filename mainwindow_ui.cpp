@@ -4,7 +4,10 @@
 #include "interfaceappearance.h"
 #include <QApplication>
 #include <QPainter>
+#include <QAbstractButton>
 #include <QLabel>
+#include <QTextEdit>
+#include <QAbstractTextDocumentLayout>
 #include "simplifielcabview.h"
 #include "bindingeditorwidget.h"
 #include <QVBoxLayout>
@@ -55,6 +58,55 @@ QLabel* label(const QString& text, const char* name = "muted")
     return l;
 }
 
+// A folded side keeps its label along the edge without reserving the column.
+class SidebarHeader final : public QAbstractButton
+{
+public:
+    explicit SidebarHeader(bool left) : m_left(left)
+    {
+        setCheckable(true);
+        setCursor(Qt::PointingHandCursor);
+        setFocusPolicy(Qt::StrongFocus);
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    }
+
+    QSize sizeHint() const override { return {34, 46}; }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        if (underMouse() || hasFocus()) {
+            auto tint = palette().highlight().color();
+            tint.setAlpha(hasFocus() ? 45 : 24);
+            p.fillRect(rect(), tint);
+        }
+        const bool open = isChecked();
+        const int x = open ? (m_left ? width() - 21 : 21) : width() / 2;
+        const int y = 23;
+        const int dx = (m_left == open) ? -3 : 3;
+        p.setPen(QPen(palette().windowText(), 2, Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(x - dx, y - 5, x + dx, y);
+        p.drawLine(x + dx, y, x - dx, y + 5);
+        QFont title = font();
+        title.setPointSize(open ? 12 : 10);
+        title.setWeight(QFont::DemiBold);
+        p.setFont(title);
+        p.setPen(palette().windowText().color());
+        if (open) {
+            const QRect bounds = rect().adjusted(m_left ? 14 : 39, 0, m_left ? -39 : -14, 0);
+            p.drawText(bounds, Qt::AlignVCenter | Qt::AlignLeft, text());
+        } else {
+            p.translate(width() / 2., height() / 2.);
+            p.rotate(m_left ? -90 : 90);
+            p.drawText(QRect(-height() / 2, -width() / 2, height(), width()), Qt::AlignCenter, text());
+        }
+    }
+
+private:
+    const bool m_left;
+};
 } // namespace
 
 void MainWindow::reloadAppearance()
@@ -132,13 +184,9 @@ void MainWindow::reloadAppearance()
     m_cabins->setIcon(icon("topbar/folder", "read"));
     m_openCabin->setIcon(m_cabins->icon());
     m_chooseScene->setIcon(QIcon(m_cabins->icon().pixmap(32, 32, QIcon::Normal, QIcon::On)));
-    auto expand = icon("chevron-down", "read");
-    expand.addPixmap(icon("chevron-up", "read").pixmap(32, 32), QIcon::Normal, QIcon::On);
-    m_filesToggle->setIcon(expand);
     m_demo->setIcon(icon("topbar/play", "simulation"));
     for (auto* recent : m_recent)
         recent->setIcon(icon("cockpit", "read"));
-    m_nav[Files]->setIcon(icon("topbar/folder", "read"));
     m_nav[Panel]->setIcon(icon("cockpit", "simulation"));
     m_nav[Bindings]->setIcon(icon("links", "links"));
     m_nav[Diagnostics]->setIcon(icon("inspect", "write"));
@@ -213,15 +261,14 @@ void MainWindow::setupUi()
     sections->setObjectName("sectionsMenu");
     sections->setToolTipsVisible(true);
     m_sections->setMenu(sections);
-    const QList<const char*> pages { QT_TR_NOOP("Проект"), QT_TR_NOOP("Панель"), QT_TR_NOOP("Привязки"), QT_TR_NOOP("Диагностика"), QT_TR_NOOP("Подключение") };
+    const QList<const char*> pages { QT_TR_NOOP("Панель"), QT_TR_NOOP("Привязки"), QT_TR_NOOP("Диагностика"), QT_TR_NOOP("Подключение") };
     const QList<const char*> tips {
-        QT_TR_NOOP("Открыть сцену и настроить файлы проекта"),
-        QT_TR_NOOP("Посмотреть кабину, выбрать прибор и управлять режимами"),
+        QT_TR_NOOP("Открыть файлы, выбрать прибор и управлять режимом кабины"),
         QT_TR_NOOP("Связать свойство прибора с сигналом RaNET"),
         QT_TR_NOOP("Состояние кабины, ошибки привязок и самопроверка"),
         QT_TR_NOOP("Настроить тестовую память или подключение к стенду")
     };
-    const char* names[] = { "navFiles", "navPanel", "navBindings", "navInspector", "navNetwork" };
+    const char* names[] = { "navPanel", "navBindings", "navInspector", "navNetwork" };
     for (int i = 0; i < pages.size(); ++i) {
         if (i == Network)
             sections->addSeparator();
@@ -412,7 +459,6 @@ void MainWindow::setupUi()
         canvas->setAutoFillBackground(false);
         m_pages->addWidget(scroll);
     };
-    addForm(filesPage());
     m_pages->addWidget(panelPage(panelTools));
     addForm(m_bindingEditor = new BindingEditorWidget(m_bridge, this));
     m_selfCheck = new SelfCheckWidget(m_bridge);
@@ -422,7 +468,8 @@ void MainWindow::setupUi()
         QLineEdit* field = nullptr;
         switch (m_pages->currentIndex()) {
         case Panel:
-            m_toggle->setChecked(true);
+            if (m_side->isHidden()) return;
+            m_instrumentsHeader->setChecked(true);
             field = m_search;
             break;
         case Bindings: m_bindingEditor->chooseSource(); return;
@@ -461,9 +508,30 @@ QWidget* MainWindow::panelPage(QHBoxLayout* header)
     auto* box = new QHBoxLayout(page);
     box->setContentsMargins(5, 5, 5, 5);
     box->setSpacing(5);
+    const auto sidebar = [box](bool left, QAbstractButton*& heading, QWidget* body) {
+        auto* frame = new QFrame;
+        frame->setObjectName(left ? "fileSidebar" : "side");
+        auto* stack = new QVBoxLayout(frame);
+        stack->setContentsMargins(0, 0, 0, 0);
+        stack->setSpacing(0);
+        heading = new SidebarHeader(left);
+        heading->setObjectName(left ? "projectFiles" : "instrumentsHeader");
+        stack->addWidget(heading);
+        stack->addWidget(body, 1);
+        connect(heading, &QAbstractButton::toggled, frame, [frame, body](bool open) {
+            body->setVisible(open);
+            frame->setMinimumWidth(open ? 246 : 36);
+            frame->setMaximumWidth(open ? 336 : 36);
+        });
+        heading->setChecked(true);
+        box->addWidget(frame, 1);
+        return frame;
+    };
+    sidebar(true, m_filesHeader, projectFiles());
+    m_texts.caption(m_filesHeader, QT_TR_NOOP("Файлы проекта"));
     auto* board = new QFrame;
     board->setObjectName("board");
-    box->addWidget(board, 1);
+    box->addWidget(board, 2);
     auto* main = new QVBoxLayout(board);
     main->setContentsMargins(10, 8, 10, 5);
     const auto action = [header](const QString& text, const char* name) {
@@ -520,9 +588,27 @@ QWidget* MainWindow::panelPage(QHBoxLayout* header)
     m_texts.caption(m_openScenario, QT_TR_NOOP("Сценарии…"));
     m_openScenario->setObjectName("openScenario");
     m_texts.bind([=] { m_openScenario->setToolTip(tr("Составьте сценарий или запишите действия мышью на основной панели без RaNET")); });
-    m_toggle = m_texts.caption(action(QString(), "toggleSidebar"), QT_TR_NOOP("Приборы"));
-    m_texts.bind([=] { m_toggle->setToolTip(tr("Показать или скрыть список приборов · Ctrl+F для поиска")); });
-    m_toggle->setCheckable(true);
+    m_projectStart = new QFrame;
+    m_projectStart->setObjectName("projectStart");
+    m_projectStart->setAcceptDrops(true);
+    m_projectStart->installEventFilter(this);
+    main->addWidget(m_projectStart, 1, Qt::AlignCenter);
+    auto* start = new QVBoxLayout(m_projectStart);
+    start->setContentsMargins(24, 46, 24, 48);
+    start->setSpacing(10);
+    auto* instruments = label({});
+    instruments->setPixmap(QIcon(":/icons/instruments.svg").pixmap(232, 96));
+    start->addWidget(instruments, 0, Qt::AlignHCenter);
+    start->addSpacing(6);
+    start->addWidget(m_texts.caption(label(QString(), "pageTitle"), QT_TR_NOOP("Откройте кабину")), 0, Qt::AlignHCenter);
+    start->addWidget(m_texts.caption(label(QString(), "projectHint"), QT_TR_NOOP("Перетащите сюда сцену .json или проект .cabin")), 0, Qt::AlignHCenter);
+    start->addSpacing(14);
+    m_chooseScene = m_texts.caption(button(QString(), "chooseScene"), QT_TR_NOOP("Выбрать файл…"));
+    m_chooseScene->setProperty("primary", true);
+    m_chooseScene->setIconSize(QSize(21, 21));
+    start->addWidget(m_chooseScene, 0, Qt::AlignHCenter);
+    connect(m_chooseScene, &QPushButton::clicked, this, &MainWindow::onLoadJson);
+
     main->addWidget(m_cabView, 1);
     m_return = m_texts.caption(button(QString(), "returnPanel"), QT_TR_NOOP("Вернуть панель из отдельного окна"));
     main->addWidget(m_return, 0, Qt::AlignCenter);
@@ -532,30 +618,22 @@ QWidget* MainWindow::panelPage(QHBoxLayout* header)
     m_feedback = label({}, "panelFeedback");
     m_feedback->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     m_feedback->setWordWrap(true);
-    m_side = new QFrame;
-    m_side->setObjectName("side");
-    m_side->setFixedWidth(346);
-    m_side->hide();
-    connect(m_toggle, &QPushButton::toggled, m_side, &QWidget::setVisible);
-    connect(m_toggle, &QPushButton::toggled, this, &MainWindow::refreshValues);
-    box->addWidget(m_side);
-    auto* sidebar = new QVBoxLayout(m_side);
-    sidebar->setContentsMargins(14, 14, 14, 12);
-    auto* head = new QHBoxLayout;
-    head->addWidget(m_texts.caption(label(QString(), "cardTitle"), QT_TR_NOOP("Приборы")));
-    head->addStretch();
-    head->addWidget(m_total = label({}));
-    sidebar->addLayout(head);
+    auto* instrumentsBody = new QWidget;
+    m_side = sidebar(false, m_instrumentsHeader, instrumentsBody);
+    m_texts.bind([this] { m_instrumentsHeader->setToolTip(tr("Показать или скрыть список приборов · Ctrl+F для поиска")); });
+    connect(m_instrumentsHeader, &QAbstractButton::toggled, this, &MainWindow::refreshValues);
+    auto* list = new QVBoxLayout(instrumentsBody);
+    list->setContentsMargins(12, 0, 12, 12);
     m_search = new QLineEdit;
     m_search->setObjectName("componentSearch");
     m_texts.bind([=] { m_search->setAccessibleName(tr("Поиск компонента")); });
     m_search->setClearButtonEnabled(true);
     m_texts.bind([=] { m_search->setPlaceholderText(tr("Найти прибор   ·   Ctrl+F")); });
-    sidebar->addWidget(m_search);
+    list->addWidget(m_search);
     m_commandsOnly = m_texts.caption(new QCheckBox(), QT_TR_NOOP("Только управляемые приборы"));
     m_commandsOnly->setObjectName("commandsOnly");
     m_commandsOnly->hide();
-    sidebar->addWidget(m_commandsOnly);
+    list->addWidget(m_commandsOnly);
     connect(m_commandsOnly, &QCheckBox::toggled, this, &MainWindow::filterComponents);
     m_components = new QTableWidget(0, 2);
     m_components->setObjectName("components");
@@ -565,15 +643,16 @@ QWidget* MainWindow::panelPage(QHBoxLayout* header)
     m_components->verticalHeader()->hide();
     m_components->horizontalHeader()->hide();
     m_components->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
-    m_components->setColumnWidth(1, 103);
+    m_components->setColumnWidth(1, 91);
     m_components->verticalHeader()->setDefaultSectionSize(32);
     m_components->setShowGrid(false);
     m_components->setWordWrap(false);
+    m_components->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_components->setAlternatingRowColors(true);
-    sidebar->addWidget(m_components, 1);
+    list->addWidget(m_components, 1);
     m_noResults = m_texts.caption(label(QString()), QT_TR_NOOP("Совпадений нет. Измените запрос."));
     m_noResults->setAlignment(Qt::AlignCenter);
-    sidebar->addWidget(m_noResults);
+    list->addWidget(m_noResults);
     connect(m_components, &QTableWidget::currentCellChanged, this, [this](int row) {
         if (row >= 0) {
             const auto id = m_components->item(row, 0)->data(Qt::UserRole).toString();
@@ -594,6 +673,7 @@ QWidget* MainWindow::panelPage(QHBoxLayout* header)
         }
     });
     auto* card = new QFrame;
+    m_instrumentCard = card;
     card->setObjectName("instrumentCard");
     main->addWidget(card);
     main->addWidget(m_feedback);
@@ -625,12 +705,11 @@ QWidget* MainWindow::panelPage(QHBoxLayout* header)
     auto* interaction = column();
     interaction->addWidget(m_action = label({}, "componentAction"));
     interaction->addWidget(m_signal = label({}, "instrumentSignal"));
-    for (auto* text : {m_selection, m_purpose, m_value, m_action, m_signal})
+    for (auto* text : {m_selection, m_purpose, m_value, m_action, m_signal}) {
         text->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    m_action->setWordWrap(true);
-    m_purpose->setWordWrap(true);
-    m_signal->setWordWrap(true);
-    card->setFixedHeight(78);
+        text->setWordWrap(true);
+    }
+    card->setMinimumHeight(78);
     return page;
 }
 
@@ -686,136 +765,60 @@ QWidget* MainWindow::homePage()
     return page;
 }
 
-QWidget* MainWindow::filesPage()
+QWidget* MainWindow::projectFiles()
 {
-    auto* page = new QWidget;
-    auto* center = new QHBoxLayout(page);
-    center->setContentsMargins(24, 30, 24, 18);
-    m_projectBody = new QWidget;
-    center->addWidget(m_projectBody);
-    auto* layout = new QVBoxLayout(m_projectBody);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(18);
-    layout->addStretch(1);
-
-    m_projectStart = new QFrame;
-    m_projectStart->setObjectName("projectStart");
-    m_projectStart->setAcceptDrops(true);
-    m_projectStart->installEventFilter(this);
-    layout->addWidget(m_projectStart);
-    auto* start = new QVBoxLayout(m_projectStart);
-    start->setContentsMargins(24, 46, 24, 48);
-    start->setSpacing(10);
-    auto* instruments = label({});
-    instruments->setPixmap(QIcon(":/icons/instruments.svg").pixmap(232, 96));
-    start->addWidget(instruments, 0, Qt::AlignHCenter);
-    start->addSpacing(6);
-    start->addWidget(m_texts.caption(label(QString(), "pageTitle"), QT_TR_NOOP("Откройте кабину")), 0, Qt::AlignHCenter);
-    start->addWidget(m_texts.caption(label(QString(), "projectHint"), QT_TR_NOOP("Перетащите сюда сцену .json или проект .cabin")), 0, Qt::AlignHCenter);
-    start->addSpacing(14);
-    m_chooseScene = m_texts.caption(button(QString(), "chooseScene"), QT_TR_NOOP("Выбрать файл…"));
-    m_chooseScene->setProperty("primary", true);
-    m_chooseScene->setIconSize(QSize(21, 21));
-    start->addWidget(m_chooseScene, 0, Qt::AlignHCenter);
-    connect(m_chooseScene, &QPushButton::clicked, this, &MainWindow::onLoadJson);
-
-    m_projectOverview = new QWidget;
-    layout->addWidget(m_projectOverview);
-    auto* overview = new QHBoxLayout(m_projectOverview);
-    overview->setContentsMargins(0, 0, 0, 0);
-    overview->setSpacing(32);
-    m_preview = label({}, "scenePreview");
-    m_preview->setAlignment(Qt::AlignCenter);
-    m_preview->setFixedHeight(286);
-    m_preview->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
-    m_texts.bind([=] { m_preview->setToolTip(tr("Снимок текущей сцены. Откройте панель для просмотра в реальном времени.")); });
-    overview->addWidget(m_preview, 5);
-
-    auto* info = new QVBoxLayout;
-    overview->addLayout(info, 4);
-    info->setSpacing(8);
-    info->addStretch();
-    m_projectTitle = label({}, "pageTitle");
-    m_projectTitle->setWordWrap(true);
-    info->addWidget(m_projectTitle);
-    m_previewTitle = label({}, "previewTitle");
-    info->addWidget(m_previewTitle);
-    info->addSpacing(14);
-    m_projectPanel = m_texts.caption(button(QString(), "projectPanel"), QT_TR_NOOP("Открыть панель  →"));
-    m_projectPanel->setProperty("primary", true);
-    info->addWidget(m_projectPanel, 0, Qt::AlignLeft);
-    connect(m_projectPanel, &QPushButton::clicked, m_nav[Panel], &QAction::trigger);
-    m_saveCabin = m_texts.caption(button(QString(), "saveCabin"), QT_TR_NOOP("Сохранить кабину…"));
-    info->addWidget(m_saveCabin, 0, Qt::AlignLeft);
-    connect(m_saveCabin, &QPushButton::clicked, this, &MainWindow::saveCabinAs);
-    info->addStretch();
-
-    auto* files = new QFrame;
-    files->setObjectName("projectCard");
-    layout->addWidget(files);
-    auto* content = new QVBoxLayout(files);
-    content->setContentsMargins(0, 0, 0, 0);
-    content->setSpacing(0);
-    m_filesToggle = button({}, "projectFiles");
-    m_filesToggle->setCheckable(true);
-    m_texts.bind([=] { m_filesToggle->setAccessibleName(tr("Файлы проекта")); });
-    auto* summary = new QHBoxLayout(m_filesToggle);
-    summary->setContentsMargins(42, 12, 18, 12);
-    auto* caption = m_texts.caption(label(QString(), "fileHeading"), QT_TR_NOOP("Файлы проекта"));
-    caption->setAttribute(Qt::WA_TransparentForMouseEvents);
-    summary->addWidget(caption);
-    summary->addSpacing(12);
-    m_catalogStatus = label({}, "catalogStatus");
-    m_catalogStatus->setAttribute(Qt::WA_TransparentForMouseEvents);
-    m_catalogStatus->setMinimumWidth(140);
-    m_catalogStatus->setWordWrap(true);
-    m_catalogStatus->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    summary->addWidget(m_catalogStatus, 1);
-    content->addWidget(m_filesToggle);
+    auto* scroll = new QScrollArea;
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     auto* details = new QWidget;
-    content->addWidget(details);
-    details->hide();
-    connect(m_filesToggle, &QPushButton::toggled, details, &QWidget::setVisible);
-    auto* grid = new QGridLayout(details);
-    grid->setContentsMargins(18, 6, 18, 14);
-    grid->setHorizontalSpacing(24);
-    grid->setVerticalSpacing(12);
-    grid->setColumnStretch(0, 1);
-    grid->setColumnStretch(1, 1);
+    details->setObjectName("fileDetails");
+    scroll->setWidget(details);
+    auto* files = new QVBoxLayout(details);
+    files->setContentsMargins(14, 0, 14, 14);
+    files->setSpacing(10);
+    // Wrap unbroken Windows paths without inserting characters into copied text.
+    const auto fileText = [](const char* id) {
+        auto* field = new QTextEdit;
+        field->setObjectName(id);
+        field->setReadOnly(true);
+        field->setFrameShape(QFrame::NoFrame);
+        field->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        field->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        field->setWordWrapMode(QTextOption::WrapAnywhere);
+        field->document()->setDocumentMargin(0);
+        connect(field->document()->documentLayout(), &QAbstractTextDocumentLayout::documentSizeChanged,
+            field, [field](const QSizeF& size) {
+                field->setFixedHeight(qCeil(size.height()) + 2 * field->frameWidth());
+            });
+        return field;
+    };
+    m_projectTitle = fileText("projectTitle");
+    files->addWidget(m_projectTitle);
     m_showPaths = m_texts.caption(new QCheckBox(), QT_TR_NOOP("Показать пути к файлам"));
     m_showPaths->setObjectName("showPaths");
     m_showPaths->setCursor(Qt::PointingHandCursor);
-    grid->addWidget(m_showPaths, 0, 0, Qt::AlignLeft);
-    const auto file = [this, grid](int pos, ProjectFile& row, const char* title,
-                             const char* action, const char* id, const char* help) {
+    files->addWidget(m_showPaths);
+    const auto file = [this, files, fileText](ProjectFile& row, const char* title,
+                               const char* action, const char* id, const char* help) {
         row.container = new QWidget;
-        const auto place = [grid, pos, widget = row.container](bool paths) {
-            grid->addWidget(widget, 1 + (paths ? pos : pos / 2), paths ? 0 : pos % 2, 1, paths ? 2 : 1, Qt::AlignTop);
-        };
-        place(false);
-        connect(m_showPaths, &QCheckBox::toggled, row.container, place);
+        files->addWidget(row.container);
         auto* box = new QVBoxLayout(row.container);
         box->setContentsMargins(0, 0, 0, 0);
-        box->setSpacing(8);
+        box->setSpacing(4);
         auto* line = new QFrame;
         line->setFixedHeight(1);
         line->setObjectName("projectLine");
         box->addWidget(line);
         auto* fields = new QHBoxLayout;
-        fields->setSpacing(10);
+        fields->setSpacing(6);
         row.state = label({}, "fileState");
         row.state->setAlignment(Qt::AlignCenter);
-        row.state->setFixedSize(23, 23);
+        row.state->setFixedSize(20, 20);
         fields->addWidget(row.state);
-        auto* text = new QVBoxLayout;
-        text->setSpacing(3);
-        text->addWidget(m_texts.caption(label({}, "fileTitle"), title));
-        row.name = label({}, "fileName");
-        row.name->setWordWrap(true);
-        row.name->setMinimumWidth(96);
-        row.name->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        text->addWidget(row.name);
-        fields->addLayout(text, 1);
+        auto* caption = m_texts.caption(label({}, "fileTitle"), title);
+        caption->setWordWrap(true);
+        fields->addWidget(caption, 1);
         row.browse = m_texts.caption(button({}, id), action);
         m_texts.bind([browse = row.browse, help] {
             browse->setToolTip(tr(help));
@@ -823,32 +826,38 @@ QWidget* MainWindow::filesPage()
         });
         fields->addWidget(row.browse);
         box->addLayout(fields);
-        row.path = label({}, "filePath");
-        row.path->setMinimumWidth(120);
-        row.path->setWordWrap(true);
-        row.path->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+        row.name = fileText("fileName");
+        box->addWidget(row.name);
+        row.path = fileText("filePath");
         box->addWidget(row.path);
     };
-    file(0, m_libraryFile, QT_TR_NOOP("Библиотека приборов"), QT_TR_NOOP("Папка…"), "chooseLibrary",
+    file(m_libraryFile, QT_TR_NOOP("Библиотека"), QT_TR_NOOP("Папка…"), "chooseLibrary",
         QT_TR_NOOP("Укажите общую с Конструктором папку ComponentLibrary. В ней хранятся приборы."));
     connect(m_libraryFile.browse, &QPushButton::clicked, this, &MainWindow::selectComponentLibrary);
     connect(&m_library, &ComponentLibrarySettings::libraryPathChanged, this, &MainWindow::updateProject);
-    file(1, m_mapFile, QT_TR_NOOP("Карта сигналов"), QT_TR_NOOP("Выбрать RMP…"), "chooseMaps",
-        QT_TR_NOOP("Карта содержит имена и адреса сигналов. Можно выбрать несколько файлов."));
-    connect(m_mapFile.browse, &QPushButton::clicked, this, &MainWindow::chooseMaps);
-    file(2, m_sceneFile, QT_TR_NOOP("Сцена кабины"), QT_TR_NOOP("Сменить…"), "changeScene",
+    file(m_sceneFile, QT_TR_NOOP("Сцена"), QT_TR_NOOP("Сменить…"), "changeScene",
         QT_TR_NOOP("Выберите JSON из Конструктора. Viewer автоматически откроет соседний файл привязок."));
     m_sceneFile.path->setObjectName("scenePath");
     connect(m_sceneFile.browse, &QPushButton::clicked, this, &MainWindow::onLoadJson);
-    file(3, m_bindingFile, QT_TR_NOOP("Привязки приборов"), QT_TR_NOOP("Открыть JSON…"), "chooseBindings",
+    file(m_bindingFile, QT_TR_NOOP("Привязки"), QT_TR_NOOP("Открыть JSON…"), "chooseBindings",
         QT_TR_NOOP("Выберите файл .bindings.json, который связывает приборы с ячейками RaNET."));
     connect(m_bindingFile.browse, &QPushButton::clicked, this, &MainWindow::loadBindingsManually);
+    file(m_mapFile, QT_TR_NOOP("Карта сигналов"), QT_TR_NOOP("Выбрать RMP…"), "chooseMaps",
+        QT_TR_NOOP("Карта содержит имена и адреса сигналов. Можно выбрать несколько файлов."));
+    connect(m_mapFile.browse, &QPushButton::clicked, this, &MainWindow::chooseMaps);
     connect(m_showPaths, &QCheckBox::toggled, this, &MainWindow::updateProject);
+    m_catalogStatus = label({}, "catalogStatus");
+    m_catalogStatus->setMinimumWidth(120);
+    m_catalogStatus->setWordWrap(true);
+    files->addWidget(m_catalogStatus);
+    files->addStretch(1);
     m_exportBindings = m_texts.caption(button(QString(), "exportBindings"), QT_TR_NOOP("Сохранить привязки как…"));
-    grid->addWidget(m_exportBindings, 0, 1, Qt::AlignRight);
+    files->addWidget(m_exportBindings);
     connect(m_exportBindings, &QPushButton::clicked, this, &MainWindow::exportBindingsAs);
-    layout->addStretch(2);
-    return page;
+    m_saveCabin = m_texts.caption(button(QString(), "saveCabin"), QT_TR_NOOP("Сохранить кабину…"));
+    files->addWidget(m_saveCabin);
+    connect(m_saveCabin, &QPushButton::clicked, this, &MainWindow::saveCabinAs);
+    return scroll;
 }
 
 void MainWindow::chooseMaps()
@@ -878,30 +887,17 @@ void MainWindow::ProjectFile::display(const QStringList& paths, bool showPaths, 
         if (!file.isEmpty())
             names << QFileInfo(file).fileName();
     const QString full = QDir::toNativeSeparators(paths.join("\n"));
-    path->setText(full);
+    if (path->toPlainText() != full)
+        path->setPlainText(full);
     path->setVisible(showPaths && !full.isEmpty());
-    name->setText(names.isEmpty() ? emptyText : names.join(", "));
+    const auto title = names.isEmpty() ? emptyText : names.join(", ");
+    if (name->toPlainText() != title)
+        name->setPlainText(title);
     name->setToolTip(full);
     state->setText(ready ? "✓" : "–");
     state->setAccessibleName(ready ? tr("Загружено") : tr("Требуется настройка"));
     styleFlag(state, "ready", ready);
     styleFlag(name, "ready", ready);
-}
-
-void MainWindow::updatePreview()
-{
-    auto* view = activeView();
-    if (view->scenePath().isEmpty())
-        return;
-    const auto image = view->scenePreview();
-    if (image.isNull()) {
-        m_preview->setText(tr("Сцена загружена. Откройте панель для просмотра."));
-        return;
-    }
-    const auto ratio = m_preview->devicePixelRatioF();
-    auto pixmap = QPixmap::fromImage(image.scaled(QSize(460, m_preview->height() - 12) * ratio, Qt::KeepAspectRatio, Qt::SmoothTransformation));
-    pixmap.setDevicePixelRatio(ratio);
-    m_preview->setPixmap(pixmap);
 }
 
 void MainWindow::updateProject()
@@ -913,18 +909,18 @@ void MainWindow::updateProject()
     const bool mapped = snapshot.sourceCount() > 0;
     const bool hasBindings = !activeBindings()->bindings().isEmpty();
     const bool paths = m_showPaths->isChecked();
-    m_projectBody->setMaximumWidth(loaded ? 1060 : 740);
-    m_projectStart->setVisible(!loaded);
-    if (loaded && m_projectOverview->isHidden())
-        m_filesToggle->setChecked(true);
-    m_projectOverview->setVisible(loaded);
-    m_projectPanel->setEnabled(m_nav[Panel]->isEnabled());
+    const bool editable = !m_connecting && !m_scenario->active() && m_bridge->operatingMode() != Mode::Write;
+    const bool canLoad = editable && !m_connected && !m_loading;
     m_sceneFile.container->setVisible(loaded);
     m_bindingFile.container->setVisible(loaded);
     m_exportBindings->setVisible(loaded);
-    const auto title = m_projectFile.isEmpty() ? scene : m_projectFile;
-    m_projectTitle->setText(QFileInfo(title).fileName());
-    m_projectTitle->setToolTip(QDir::toNativeSeparators(title));
+    m_saveCabin->setVisible(loaded);
+    const auto path = QDir::toNativeSeparators(m_projectFile);
+    m_projectTitle->setVisible(!path.isEmpty());
+    const auto title = paths ? path : QFileInfo(m_projectFile).fileName();
+    if (m_projectTitle->toPlainText() != title)
+        m_projectTitle->setPlainText(title);
+    m_projectTitle->setToolTip(path);
     m_libraryFile.display({ library }, paths, !library.isEmpty(), tr("Выберите папку ComponentLibrary"));
     m_sceneFile.display({ scene }, paths, loaded, {});
     m_mapFile.display(m_connected && configuredStand() ? QStringList{standMap()} : m_loadedRmpPaths, paths, mapped, tr("Выберите файл .rmp"));
@@ -932,34 +928,40 @@ void MainWindow::updateProject()
     m_bindingFile.display({ activeBindings()->currentFilePath() }, paths, hasBindings && !m_issues,
                           tr("Файл не выбран"));
     const bool unsaved = activeBindings()->hasUnsavedChanges();
-    m_exportBindings->setEnabled(!activeBindings()->currentFilePath().isEmpty() || unsaved);
-    if (unsaved)
-        m_bindingFile.name->setText(m_bindingFile.name->text() + tr("  ·  изменения не сохранены"));
-    m_chooseScene->setEnabled(!m_loading && !m_connecting && !m_connected);
-    m_sceneFile.browse->setEnabled(m_chooseScene->isEnabled());
-    m_saveCabin->setEnabled(loaded && !m_loading && !m_connecting && m_constructorSession.isEmpty());
+    m_exportBindings->setEnabled(editable && (!activeBindings()->currentFilePath().isEmpty() || unsaved));
+    m_chooseScene->setEnabled(canLoad);
+    m_mapFile.browse->setEnabled(canLoad);
+    m_libraryFile.browse->setEnabled(editable);
+    // The scene picker replaces the main view. Side windows own a different scene.
+    m_sceneFile.browse->setVisible(activeView() == m_cabView);
+    m_sceneFile.browse->setEnabled(canLoad);
+    m_saveCabin->setEnabled(loaded && editable && !m_loading && m_constructorSession.isEmpty());
     m_saveCabin->setToolTip(m_constructorSession.isEmpty()
         ? tr("Сохранить состав кабины, расположение окон и ссылки на файлы. Сами файлы остаются на месте.")
         : tr("Откройте сохранённую сцену в самостоятельном Viewer, чтобы собрать кабину."));
-    m_bindingFile.browse->setEnabled(loaded);
+    m_bindingFile.browse->setEnabled(loaded && editable);
     styleFlag(m_libraryFile.browse, "primary", library.isEmpty());
     const auto summary = tr("Загружено сигналов %1   ·   Привязок %2").arg(snapshot.sourceCount()).arg(activeBindings()->bindings().size());
     QStringList names = snapshot.ambiguousNames().values();
-    m_catalogStatus->setText(m_loading ? tr("Проверяем карты…")
+    auto status = m_loading ? tr("Проверяем карты…")
         : !m_catalogError.isEmpty() ? m_catalogError
         : library.isEmpty() ? tr("Для сцены выберите папку с приборами")
         : m_issues ? tr("Ошибок в привязках — %1. Откройте «Диагностику».").arg(m_issues)
-        : unsaved ? tr("Привязки не сохранены")
         : m_connected ? tr("Чтобы сменить карту, отключитесь в разделе «Подключение».")
-        : !mapped ? tr("Библиотека приборов и данные RaNET")
-        : summary);
+        : mapped ? summary : QString();
+    if (unsaved) {
+        if (!status.isEmpty())
+            status += '\n';
+        status += tr("Привязки не сохранены");
+    }
+    m_catalogStatus->setText(status);
+    m_catalogStatus->setVisible(!status.isEmpty());
     styleFlag(m_catalogStatus, "invalid", !m_catalogError.isEmpty() || library.isEmpty() || m_issues || unsaved);
     names.sort();
     if (m_catalogError.isEmpty())
         m_catalogStatus->setToolTip(names.isEmpty() ? QString()
             : tr("Для этих сигналов выбирайте конкретный адрес в «Привязках»\n%1").arg(names.join(", ")));
-    m_filesToggle->setToolTip(m_catalogStatus->toolTip());
-    m_previewTitle->setText(m_count->text());
+    m_filesHeader->setToolTip(m_catalogStatus->text());
 }
 
 void MainWindow::updateConnectionSummary()
@@ -988,7 +990,7 @@ void MainWindow::updateConnectionSummary()
     // One readiness decision drives both the action and its explanation.
     QString problem;
     if (!loaded)
-        problem = tr("Откройте сцену кабины в проекте.");
+        problem = tr("Откройте сцену в разделе «Панель».");
     else if (configured && m_iniPath.isEmpty())
         problem = tr("Выберите RaNET.ini или запустите RaNET и нажмите «Обновить».");
     else if (configured && (m_iniMemory.isEmpty() || m_standModels->count() == 0 || m_modelCount <= 0))
@@ -1001,7 +1003,7 @@ void MainWindow::updateConnectionSummary()
         problem = tr("Рядом с RaNET.ini нет карты %1. Выберите другую модель или укажите карту вручную.")
             .arg(QFileInfo(modelMap).fileName());
     else if (!configured && !mapped)
-        problem = tr("Выберите карту сигналов RMP в проекте. Для имитации карта не нужна.");
+        problem = tr("Выберите карту RMP в «Файлах проекта» слева на панели.");
     else if (!configured && !matches)
         problem = indices.size() == 1
             ? tr("Индекс %1 отсутствует в карте. Укажите индекс %2.").arg(index).arg(indices.first())
@@ -1012,7 +1014,7 @@ void MainWindow::updateConnectionSummary()
         problem = tr("Введите имя общей памяти стенда.");
     else if (test && noBindings)
         problem = !peer ? tr("Нет привязок. Включите CabinaModel для проверки во временной памяти.")
-                                 : tr("Нет привязок к сигналам. Откройте диагностику или файл привязок в проекте.");
+                                 : tr("Нет привязок к сигналам. Проверьте диагностику или выберите файл привязок слева на панели.");
 
     m_connectionOptions->setVisible(!m_connected);
     m_connectionOptions->setEnabled(editable);
@@ -1175,8 +1177,8 @@ QWidget* MainWindow::networkPage()
     m_ranetStatusLabel->setWordWrap(true);
     auto* repair = new QHBoxLayout;
     content->addLayout(repair);
-    repair->addWidget(m_fixConnection = m_texts.caption(button(QString(), "connectionProject"), QT_TR_NOOP("Открыть проект")));
-    connect(m_fixConnection, &QPushButton::clicked, this, [this] { showPage(Files); });
+    repair->addWidget(m_fixConnection = m_texts.caption(button(QString(), "connectionProject"), QT_TR_NOOP("Файлы проекта")));
+    connect(m_fixConnection, &QPushButton::clicked, this, &MainWindow::showFiles);
     repair->addWidget(m_reviewBindings = m_texts.caption(button(QString(), "connectionDiagnostics"), QT_TR_NOOP("Проверить привязки")));
     connect(m_reviewBindings, &QPushButton::clicked, this, [this] {
         showPage(Diagnostics);
